@@ -270,7 +270,7 @@ def command_uci(args: argparse.Namespace) -> int:
 
         if cmd in ("uci", "ugi"):
             print("id name ThaiMakhos 2.0")
-            print("id author Pinggo")
+            print("id author 1112eee2")
             print("option name Mode type combo default win var win var best")
             print("uciok" if cmd == "uci" else "ugiok")
             sys.stdout.flush()

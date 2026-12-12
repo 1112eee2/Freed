@@ -10,7 +10,7 @@ readme = "README.md"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-authors = [{ name = "Pinggo" }]
+authors = [{ name = "1112eee2" }]
 keywords = ["freed", "thai-checkers", "makhos", "draughts", "game-engine", "nnue"]
 classifiers = [
     "Programming Language :: Python :: 3",
