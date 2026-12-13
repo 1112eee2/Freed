@@ -44,6 +44,8 @@ class BuildOrchestratorTests(unittest.TestCase):
         )
 
     def test_verify_only_all_supported_variants(self):
+        if not (ROOT / "build" / "makhos_native_accepted.dll").is_file():
+            self.skipTest("build/makhos_native_accepted.dll not present in source-only checkout")
         for variant in ALL_VARIANTS:
             with self.subTest(variant=variant):
                 proc = self.run_pwsh("-Variant", variant, "-VerifyOnly")
@@ -118,6 +120,8 @@ class BuildOrchestratorTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
 
     def test_output_directory_escaping_build_root_rejected(self):
+        if not (ROOT / "build" / "makhos_native_accepted.dll").is_file():
+            self.skipTest("build/makhos_native_accepted.dll not present in source-only checkout")
         proc = self.run_pwsh(
             "-Variant",
             "nnue_scalar",

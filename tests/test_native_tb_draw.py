@@ -39,6 +39,8 @@ def _outcome(result):
 class NativeTablebaseDrawTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not (ROOT / "data" / "tb3_np80.tb3").is_file():
+            raise unittest.SkipTest("data/tb3_np80.tb3 is required for TB draw tests")
         compiler = _compiler()
         if compiler is None:
             raise unittest.SkipTest("a C compiler is required for the TB draw candidate")

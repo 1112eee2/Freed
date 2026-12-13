@@ -35,7 +35,6 @@ from .cli_handlers.play_handler import (
     command_arena,
     command_bestmove,
     command_gauntlet,
-    command_gui,
     command_play,
     command_solve,
     command_train_selfplay,
@@ -457,17 +456,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_search_arguments(uci_parser)
     uci_parser.set_defaults(func=command_uci)
-
-    gui_parser = subparsers.add_parser(
-        "gui", help="launch interactive web GUI server in browser"
-    )
-    gui_parser.add_argument("--port", type=int, default=8000, help="HTTP server port")
-    gui_parser.add_argument("--no-browser", action="store_true", help="do not open browser automatically")
-    gui_parser.add_argument("--native-library", help="explicit opt-in native-search DLL")
-    gui_parser.add_argument("--nnue-model", help="explicit NNUE model for the selected DLL")
-    gui_parser.add_argument("--release-pointer", help="GUI release selection JSON")
-    gui_parser.add_argument("--release-profile", choices=["nnue", "hce"])
-    gui_parser.set_defaults(func=command_gui)
 
     sprt_parser = subparsers.add_parser(
         "sprt", help="run SPRT match (10s+0.1s) to test candidate evaluation tweak"

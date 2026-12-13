@@ -236,19 +236,6 @@ def command_gauntlet(args: argparse.Namespace) -> int:
     return 0
 
 
-def command_gui(args: argparse.Namespace) -> int:
-    from ..server import run_server
-    run_server(
-        port=args.port,
-        open_browser=not args.no_browser,
-        native_library=args.native_library,
-        nnue_model=args.nnue_model,
-        release_pointer=args.release_pointer,
-        release_profile=args.release_profile,
-    )
-    return 0
-
-
 def command_uci(args: argparse.Namespace) -> int:
     engine = _get_engine(args)
     state = _get_state(args)
