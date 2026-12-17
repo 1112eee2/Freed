@@ -479,7 +479,6 @@ def build_parser() -> argparse.ArgumentParser:
     uci_parser.add_argument("--own-book", help="path to .mkbook.gz opening book (enables OwnBook at startup)")
     uci_parser.add_argument("--book-mode", choices=["safe", "sharp", "sharp-varied"], default="sharp-varied")
     uci_parser.add_argument("--book-seed", type=int, default=0, help="RNG seed for sharp-varied (0 = nondeterministic)")
-    uci_parser.add_argument("--no-learned-losses", action="store_true", help="disable learned_losses.jsonl avoidance")
     uci_parser.add_argument(
         "--rules-profile",
         choices=["project", "external-no-repetition", "invincible2"],

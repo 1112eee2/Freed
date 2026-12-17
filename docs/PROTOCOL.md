@@ -91,8 +91,6 @@ no draw after any number of reversible plies. Under this profile:
   cannot be opened, roots of at most 6 pieces are refused (`info string error:
   clockless tablebases unavailable ...`) and the main search runs without any
   tablebase;
-- `config/learned_losses.jsonl` is neither loaded nor applied (it was made
-  from games lost under the project rules);
 - `go depth N` is capped at 64 so a line stays below the NNUE clock buckets;
 - provenance and the GUI `info` report `rules_profile`, `rules_no_progress_plies`
   (null for `invincible2`), `selected_isa_tier`, and exact `native_library_sha256`.

@@ -199,7 +199,7 @@ class UciTests(unittest.TestCase):
         configure.assert_called_once_with(None, None, release_pointer=None, release_profile="hce")
         self.assertIn("id name Freed test-release", output.getvalue())
 
-    def test_ucinewgame_preserves_own_book_and_learned_losses_toggle(self) -> None:
+    def test_ucinewgame_preserves_own_book(self) -> None:
         import gzip, json, tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,31 +219,19 @@ class UciTests(unittest.TestCase):
                 RELEASE,
                 own_book=str(book_path),
                 book_mode="sharp-varied",
-                use_learned_losses=False,
                 rules_profile="external-no-repetition",
             )
-            seen_learned = []
-            orig_search = self.engine.search
-
-            def spy_search(*args, **kwargs):
-                seen_learned.append(self.engine.learned_losses)
-                return orig_search(*args, **kwargs)
-
-            self.engine.learned_losses = object()
-            with patch.object(self.engine, "search", side_effect=spy_search):
-                session.run(io.StringIO(
-                    "ucinewgame\n"
-                    "position startpos\n"
-                    "go movetime 100\n"
-                    "position startpos moves 25-22\n"
-                    "go depth 1\n"
-                    "quit\n"
-                ))
+            session.run(io.StringIO(
+                "ucinewgame\n"
+                "position startpos\n"
+                "go movetime 100\n"
+                "position startpos moves 25-22\n"
+                "go depth 1\n"
+                "quit\n"
+            ))
             lines = output.getvalue().splitlines()
             self.assertIn("bestmove 25-22", lines)
             self.assertTrue(any("info string book hit" in ln for ln in lines))
-            self.assertEqual(seen_learned, [None])
-            self.assertIsNotNone(self.engine.learned_losses)
 
 
 if __name__ == "__main__":

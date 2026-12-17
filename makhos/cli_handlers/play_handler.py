@@ -266,7 +266,6 @@ def command_uci(args: argparse.Namespace) -> int:
         own_book=args.own_book,
         book_mode=args.book_mode,
         book_seed=args.book_seed,
-        use_learned_losses=not args.no_learned_losses,
         rules_profile=args.rules_profile,
         **extra,
     )

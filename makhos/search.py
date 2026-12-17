@@ -17,7 +17,6 @@ from .native import NativeSearch, NativeSearchResult
 from .policy_value import EmpiricalPolicyValueModel, PolicyValueEstimate, PolicyValueModel
 from .proof import MappedProofStrategy, ProofStrategy
 from .ranked_tablebase import RankedTablebase
-from .experience import LearnedLosses
 from .clockless import (
     CLOCKLESS_MAX_DEPTH,
     is_clockless,
@@ -290,7 +289,6 @@ class Engine:
         enable_native_endgame: bool | None = None,
         native_endgame: bool | None = None,
         reference_search: bool = False,
-        learned_losses: LearnedLosses | None = None,
     ) -> None:
         if exact_piece_limit < 0:
             raise ValueError("exact_piece_limit cannot be negative")
@@ -301,8 +299,6 @@ class Engine:
         self.enable_single_move_pruning = enable_single_move_pruning and not reference_search
         self.eval_fn = eval_fn or evaluate_handcrafted
         self.native_search = native_search
-        # Root moves into these positions are skipped (see makhos.experience).
-        self.learned_losses = learned_losses
         aliases =[flag for flag in (enable_native_endgame, native_endgame) if flag is not None]
         if aliases and any(bool(flag) != bool(aliases[0]) for flag in aliases):
             raise ValueError("conflicting native endgame capability flags")
@@ -511,21 +507,6 @@ class Engine:
                 self.last_native_error = str(error)
                 self.last_search_backend = "python-fallback"
 
-        learned = (
-            self.learned_losses.avoided(state, root_moves)
-            if self.learned_losses is not None and not proof_strategy_used and not clockless
-            else ()
-        )
-        restricted = bool(learned) and len(learned) < len(root_moves)
-        if restricted:
-            root_moves = tuple(move for move in root_moves if move not in learned)
-            if len(root_moves) > 1 and self._can_use_native_search(state, proof_strategy_used=False):
-                try:
-                    return self._native_restricted_result(state, root_moves, mode, limits, counts, start)
-                except (OSError, RuntimeError, ValueError) as error:
-                    self.last_native_error = str(error)
-                    self.last_search_backend = "python-fallback"
-
         if len(root_moves) == 1 and not proof_strategy_used and self.enable_single_move_pruning:
             self.last_search_backend = "forced"
             single_move = root_moves[0]
@@ -570,7 +551,7 @@ class Engine:
                 (),
             )
 
-        if not restricted and self._can_use_native_search(
+        if self._can_use_native_search(
             state,
             proof_strategy_used=proof_strategy_used,
         ):
@@ -937,54 +918,6 @@ class Engine:
             ),
             selective_root=native.selective_root,
         )
-
-    def _native_restricted_result(
-        self,
-        state: State,
-        root_moves: tuple[Move, ...],
-        mode: Mode,
-        limits: SearchLimits,
-        counts: Counter,
-        start: float,
-    ) -> SearchResult:
-        """Search only these root moves: each child with the native core and an equal share of the time."""
-        share = None if limits.time_ms is None else max(1, limits.time_ms // len(root_moves))
-        best: tuple[int, Move, NativeSearchResult | None] | None = None
-        nodes = depth = 0
-        for move in root_moves:
-            child = apply_move(state, move, validate=False)
-            child_counts = counts.copy()
-            child_counts[child.position_key] += 1
-            status = self._terminal_status(child, child_counts[child.position_key])
-            result = None
-            if status.terminal:
-                score = 0 if status.winner is None else MATE_SCORE if status.winner == state.turn else -MATE_SCORE
-            else:
-                result = self.native_search.search(
-                    child,
-                    depth=max(1, limits.depth - 1),
-                    time_ms=share,
-                    no_progress_plies=self.rules.no_progress_plies,
-                    repetition_limit=self.rules.repetition_limit,
-                    history=child_counts,
-                )
-                score = -result.score
-                nodes += result.nodes
-                depth = max(depth, result.depth + 1)
-            if best is None or score > best[0]:
-                best = (score, move, result)
-        score, move, result = best
-        native = NativeSearchResult(
-            move=move,
-            score=score,
-            depth=max(1, depth),
-            nodes=nodes,
-            elapsed_ms=round((time.perf_counter() - start) * 1000),
-            pv=(move,) + (() if result is None else result.pv),
-        )
-        searched = self._native_result(state, root_moves, native, mode, limits, start)
-        self.last_search_backend = "native-learned"
-        return searched
 
     def _can_use_native_endgame(
         self,

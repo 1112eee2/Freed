@@ -38,7 +38,6 @@ from .native_endgame import NativeEndgameTablebase
 from .native_endgame_search import NativeEndgameSearch, ParallelNativeEndgameSearch
 from .parallel_native import MAX_PARALLEL_NATIVE_THREADS, ParallelNativeSearch
 from .ranked_tablebase import RankedTablebase
-from .experience import LearnedLosses
 from .search import Engine
 from .gui_release import DEFAULT_POINTER, load_release
 
@@ -51,8 +50,6 @@ MAX_ENGINE_HASH_MB = 1024
 GUI_SEARCH_DEPTH = 64
 MAX_SEARCH_DEPTH = 94
 DEFAULT_NATIVE_ENDGAME_ENABLED = True
-# Positions learned from lost games; the engine does not move into them (makhos.experience).
-LEARNED_LOSSES_PATH = PROJECT_ROOT / "config" / "learned_losses.jsonl"
 DEFAULT_NATIVE_ENDGAME_C2_LIBRARY = (
     PROJECT_ROOT / "build" / "native_endgame_c2" / native_library_name("makhos_endgame_search")
 )
@@ -102,18 +99,6 @@ def rules_profile_name(rules: Rules) -> str:
     """The profile key of ``rules`` (its own name for rules outside the table)."""
 
     return next((key for key, known in RULE_PROFILES.items() if known == rules), rules.name)
-
-
-def load_learned_losses(rules: Rules) -> LearnedLosses | None:
-    """The learned-loss list, unless the rules are not the project's own.
-
-    The list is made from games lost under the project rules; the clockless
-    profile (and any other) neither loads nor applies it.
-    """
-
-    if is_clockless(rules) or not LEARNED_LOSSES_PATH.is_file():
-        return None
-    return LearnedLosses.load(LEARNED_LOSSES_PATH)
 
 
 def parse_position_history(data: dict, state) -> Counter:
@@ -310,11 +295,7 @@ def engine_search_provenance(engine: Engine) -> dict[str, object]:
 
     backend = engine.last_search_backend
     endgame = getattr(engine, "native_endgame_search", None)
-    learned = getattr(engine, "learned_losses", None)
-    # The root skipped learned-lost moves; the native core searched the rest.
-    configured["learned_losses_applied"] = backend == "native-learned"
-    configured["learned_losses_sha256"] = None if learned is None else learned.sha256
-    if backend in ("native", "native-learned"):
+    if backend == "native":
         backend = native_backend_label(native_search)
     elif backend == "native-endgame":
         backend = "native-endgame"
@@ -1048,7 +1029,6 @@ def get_default_engine(
             native_tablebase=None,
             native_search=native_search,
             native_endgame_enabled=endgame_enabled,
-            learned_losses=load_learned_losses(rules),
         )
         GLOBAL_ENGINE.native_endgame_library = (
             None if endgame_library is None else Path(endgame_library)
@@ -1115,8 +1095,6 @@ def get_default_engine(
         elif old_rules_profile != rules_profile and GLOBAL_ENGINE.native_search is not None:
             # Persistent TT values are not portable between repetition rules.
             GLOBAL_ENGINE.native_search.clear()
-        if old_rules_profile != rules_profile:
-            GLOBAL_ENGINE.learned_losses = load_learned_losses(rules)
 
         GLOBAL_ENGINE.rules = rules
         GLOBAL_ENGINE._tt.clear()

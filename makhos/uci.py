@@ -55,7 +55,6 @@ class UciSession:
         own_book: str | None = None,
         book_mode: str = "sharp-varied",
         book_seed: int = 0,
-        use_learned_losses: bool = True,
         rules_profile: str | None = None,
     ) -> None:
         settings = {} if release is None else release["settings"]
@@ -83,7 +82,6 @@ class UciSession:
         self._book_rng: random.Random | None = None if book_seed <= 0 else random.Random(book_seed)
         self._book: OpeningBook | None = OpeningBook(own_book) if own_book else None
         self.own_book = self._book is not None
-        self.use_learned_losses = bool(use_learned_losses)
 
     def run(self, lines: Iterable[str]) -> int:
         try:
@@ -205,14 +203,6 @@ class UciSession:
                 return
             self.own_book = val == "true"
             self._send(f"info string ownbook {val}")
-            return
-        if name == "uselearnedlosses":
-            val = args[3].lower()
-            if val not in ("true", "false"):
-                self._send("info string error: UseLearnedLosses must be true or false")
-                return
-            self.use_learned_losses = val == "true"
-            self._send(f"info string uselearnedlosses {val}")
             return
         if name == "bookmode":
             val = args[3].lower()
@@ -415,13 +405,7 @@ class UciSession:
                     status = engine_manager.TB3_SERVICE.status()
                     raise RuntimeError(f"TB3 {status['state']}: endgame roots are not searched without it")
                 before = engine_manager.search_tablebase_provenance(engine)
-                saved_learned = getattr(engine, "learned_losses", None)
-                if not self.use_learned_losses:
-                    engine.learned_losses = None
-                try:
-                    result = engine.search(state, limits=limits, mode=self.mode, history=history)
-                finally:
-                    engine.learned_losses = saved_learned
+                result = engine.search(state, limits=limits, mode=self.mode, history=history)
                 engine_manager.checked_search_provenance(engine)
                 after = engine_manager.search_tablebase_provenance(engine)
         except Exception as error:  # every go must still end with bestmove
@@ -457,7 +441,6 @@ def run_protocol(
     own_book: str | None = None,
     book_mode: str = "sharp-varied",
     book_seed: int = 0,
-    use_learned_losses: bool = True,
     rules_profile: str | None = None,
     isa_tier: str | None = None,
 ) -> int:
@@ -477,6 +460,5 @@ def run_protocol(
         own_book=own_book,
         book_mode=book_mode,
         book_seed=book_seed,
-        use_learned_losses=use_learned_losses,
         rules_profile=rules_profile,
     ).run(iter(input_stream.readline, ""))

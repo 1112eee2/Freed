@@ -33,7 +33,6 @@ from makhos.core import (
     parse_position,
     terminal_status,
 )
-from makhos.experience import LearnedLosses
 from makhos.native import NativeSearch
 from makhos.search import Engine, SearchLimits
 
@@ -156,38 +155,15 @@ class PythonSearchTests(unittest.TestCase):
         self.assertLessEqual(result.depth, 64)
 
 
-class LearnedLossesTests(unittest.TestCase):
+class RulesProfileProvenanceTests(unittest.TestCase):
     def tearDown(self) -> None:
         em.close_global_engine()
 
-    def test_not_loaded_for_the_clockless_profile(self) -> None:
-        self.assertTrue(em.LEARNED_LOSSES_PATH.is_file())
-        self.assertIsInstance(em.load_learned_losses(DEFAULT_RULES), LearnedLosses)
-        self.assertIsNone(em.load_learned_losses(INVINCIBLE2))
-
-    def test_not_applied_even_when_handed_to_the_engine(self) -> None:
-        root = parse_position(WINNING)
-        plain = Engine(rules=INVINCIBLE2).search(root, SearchLimits(depth=3), history={})
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "learned.jsonl"
-            path.write_text(
-                json.dumps({"position": format_position(apply_move(root, plain.move)), "lost_for": "black"}) + "\n",
-                encoding="utf-8",
-            )
-            losses = LearnedLosses.load(path)
-        again = Engine(rules=INVINCIBLE2, learned_losses=losses).search(root, SearchLimits(depth=3), history={})
-        self.assertEqual(again.move, plain.move)
-        skipped = Engine(rules=DEFAULT_RULES, learned_losses=losses).search(root, SearchLimits(depth=3), history={})
-        self.assertNotEqual(skipped.move, plain.move)
-
-    def test_engine_manager_loads_by_profile_and_follows_a_switch(self) -> None:
+    def test_engine_manager_switches_rules_profile_cleanly(self) -> None:
         em.close_global_engine()
         engine = em.get_default_engine(threads=1, hash_mb=16, rules_profile="invincible2")
-        self.assertIsNone(engine.learned_losses)
         self.assertIs(em.get_default_engine(threads=1, hash_mb=16, rules_profile="project"), engine)
-        self.assertIsNotNone(engine.learned_losses)
         em.get_default_engine(threads=1, hash_mb=16, rules_profile="invincible2")
-        self.assertIsNone(engine.learned_losses)
         provenance = em.engine_search_provenance(engine)
         self.assertEqual((provenance["rules_profile"], provenance["rules_no_progress_plies"]), ("invincible2", None))
         em.get_default_engine(threads=1, hash_mb=16, rules_profile="project")
