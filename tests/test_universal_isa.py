@@ -368,8 +368,6 @@ class UniversalReleaseDispatchTests(unittest.TestCase):
 
         args_uci = cli.build_parser().parse_args(["uci", "--isa", "avx2"])
         self.assertEqual(args_uci.isa, "avx2")
-        args_gui = cli.build_parser().parse_args(["gui", "--isa", "sse41-popcnt"])
-        self.assertEqual(args_gui.isa, "sse41-popcnt")
 
         with patch.object(engine_manager, "configure_engine_release", return_value=None) as cfg, patch.object(
             engine_manager, "close_global_engine"

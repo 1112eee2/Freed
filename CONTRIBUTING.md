@@ -9,7 +9,7 @@ Contributions of every size are welcome: rule edge cases, perft & differential v
 - **Rules & perft:** Verify positions against [RULESET.json](RULESET.json) and independent reference implementations. Any discrepancy in capture chains, king landings, promotion stops, or draw clocks is the highest-priority bug report this project can receive.
 - **Playing strength (Search & NNUE):** Submit ideas with reproducible paired SPRT numbers (time control, rules profile, threads, hash, WDL, pentanomial, Elo ± 95% CI, LLR). Negative results are valuable too — documenting what *didn't* gain Elo saves everyone time.
 - **Portability & ISA tiers:** Test builds on Linux/macOS/ARM64/RISC-V or compilers other than LLVM Clang 22 (`gcc`, `msvc`) and report warnings, sanitizer findings, or `makhos_cpuid` edge cases.
-- **Protocol, PDN/PGN & GUI:** Improve UCI compatibility (e.g. with [MakhosArena](https://github.com/1112eee2/MakhosArena)), Thai Makhos PDN/PGN parsing/export, or the browser GUI.
+- **Protocol & GUI integration:** Improve UCI compatibility (e.g. with [MakhosArena](https://github.com/1112eee2/MakhosArena)) and opening book tooling.
 - **Documentation:** Clarify anything in [README.md](README.md), [docs/NNUE.md](docs/NNUE.md), or [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ## Development setup
@@ -28,7 +28,7 @@ python -B -m makhos verify-native --executable build/makhos_native.exe
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build\build_universal.ps1 `
     -OutputDirectory build\universal -SpeedPackV3B -PersistentSmpPool -Lto
 
-# 3. Run the Python & Node.js test suites
+# 3. Run the Python & native unit test suite
 python -B -m unittest discover -s tests -p "test_*.py"
 python -B tools/nnue2/gen_nnue_sha_header.py --check
 ```
@@ -56,7 +56,7 @@ python3 -B -m unittest discover -s tests -p "test_*.py"
 - **Immutable rules & baseline:** Do not modify [RULESET.json](RULESET.json), `makhos/core.py`, or `build/makhos_native_accepted.dll` unless fixing a proven, independently verified rule bug.
 - **Zero compiler warnings & sanitizer clean:** Native C17 changes must compile cleanly with `-Wall -Wextra -Werror` and pass `ASan + UBSan` (`-fsanitize=address,undefined -fno-sanitize-recover=all`, matching `.github/workflows/ci.yml`).
 - **Bit-exact speed patches:** Pure performance optimizations (`SpeedPack*`, SIMD kernels, movegen) must prove `0` evaluation and `0` search mismatches across both `project` and `invincible2` rules before merging.
-- **Double-Confirmation SPRT for strength changes:** Non-functional-preserving search, time-management, or NNUE changes must pass paired SPRT at both short (e.g. `2s+0.05s`) and longer (e.g. `6s+0.06s`) time controls with Book OFF and Learned Losses OFF.
+- **Double-Confirmation SPRT for strength changes:** Non-functional-preserving search, time-management, or NNUE changes must pass paired SPRT at both short (e.g. `2s+0.05s`) and longer (e.g. `6s+0.06s`) time controls with Book OFF.
 - **No `exit()` in shared libraries:** Native DLLs/SOs must return structured error codes to the caller rather than terminating the host process.
 
 ## Pull requests

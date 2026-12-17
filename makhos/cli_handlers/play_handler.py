@@ -1,13 +1,11 @@
-"""Interactive play, GUI, UCI, and engine battle CLI command handlers."""
+"""UCI, interactive play, verification, and perft CLI command handlers."""
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter
-from pathlib import Path
 import sys
 
-from ..arena import compare_modes_against_shallow_opponent, paired_match
 from ..core import (
     BLACK,
     DEFAULT_RULES,
@@ -16,11 +14,12 @@ from ..core import (
     format_board,
     legal_moves,
     parse_position,
+    perft,
     terminal_status,
 )
 from ..exact import ExactSolver
+from ..native_verify import verify_native_moves
 from ..search import SearchLimits
-from ..selfplay import train_self_play
 from .common import _get_engine, _get_state
 
 
@@ -45,14 +44,6 @@ def _print_result(result) -> None:
     else:
         wdl_text = f"{result.bound.lower.name}..{result.bound.upper.name}"
     print(f"wdl: {wdl_text}")
-    if result.proof_strategy_used:
-        print("proof strategy: verified safe move set")
-    estimate = result.policy_value
-    print(
-        f"self-play W/D/L: {estimate.win:.3f}/{estimate.draw:.3f}/"
-        f"{estimate.loss:.3f}  policy: {estimate.policy:.3f}  "
-        f"effective evidence: {estimate.samples:g}"
-    )
     if result.distance.dtm is not None:
         print(f"DTM: {result.distance.dtm} plies (exact under no-progress rules)")
     elif result.distance.dtr is not None:
@@ -69,14 +60,31 @@ def _print_result(result) -> None:
     print(f"pv: {pv}")
 
 
+def command_perft(args: argparse.Namespace) -> int:
+    state = _get_state(args)
+    for depth in range(1, args.depth + 1):
+        print(f"depth {depth}: {perft(state, depth)}")
+    return 0
+
+
+def command_verify_native(args: argparse.Namespace) -> int:
+    result = verify_native_moves(
+        args.executable,
+        samples=args.samples,
+        seed=args.seed,
+        exact_samples=args.exact_samples,
+        exact_no_progress=args.exact_no_progress,
+    )
+    print(f"positions compared: {result.samples}")
+    print(f"legal moves compared: {result.compared_moves}")
+    print(f"exact 3-piece positions compared: {result.exact_samples}")
+    print("native differential verification: PASS")
+    return 0
+
+
 def command_bestmove(args: argparse.Namespace) -> int:
     state = _get_state(args)
     engine = _get_engine(args)
-    if (
-        engine.proof_strategy is not None and
-        state.turn != engine.proof_strategy.root_player
-    ):
-        raise ValueError("proof strategy belongs to the other side")
     result = engine.search(
         state,
         SearchLimits(args.depth, args.time_ms, args.win_margin),
@@ -90,11 +98,6 @@ def command_bestmove(args: argparse.Namespace) -> int:
 def command_play(args: argparse.Namespace) -> int:
     state = _get_state(args)
     engine = _get_engine(args)
-    if (
-        engine.proof_strategy is not None and
-        args.human == engine.proof_strategy.root_player
-    ):
-        raise ValueError("proof strategy belongs to the human side, not the engine")
     history: Counter = Counter({state.position_key: 1})
     while True:
         print()
@@ -154,106 +157,9 @@ def command_solve(args: argparse.Namespace) -> int:
     return 0
 
 
-def command_arena(args: argparse.Namespace) -> int:
-    score = paired_match(
-        pairs=args.pairs,
-        mode_a=args.mode_a,
-        mode_b=args.mode_b,
-        limits=SearchLimits(args.depth, args.time_ms, args.win_margin),
-        opening_plies=args.opening_plies,
-        seed=args.seed,
-        exact_piece_limit=args.exact_pieces,
-        exact_max_states=args.max_states,
-    )
-    print(f"A ({args.mode_a}) wins: {score.a_wins}")
-    print(f"draws: {score.draws}")
-    print(f"B ({args.mode_b}) wins: {score.b_wins}")
-    for number, game in enumerate(score.games, 1):
-        winner = "draw" if game.winner is None else ("black" if game.winner == BLACK else "red")
-        print(f"game {number}: {winner}, {game.reason}, {len(game.moves)} plies")
-    return 0
-
-
-def command_train_selfplay(args: argparse.Namespace) -> int:
-    state = _get_state(args)
-    engine = _get_engine(args)
-    summary = train_self_play(
-        engine.policy_value_model,
-        engine,
-        SearchLimits(args.depth, args.time_ms, args.win_margin),
-        games=args.games,
-        rules=engine.rules,
-        seed=args.seed,
-        exploration_rate=args.exploration_rate,
-        exploration_score_margin=args.exploration_score_margin,
-        temperature=args.temperature,
-        max_game_plies=args.max_game_plies,
-        start=state,
-    )
-    engine.policy_value_model.save(args.output_model)
-    print(
-        f"self-play games: {summary.games}  black/draw/red: "
-        f"{summary.black_wins}/{summary.draws}/{summary.red_wins}"
-    )
-    print(
-        f"new samples: {summary.samples}  plies: {summary.plies}  "
-        f"truncated (not labeled): {summary.truncated}"
-    )
-    print(
-        f"model totals: {engine.policy_value_model.games} games, "
-        f"{engine.policy_value_model.samples} samples"
-    )
-    print(f"model: {args.output_model}")
-    return 0
-
-
-def command_gauntlet(args: argparse.Namespace) -> int:
-    score = compare_modes_against_shallow_opponent(
-        pairs=args.pairs,
-        mode_a=args.mode_a,
-        mode_b=args.mode_b,
-        challenger_limits=SearchLimits(args.depth, args.time_ms, args.win_margin),
-        opponent_limits=SearchLimits(args.opponent_depth, args.opponent_time_ms),
-        opening_plies=args.opening_plies,
-        seed=args.seed,
-        exact_piece_limit=args.exact_pieces,
-        exact_max_states=args.max_states,
-        opponent_error_rate=args.opponent_error_rate,
-        opponent_temperature=args.opponent_temperature,
-    )
-    print(
-        f"against best/depth-{args.opponent_depth} opponent "
-        f"with error rate {args.opponent_error_rate:.1%}"
-    )
-    print(
-        f"A ({args.mode_a}) W/D/L: "
-        f"{score.mode_a.wins}/{score.mode_a.draws}/{score.mode_a.losses}"
-    )
-    print(
-        f"B ({args.mode_b}) W/D/L: "
-        f"{score.mode_b.wins}/{score.mode_b.draws}/{score.mode_b.losses}"
-    )
-    return 0
-
-
-def command_gui(args: argparse.Namespace) -> int:
-    from ..server import run_server
-    isa = getattr(args, "isa", None)
-    extra = {"isa_tier": isa} if isa is not None else {}
-    run_server(
-        port=args.port,
-        open_browser=not args.no_browser,
-        native_library=args.native_library,
-        nnue_model=args.nnue_model,
-        release_pointer=args.release_pointer,
-        release_profile=args.release_profile,
-        **extra,
-    )
-    return 0
-
-
 def command_uci(args: argparse.Namespace) -> int:
     from ..uci import run_protocol
+
     isa = getattr(args, "isa", None)
     extra = {"isa_tier": isa} if isa is not None else {}
     return run_protocol(

@@ -3,10 +3,9 @@ RULESET.json text eol=lf
 *.sh text eol=lf
 native/*.h text eol=lf
 
-# Exclude tests, build tooling, schemas, docs, and release metadata from GitHub Linguist
-# language statistics so the repository language bar reflects the core engine (C17 + Python + Web GUI).
+# Exclude tests, build tooling, docs, and release metadata from GitHub Linguist
+# language statistics so the repository language bar reflects the core engine (C17 + Python).
 tests/** linguist-documentation
 tools/** linguist-documentation
-schemas/** linguist-documentation
 releases/** linguist-documentation
 docs/** linguist-documentation

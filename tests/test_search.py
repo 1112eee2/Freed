@@ -3,7 +3,6 @@ import unittest
 from makhos.core import BLACK, BLACK_KING, BLACK_MAN, Move, RED_KING, RED_MAN, Rules, apply_move, legal_moves, parse_position, state_from_pieces
 from makhos.exact import Outcome
 from makhos.native_tablebase import NativeProbe
-from makhos.proof import EndgameOracle, NonLossProver, ProofStrategy, _exact_state_id
 from makhos.search import Engine, Mode, RootCandidate, SearchLimits, UNKNOWN_WDL, WDLBound
 
 
@@ -14,58 +13,6 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(UNKNOWN_WDL.text, "UNKNOWN")
         self.assertEqual(WDLBound(Outcome.LOSS, Outcome.DRAW).text, "LOSS..DRAW")
         self.assertEqual(WDLBound(Outcome.DRAW, Outcome.WIN).text, "DRAW..WIN")
-
-    def test_proof_tablebase_leaf_derives_safe_fallback_moves(self):
-        class DrawNative:
-            no_progress_plies = 1
-
-            @staticmethod
-            def probe(_state):
-                return NativeProbe(Outcome.DRAW, None)
-
-        state = parse_position("B:BK1:RK32")
-        rules = Rules(repetition_limit=None, no_progress_plies=1)
-        oracle = EndgameOracle(native=DrawNative())
-        certificate, _ = NonLossProver(
-            rules, oracle, node_budget=10
-        ).prove(state, BLACK)
-        self.assertEqual(
-            certificate["nodes"][certificate["root"]]["kind"],
-            "tablebase",
-        )
-        strategy = ProofStrategy(certificate, oracle)
-        safe_moves = strategy.moves_for(state)
-        self.assertEqual(len(safe_moves), 7)
-        result = Engine(
-            Rules(repetition_limit=3, no_progress_plies=1),
-            exact_piece_limit=0,
-            proof_strategy=strategy,
-        ).search(state, SearchLimits(depth=1), mode=Mode.WIN)
-        self.assertEqual(result.proof_safe_moves, safe_moves)
-        self.assertIn(result.move, safe_moves)
-        self.assertGreaterEqual(result.bound.lower, Outcome.DRAW)
-
-    def test_json_tablebase_leaf_continues_outside_certificate_frontier(self):
-        class DrawNative:
-            max_pieces = 3
-            no_progress_plies = 80
-
-            @staticmethod
-            def probe(_state):
-                return NativeProbe(Outcome.DRAW, None)
-
-        root = parse_position("B:BK1:RK32")
-        rules = Rules(repetition_limit=None, no_progress_plies=80)
-        oracle = EndgameOracle(native=DrawNative())
-        certificate, _ = NonLossProver(
-            rules, oracle, node_budget=10
-        ).prove(root, BLACK)
-        strategy = ProofStrategy(certificate, oracle)
-        first = strategy.moves_for(root)[0]
-        opponent_state = apply_move(root, first, validate=False)
-        reply = legal_moves(opponent_state)[0]
-        continuation = apply_move(opponent_state, reply, validate=False)
-        self.assertTrue(strategy.moves_for(continuation))
 
     def test_engine_fails_closed_if_strategy_returns_no_move(self):
         class EmptyStrategy:
@@ -84,84 +31,6 @@ class SearchTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "no safe moves"):
             engine.search(state, SearchLimits(depth=1), mode=Mode.WIN)
-
-    def test_native_v2_certificate_ids_drive_runtime_strategy(self):
-        state = parse_position("B:BK1:RK32")
-        rules = Rules(repetition_limit=None, no_progress_plies=1)
-        oracle = EndgameOracle()
-        certificate, _ = NonLossProver(
-            rules, oracle, node_budget=100
-        ).prove(state, BLACK)
-        id_map = {
-            old_id: _exact_state_id(parse_position(
-                node["position"], reversible_plies=node["clock"]
-            ))
-            for old_id, node in certificate["nodes"].items()
-        }
-        for node in certificate["nodes"].values():
-            for edge in node.get("edges", ()):
-                edge["child"] = id_map[edge["child"]]
-        certificate["nodes"] = {
-            id_map[old_id]: node
-            for old_id, node in certificate["nodes"].items()
-        }
-        certificate["root"] = id_map[certificate["root"]]
-        certificate["format"] = "makhos-nonloss-proof-v2"
-
-        strategy = ProofStrategy(certificate, oracle)
-        self.assertEqual(strategy.move_for(state).notation, "1-6")
-
-    def test_all_certified_safe_moves_remain_available_to_policy(self):
-        state = parse_position("B:BK1:RK32")
-        rules = Rules(repetition_limit=None, no_progress_plies=1)
-        oracle = EndgameOracle()
-        certificate, _ = NonLossProver(
-            rules,
-            oracle,
-            node_budget=100,
-            collect_all_choices=True,
-        ).prove(state, BLACK)
-        self.assertIsNotNone(certificate)
-        strategy = ProofStrategy(certificate, oracle)
-        safe_moves = strategy.moves_for(state)
-        self.assertEqual(len(safe_moves), 7)
-
-        engine = Engine(
-            Rules(repetition_limit=3, no_progress_plies=1),
-            exact_piece_limit=0,
-            proof_strategy=strategy,
-        )
-        for mode in (Mode.BEST, Mode.WIN):
-            result = engine.search(state, SearchLimits(depth=1), mode=mode)
-            self.assertTrue(result.proof_strategy_used)
-            self.assertEqual(result.proof_safe_moves, safe_moves)
-            self.assertEqual(
-                {candidate.move for candidate in result.candidates},
-                set(safe_moves),
-            )
-            self.assertIn(result.move, safe_moves)
-            self.assertGreaterEqual(result.bound.lower, Outcome.DRAW)
-
-    def test_verified_proof_strategy_forces_certificate_move(self):
-        state = parse_position("B:BK1:RK32")
-        rules = Rules(repetition_limit=None, no_progress_plies=1)
-        oracle = EndgameOracle()
-        certificate, _ = NonLossProver(
-            rules, oracle, node_budget=100
-        ).prove(state, BLACK)
-        self.assertIsNotNone(certificate)
-        strategy = ProofStrategy(certificate, oracle)
-        expected = strategy.move_for(state)
-        result = Engine(
-            Rules(repetition_limit=3, no_progress_plies=1),
-            exact_piece_limit=0,
-            proof_strategy=strategy,
-        ).search(state, SearchLimits(depth=1), mode=Mode.WIN)
-        self.assertEqual(result.move, expected)
-        self.assertTrue(result.proof_strategy_used)
-        self.assertGreaterEqual(result.bound.lower, Outcome.DRAW)
-        with self.assertRaisesRegex(ValueError, "outside the verified"):
-            strategy.move_for(parse_position("B:BK2:RK32"))
 
     def test_engine_finds_forced_capture(self):
         state = state_from_pieces(
