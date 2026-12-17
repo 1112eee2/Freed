@@ -69,12 +69,14 @@ class ServerApiTests(unittest.TestCase):
         close_global_engine()
 
     def test_production_prefers_accepted_native_library(self) -> None:
+        from makhos.native import native_library_name
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             build = root / "build"
             build.mkdir()
-            candidate = build / "makhos_native.dll"
-            accepted = build / "makhos_native_accepted.dll"
+            candidate = build / native_library_name("makhos_native")
+            accepted = build / native_library_name("makhos_native_accepted")
             candidate.write_bytes(b"candidate")
 
             self.assertEqual(production_native_library(root), candidate)

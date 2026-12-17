@@ -260,6 +260,8 @@ class NativeSearchTests(unittest.TestCase):
         self.assertGreater(result.nodes, 0)
 
     def test_accepted_library_does_not_advertise_experimental_fixed_search(self):
+        if LIBRARY.name != "makhos_native_accepted.dll":
+            self.skipTest("legacy accepted DLL not present in source-only checkout")
         with NativeSearch(
             LIBRARY,
             hash_power=16,

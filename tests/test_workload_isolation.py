@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from makhos.workload_isolation import (
 )
 
 
+@unittest.skipUnless(os.name == "nt", "workload isolation uses Win32 named events and msvcrt locks")
 class WorkloadIsolationTests(unittest.TestCase):
     def test_interactive_event_is_live_only_while_lease_is_open(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
