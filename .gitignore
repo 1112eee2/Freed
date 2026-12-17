@@ -10,17 +10,15 @@ htmlcov/
 /build/
 !tools/build/
 *.dll
+*.so
+*.dylib
 *.exe
 *.obj
+*.o
 *.exp
 *.lib
 *.bin
 *.tt
-
-# Exceptions: V1 NNUE model, accepted baseline DLL and the quantization contract
-!build/nnue_quantized_v1/model_a.mknnue
-!build/makhos_native_accepted.dll
-!build/nnue_phase1_evidence/quantization_contract_v2.json
 
 # Packaging output
 /dist/
@@ -36,9 +34,6 @@ saved_games/
 .idea/
 Thumbs.db
 [Dd]esktop.ini
-
-# Claude Code local state and worktrees
-/.claude/
 
 # Secrets: never commit environment files, private keys or certificates
 .env

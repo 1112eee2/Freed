@@ -30,19 +30,15 @@ Major engine, NNUE, multi-ISA, protocol, and tooling release.
   plus TB4–6 win progress ordering fix for `-TbWinBand`.
 - **Clockless TB2–6 Support:** full support for `invincible2` clockless rules and WDL+distance tables.
 
-### Protocol, Replay, Book & GUI
-- **Official Thai Makhos PDN/PGN Codec (`makhos/pdn.py`):** parser, serializer, match
-  summarizer, companion `.pgn` export on game save, `/api/pgn/parse` and `/api/game/export-pgn`,
-  and interactive multi-game replay viewer + scoreboard in the Web GUI.
-- **Per-Ply Game Autosave:** prevents losing in-progress browser games.
+### Protocol, Book & Cross-Platform Engineering
 - **DOE Opening Book V2 Support (`makhos/opening_book.py`):** safe / sharp / sharp-varied
   selection with `min_safe_cp` floor and `require_expanded=True` frontier safety (default OFF).
-- **UCI CLI Enhancements:** `--isa`, `--own-book`, `--book-mode`, `--book-seed`,
-  `--no-learned-losses`, `--rules-profile`, and `OwnBook` preservation across `ucinewgame`.
-- **Cross-Platform & Code Hardening (Tech Debt Phases 1–2):** eliminated DLL `exit()` calls,
+- **UCI CLI Enhancements (`makhos/uci.py`):** `--isa`, `--own-book`, `--book-mode`, `--book-seed`,
+  `--rules-profile`, and `OwnBook` preservation across `ucinewgame`.
+- **Cross-Platform & Code Hardening:** eliminated DLL `exit()` calls,
   `_Thread_local` NNUE errors, `makhos_os_sync.h` (Win32 + POSIX SMP/Pool), strict-aliasing-free
-  `union NativeTTEntry`, heap-allocated search context, `tools/build/build_universal.sh`,
-  GitHub Actions CI (`.github/workflows/ci.yml`), and companion desktop GUI
+  `union NativeTTEntry`, heap-allocated search context, POSIX `Makefile`, `tools/build/build_universal.sh`,
+  GitHub Actions CI (`.github/workflows/ci.yml`), and standalone companion desktop GUI
   [**MakhosArena**](https://github.com/1112eee2/MakhosArena).
 
 ### Verified Results (Bare — Book OFF)

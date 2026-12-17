@@ -129,7 +129,6 @@ class _RepetitionCensusTelemetry(ctypes.Structure):
 NATIVE_LAZY_SMP_MAX_THREADS = 1024
 _NATIVE_LAZY_SMP_MIN_TT_ENTRIES = 1 << 12
 _NATIVE_LAZY_SMP_MAX_TT_ENTRIES = 1 << 36
-_NATIVE_ROOT_PVS_MAX_THREADS = 12
 
 
 class _LazySmpStats(ctypes.Structure):
@@ -139,31 +138,6 @@ class _LazySmpStats(ctypes.Structure):
         ("aggregate_nodes", ctypes.c_uint64),
         ("leader_nodes", ctypes.c_uint64),
         ("leader_depth", ctypes.c_uint32),
-    ]
-
-
-class _RootPvsShadowStats(ctypes.Structure):
-    _fields_ = [
-        ("requested_threads", ctypes.c_uint32),
-        ("effective_threads", ctypes.c_uint32),
-        ("active_helpers", ctypes.c_uint32),
-        ("completed_depth", ctypes.c_uint32),
-        ("attempted_depth", ctypes.c_uint32),
-        ("main_hash_power", ctypes.c_uint32),
-        ("helper_hash_power", ctypes.c_uint32),
-        ("shadow_iterations", ctypes.c_uint32),
-        ("allocated_tt_bytes", ctypes.c_uint64),
-        ("main_nodes", ctypes.c_uint64),
-        ("helper_nodes", ctypes.c_uint64),
-        ("scout_tasks_started", ctypes.c_uint64),
-        ("scout_tasks_completed", ctypes.c_uint64),
-        ("scout_fail_highs", ctypes.c_uint64),
-        ("scout_ready_before_main", ctypes.c_uint64),
-        ("scout_ready_fail_highs", ctypes.c_uint64),
-        ("scout_ready_above_current_alpha", ctypes.c_uint64),
-        ("scout_tasks_aborted", ctypes.c_uint64),
-        ("worker_failures", ctypes.c_uint64),
-        ("main_wait_us", ctypes.c_uint64),
     ]
 
 
@@ -376,30 +350,6 @@ class NativeLazySmpStats:
     worker_depth: tuple[int, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class NativeRootPvsShadowStats:
-    requested_threads: int
-    effective_threads: int
-    active_helpers: int
-    completed_depth: int
-    attempted_depth: int
-    main_hash_power: int
-    helper_hash_power: int
-    shadow_iterations: int
-    allocated_tt_bytes: int
-    main_nodes: int
-    helper_nodes: int
-    scout_tasks_started: int
-    scout_tasks_completed: int
-    scout_fail_highs: int
-    scout_ready_before_main: int
-    scout_ready_fail_highs: int
-    scout_ready_above_current_alpha: int
-    scout_tasks_aborted: int
-    worker_failures: int
-    main_wait_us: int
-
-
 def _unpack_lazy_smp_stats(
     raw: _LazySmpStats,
     worker_nodes,
@@ -414,17 +364,6 @@ def _unpack_lazy_smp_stats(
         leader_depth=int(raw.leader_depth),
         worker_nodes=tuple(int(worker_nodes[index]) for index in range(threads)),
         worker_depth=tuple(int(worker_depth[index]) for index in range(threads)),
-    )
-
-
-def _unpack_root_pvs_shadow_stats(
-    raw: _RootPvsShadowStats,
-) -> NativeRootPvsShadowStats:
-    return NativeRootPvsShadowStats(
-        **{
-            field.name: int(getattr(raw, field.name))
-            for field in fields(NativeRootPvsShadowStats)
-        }
     )
 
 
@@ -2155,207 +2094,3 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
             NativeSearch._decode_native_result(result, None),
             nodes=self.stats.aggregate_nodes,
         )
-
-
-class NativeRootPvsShadowSearch:
-    """Candidate-only authoritative main search with shadow root scouts.
-
-    Helper results are measurement-only: the returned move, score, PV, depth,
-    and node count always come from the ordinary main search context.
-    """
-
-    def __init__(
-        self,
-        library: str | Path,
-        *,
-        threads: int,
-        hash_mb: int,
-    ) -> None:
-        if not 1 <= threads <= _NATIVE_ROOT_PVS_MAX_THREADS:
-            raise ValueError("root-PVS shadow threads must be in 1..12")
-        if hash_mb < 1:
-            raise ValueError("root-PVS shadow Hash must be positive")
-        self.path = Path(library)
-        if not self.path.is_file():
-            raise FileNotFoundError(f"native search library not found: {self.path}")
-        self.threads = threads
-        self.requested_hash_mb = hash_mb
-        self._library = ctypes.CDLL(str(self.path.resolve()))
-        self._lock = threading.RLock()
-        self._handle: int | None = None
-        self._closed = False
-        required = (
-            "makhos_root_pvs_shadow_available",
-            "makhos_root_pvs_shadow_backend",
-            "makhos_root_pvs_shadow_create",
-            "makhos_root_pvs_shadow_destroy",
-            "makhos_root_pvs_shadow_clear",
-            "makhos_root_pvs_shadow_run",
-            "makhos_root_pvs_shadow_stats",
-            "makhos_root_pvs_shadow_memory_bytes",
-        )
-        if not all(hasattr(self._library, name) for name in required):
-            raise RuntimeError("native root-PVS shadow search is unavailable")
-        self._configure_signatures()
-        if not self._library.makhos_root_pvs_shadow_available():
-            raise RuntimeError("native root-PVS shadow search is unavailable")
-        backend = self._library.makhos_root_pvs_shadow_backend()
-        self.backend = backend.decode("ascii")
-        handle = self._library.makhos_root_pvs_shadow_create(threads, hash_mb)
-        if not handle:
-            raise MemoryError("native root-PVS shadow allocation failed")
-        self._handle = int(handle)
-
-    def _configure_signatures(self) -> None:
-        library = self._library
-        library.makhos_root_pvs_shadow_available.argtypes = []
-        library.makhos_root_pvs_shadow_available.restype = ctypes.c_int
-        library.makhos_root_pvs_shadow_backend.argtypes = []
-        library.makhos_root_pvs_shadow_backend.restype = ctypes.c_char_p
-        library.makhos_root_pvs_shadow_create.argtypes = [
-            ctypes.c_int,
-            ctypes.c_int,
-        ]
-        library.makhos_root_pvs_shadow_create.restype = ctypes.c_void_p
-        library.makhos_root_pvs_shadow_destroy.argtypes = [ctypes.c_void_p]
-        library.makhos_root_pvs_shadow_destroy.restype = None
-        library.makhos_root_pvs_shadow_clear.argtypes = [ctypes.c_void_p]
-        library.makhos_root_pvs_shadow_clear.restype = ctypes.c_int
-        library.makhos_root_pvs_shadow_run.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_uint32,
-            ctypes.c_uint32,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.POINTER(_HistoryEntry),
-            ctypes.c_uint32,
-            ctypes.POINTER(_SearchResult),
-        ]
-        library.makhos_root_pvs_shadow_run.restype = ctypes.c_int
-        library.makhos_root_pvs_shadow_stats.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(_RootPvsShadowStats),
-        ]
-        library.makhos_root_pvs_shadow_stats.restype = ctypes.c_int
-        library.makhos_root_pvs_shadow_memory_bytes.argtypes = [ctypes.c_void_p]
-        library.makhos_root_pvs_shadow_memory_bytes.restype = ctypes.c_uint64
-
-    def _require_handle(self) -> int:
-        if self._closed or self._handle is None:
-            raise RuntimeError("native root-PVS shadow search is closed")
-        return self._handle
-
-    @property
-    def stats(self) -> NativeRootPvsShadowStats:
-        raw = _RootPvsShadowStats()
-        with self._lock:
-            status = self._library.makhos_root_pvs_shadow_stats(
-                self._require_handle(),
-                ctypes.byref(raw),
-            )
-        if status != 0:
-            raise RuntimeError(f"native root-PVS shadow stats failed ({status})")
-        return _unpack_root_pvs_shadow_stats(raw)
-
-    @property
-    def allocated_hash_mb(self) -> float:
-        return self.stats.allocated_tt_bytes / (1024 * 1024)
-
-    @property
-    def memory_bytes(self) -> int:
-        with self._lock:
-            return int(
-                self._library.makhos_root_pvs_shadow_memory_bytes(
-                    self._require_handle()
-                )
-            )
-
-    def clear(self) -> None:
-        with self._lock:
-            status = self._library.makhos_root_pvs_shadow_clear(
-                self._require_handle()
-            )
-        if status != 0:
-            raise RuntimeError(f"native root-PVS shadow clear failed ({status})")
-
-    def close(self) -> None:
-        with self._lock:
-            if self._closed:
-                return
-            if self._handle is not None:
-                self._library.makhos_root_pvs_shadow_destroy(self._handle)
-                self._handle = None
-            self._closed = True
-
-    def __enter__(self) -> "NativeRootPvsShadowSearch":
-        return self
-
-    def __exit__(self, *_args) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        try:
-            self.close()
-        except Exception:
-            pass
-
-    def search(
-        self,
-        state: State,
-        *,
-        depth: int,
-        time_ms: int | None,
-        no_progress_plies: int,
-        repetition_limit: int | None,
-        history: Mapping[tuple[tuple[int, ...], int], int] | None = None,
-    ) -> NativeSearchResult:
-        red, black, kings = _bitboards(state)
-        history_items = [
-            (key, count)
-            for key, count in (history or {}).items()
-            if count > 0
-        ]
-        history_array = (_HistoryEntry * len(history_items))()
-        for index, ((board, turn), count) in enumerate(history_items):
-            item_red, item_black, item_kings = _board_bitboards(board)
-            history_array[index] = _HistoryEntry(
-                item_red,
-                item_black,
-                item_kings,
-                turn,
-                min(int(count), 255),
-                (ctypes.c_uint8 * 2)(0, 0),
-            )
-        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
-        result = _SearchResult()
-        with self._lock:
-            status = self._library.makhos_root_pvs_shadow_run(
-                self._require_handle(),
-                red,
-                black,
-                kings,
-                state.turn,
-                native_clock,
-                depth,
-                time_ms or 0,
-                native_no_progress,
-                repetition_limit or 0,
-                history_array if history_items else None,
-                len(history_items),
-                ctypes.byref(result),
-            )
-        if status != 0:
-            messages = {
-                1: "invalid root-PVS shadow search arguments",
-                2: "native root-PVS shadow main-search failure",
-                4: "position is terminal",
-            }
-            raise RuntimeError(
-                messages.get(status, f"native root-PVS shadow search failed ({status})")
-            )
-        return NativeSearch._decode_native_result(result, None)

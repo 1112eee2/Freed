@@ -1,4 +1,4 @@
-"""Root-parallel native search used by the web GUI Threads option."""
+"""Root-parallel native search fallback for multi-threaded search."""
 
 from __future__ import annotations
 

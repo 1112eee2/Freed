@@ -1,20 +1,35 @@
 # Freed — Thai Makhos Engine (C17 + Multi-ISA NNUE + Persistent-Pool Lazy SMP)
 # POSIX / Linux / macOS / MSYS2 Makefile (Windows native builds use tools/build/build_universal.ps1)
 
-CC        ?= clang
-PYTHON    ?= python3
-ARCH      ?= native
-BUILD_DIR ?= build
-EXT       ?=
-SHLIB_EXT ?= .so
+ifeq ($(origin CC),default)
+  CC := clang
+endif
+PYTHON          ?= python3
+ARCH            ?= native
+BUILD_DIR       ?= build
+UNIVERSAL_TIERS ?= x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni
+EXTRA_CFLAGS    ?=
+EXTRA_LDFLAGS   ?=
 
-UNAME_S := $(shell uname -s 2>/dev/null || echo Unknown)
+UNAME_S      := $(shell uname -s 2>/dev/null || echo Unknown)
+EXT          :=
+SHLIB_EXT    := .so
+OS_CFLAGS    := -D_GNU_SOURCE
+SHLIB_CFLAGS := -shared -fPIC
+LDFLAGS      := -lpthread -ldl -lm
+NNUE_LDFLAGS := -lm
+
 ifeq ($(UNAME_S),Darwin)
   SHLIB_EXT := .dylib
+  OS_CFLAGS :=
+  LDFLAGS   := -lpthread -lm
 endif
 ifneq (,$(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring CYGWIN,$(UNAME_S)))
-  EXT       := .exe
-  SHLIB_EXT := .dll
+  EXT          := .exe
+  SHLIB_EXT    := .dll
+  OS_CFLAGS    :=
+  SHLIB_CFLAGS := -shared
+  LDFLAGS      := -lm
 endif
 
 # Architecture flags matching Freed's 6-tier Universal ISA hierarchy
@@ -38,10 +53,9 @@ else
   $(error Unsupported ARCH='$(ARCH)'. Use: native, x86-64, sse41-popcnt, avx2, bmi2, avxvnni, avx512vnni, znver3)
 endif
 
-BASE_CFLAGS := -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE
+BASE_CFLAGS := $(strip -std=c17 -Wall -Wextra -Werror -Wno-unused-function $(OS_CFLAGS) $(EXTRA_CFLAGS))
 OPT_CFLAGS  := -O3 $(ARCH_FLAGS)
 SAN_CFLAGS  := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
-LDFLAGS     := -lpthread -ldl -lm
 SAN_FLAGS   := -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSISTENT_SMP_POOL=1 \
                -DMAKHOS_NATIVE_LAZY_SMP=1 -DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1 \
                -DMAKHOS_SHARED_TT=1 -DMAKHOS_LOCKLESS_TT=1 -DMAKHOS_TT_CLUSTER16=1 \
@@ -52,10 +66,18 @@ SAN_FLAGS   := -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSIST
                -DMAKHOS_QSEARCH_FAST_SEE=1 -DMAKHOS_QSEARCH_SKIP_ROOT_TT=1 \
                -DMAKHOS_FAST_SEARCH_MOVEGEN=1
 
+NATIVE_SRC  := native/makhos_native.c
+NATIVE_DEPS := $(NATIVE_SRC) native/makhos_types.h native/makhos_format.h \
+               native/makhos_os_sync.h native/makhos_endgame_tb.h native/makhos_tbc_probe.c
+NNUE_SRC    := native/makhos_nnue_scalar.c
+NNUE_DEPS   := $(NNUE_SRC) native/makhos_nnue_known_hashes.h
+
 NATIVE_BIN  := $(BUILD_DIR)/makhos_native$(EXT)
 NATIVE_LIB  := $(BUILD_DIR)/makhos_native$(SHLIB_EXT)
 SAN_BIN     := $(BUILD_DIR)/makhos_native_san$(EXT)
 SAN_NNUE    := $(BUILD_DIR)/makhos_nnue_scalar_san$(SHLIB_EXT)
+
+RUN_BIN = $(if $(findstring /,$(1)),$(1),./$(1))
 
 .PHONY: all build perft verify sanitize universal test check-nnue clean help
 
@@ -73,40 +95,48 @@ help:
 	@echo "  make test                 Run Python & native unittest suite"
 	@echo "  make check-nnue           Verify generated NNUE SHA-256 header"
 	@echo "  make clean                Remove build/ artifacts created by this Makefile"
+	@echo ""
+	@echo "  Variables: CC=$(CC) PYTHON=$(PYTHON) ARCH=$(ARCH) BUILD_DIR=$(BUILD_DIR)"
 
-$(BUILD_DIR):
-	@mkdir -p $(BUILD_DIR)
+$(NATIVE_BIN): $(NATIVE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
-$(NATIVE_BIN): native/makhos_native.c | $(BUILD_DIR)
-	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) native/makhos_native.c -o $@ $(LDFLAGS)
-
-$(NATIVE_LIB): native/makhos_native.c | $(BUILD_DIR)
-	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) -shared -fPIC -DMAKHOS_NO_MAIN=1 native/makhos_native.c -o $@ $(LDFLAGS)
+$(NATIVE_LIB): $(NATIVE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
 build: $(NATIVE_BIN) $(NATIVE_LIB)
 
 perft: $(NATIVE_BIN)
-	@./$(NATIVE_BIN) perft 10 | tee $(BUILD_DIR)/perft10.txt
-	@grep -Fx "depth 10: 861842812" $(BUILD_DIR)/perft10.txt > /dev/null
+	@mkdir -p $(BUILD_DIR)
+	@rc=0; $(call RUN_BIN,$(NATIVE_BIN)) perft 10 > $(BUILD_DIR)/perft10.txt || rc=$$?; \
+	  cat $(BUILD_DIR)/perft10.txt; \
+	  test "$$rc" -eq 0 && \
+	  tr -d '\r' < $(BUILD_DIR)/perft10.txt | grep -Fx "depth 10: 861842812" > /dev/null
 	@echo "Perft(10) PASS: 861842812"
 
 verify: $(NATIVE_BIN)
 	$(PYTHON) -B -m makhos verify-native --executable $(NATIVE_BIN)
 
-sanitize: | $(BUILD_DIR)
-	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(SAN_FLAGS) native/makhos_native.c -o $(SAN_BIN) $(LDFLAGS)
-	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
-		./$(SAN_BIN) perft 8 | tee $(BUILD_DIR)/perft8_san.txt
-	@grep -Fx "depth 8: 14533014" $(BUILD_DIR)/perft8_san.txt > /dev/null
-	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) -shared -fPIC native/makhos_nnue_scalar.c -o $(SAN_NNUE) -lm
+sanitize: $(NATIVE_DEPS) $(NNUE_DEPS)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(SAN_FLAGS) $(NATIVE_SRC) -o $(SAN_BIN) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	@rc=0; UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+	  $(call RUN_BIN,$(SAN_BIN)) perft 8 > $(BUILD_DIR)/perft8_san.txt || rc=$$?; \
+	  cat $(BUILD_DIR)/perft8_san.txt; \
+	  test "$$rc" -eq 0 && \
+	  tr -d '\r' < $(BUILD_DIR)/perft8_san.txt | grep -Fx "depth 8: 14533014" > /dev/null
+	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(SHLIB_CFLAGS) $(NNUE_SRC) -o $(SAN_NNUE) $(NNUE_LDFLAGS) $(EXTRA_LDFLAGS)
 	@echo "Sanitizer smoke PASS"
 
 universal:
 	bash tools/build/build_universal.sh \
-		--output $(BUILD_DIR)/universal \
-		--cc $(CC) \
-		--speedpack-v3b \
-		--persistent-smp-pool
+	  --output $(BUILD_DIR)/universal \
+	  --cc $(CC) \
+	  --tiers $(UNIVERSAL_TIERS) \
+	  --speedpack-v3b \
+	  --persistent-smp-pool
 
 check-nnue:
 	$(PYTHON) -B tools/nnue2/gen_nnue_sha_header.py --check

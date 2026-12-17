@@ -25,12 +25,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Clang, LLD, and LLVM toolchain
+      - name: Install Clang, LLD, LLVM, and Make toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld llvm
+          sudo apt-get install -y --no-install-recommends clang lld llvm make
           clang --version
           ld.lld --version
+          make --version | head -n 2
 
       - name: Syntax-check Linux universal build script
         run: |
@@ -53,33 +54,13 @@ jobs:
           python -B -c "import json, pathlib; m = json.loads(pathlib.Path('build/ci_universal/universal_manifest.json').read_text()); assert len(m['native_library_variants']) == 6; assert len(m['native_endgame_library_variants']) == 6; print('Linux universal manifest OK:', list(m['native_library_variants']))"
 
       - name: Verify generated NNUE SHA-256 header
-        run: python -B tools/nnue2/gen_nnue_sha_header.py --check
+        run: make check-nnue PYTHON=python
 
       - name: ASan + UBSan native smoke (Perft + SpeedPackV3B + PersistentSmpPool + NNUE scalar)
-        env:
-          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
-        run: |
-          clang -O1 -g -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
-            -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSISTENT_SMP_POOL=1 \
-            -DMAKHOS_NATIVE_LAZY_SMP=1 -DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1 \
-            -DMAKHOS_SHARED_TT=1 -DMAKHOS_LOCKLESS_TT=1 -DMAKHOS_TT_CLUSTER16=1 \
-            -DMAKHOS_BITBOARD_FAST_CAPTURE=1 -DMAKHOS_BITBOARD_FAST_QUIET=1 \
-            -DMAKHOS_QSEARCH_CAPTURE_ONLY=1 -DMAKHOS_QSEARCH_NO_REDUNDANT_LEGAL=1 \
-            -DMAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY=1 \
-            -DMAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY=1 \
-            -DMAKHOS_QSEARCH_FAST_SEE=1 -DMAKHOS_QSEARCH_SKIP_ROOT_TT=1 \
-            -DMAKHOS_FAST_SEARCH_MOVEGEN=1 \
-            -fsanitize=address,undefined -fno-sanitize-recover=all \
-            native/makhos_native.c -o build/makhos_native_san -lpthread -ldl -lm
-          ./build/makhos_native_san perft 8 | tee build/perft8_san.txt
-          grep -Fx "depth 8: 14533014" build/perft8_san.txt
-          clang -O1 -g -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
-            -shared -fPIC -fsanitize=address,undefined -fno-sanitize-recover=all \
-            native/makhos_nnue_scalar.c -o build/makhos_nnue_scalar_san.so -lm
+        run: make sanitize CC=clang
 
       - name: Run Python & native unit test suite
-        run: python -B -m unittest discover -s tests -p "test_*.py" -v
+        run: make test PYTHON=python
 
   windows-x64:
     name: Windows x64 (Clang Orchestrator + Tests)

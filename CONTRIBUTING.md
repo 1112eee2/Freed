@@ -33,27 +33,26 @@ python -B -m unittest discover -s tests -p "test_*.py"
 python -B tools/nnue2/gen_nnue_sha_header.py --check
 ```
 
-### Linux / macOS
+### Linux / macOS (`Makefile`)
 
 ```bash
-# 1. Build native binary + Perft(1..10) + differential check
-mkdir -p build
-clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
-    native/makhos_native.c -o build/makhos_native -lpthread -ldl -lm
-./build/makhos_native perft 10
-python3 -B -m makhos verify-native --executable build/makhos_native
+# 1. Build native binary + verify Perft(1..10) + differential check
+make build ARCH=native
+make perft verify
 
-# 2. Build Universal 6-tier Linux bundle
-bash tools/build/build_universal.sh --output build/universal --cc clang \
-    --speedpack-v3b --persistent-smp-pool
+# 2. Run ASan + UBSan smoke check
+make sanitize
 
-# 3. Run tests
-python3 -B -m unittest discover -s tests -p "test_*.py"
+# 3. Build Universal 6-tier Linux bundle
+make universal
+
+# 4. Run tests and NNUE SHA header check
+make test check-nnue
 ```
 
 ## Engineering standards
 
-- **Immutable rules & baseline:** Do not modify [RULESET.json](RULESET.json), `makhos/core.py`, or `build/makhos_native_accepted.dll` unless fixing a proven, independently verified rule bug.
+- **Immutable rules & release contracts:** Do not modify [RULESET.json](RULESET.json), `makhos/core.py`, `config/gui_release.json`, or `releases/freed-v2.0.0/manifest.json` unless fixing a proven, independently verified rule bug or cutting a new signed release.
 - **Zero compiler warnings & sanitizer clean:** Native C17 changes must compile cleanly with `-Wall -Wextra -Werror` and pass `ASan + UBSan` (`-fsanitize=address,undefined -fno-sanitize-recover=all`, matching `.github/workflows/ci.yml`).
 - **Bit-exact speed patches:** Pure performance optimizations (`SpeedPack*`, SIMD kernels, movegen) must prove `0` evaluation and `0` search mismatches across both `project` and `invincible2` rules before merging.
 - **Double-Confirmation SPRT for strength changes:** Non-functional-preserving search, time-management, or NNUE changes must pass paired SPRT at both short (e.g. `2s+0.05s`) and longer (e.g. `6s+0.06s`) time controls with Book OFF.
