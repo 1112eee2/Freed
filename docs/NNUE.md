@@ -4,8 +4,8 @@ Freed scores non-terminal positions with a compact integer NNUE (efficiently upd
 neural network). Terminal positions, draw rules, proofs, and endgame tablebases always
 take precedence over NNUE.
 
-This document covers both the **V2 U3B2 architecture** (`thai-makhos-pair-921-v3`, active on
-`swarm/base-9`) and the historical **V1 architecture** (`thai-makhos-shared-137-v1`, shipped
+This document covers both the **V2 U3B2 architecture** (`thai-makhos-pair-921-v3`, shipped in
+Freed `v2.0.0`) and the historical **V1 architecture** (`thai-makhos-shared-137-v1`, shipped
 in `v1.0.x`).
 
 ---
@@ -94,5 +94,5 @@ The original V1 network (`build/nnue_quantized_v1/model_a.mknnue`, SHA-256 `07B9
 reference oracle in [`makhos/nnue_features.py`](../makhos/nnue_features.py)), two 128-wide
 `int16` accumulators (`FEATURE_SCALE = 2048`), a dense `256 → 32 → 1` head (`ACTIVATION_SCALE = 127`,
 `HIDDEN_WEIGHT_SCALE = 256`, `OUTPUT_WEIGHT_SCALE = 192`), and gained ~+80 Elo over HCE at 12T
-(see [`releases/nnue-v1-20260908`](../releases/nnue-v1-20260908/)). Its training and audit scripts
+(archived in the `v1.0.0` release). Its training and audit scripts
 are archived on the [`research-archive`](https://github.com/1112eee2/Freed/tree/research-archive) branch.

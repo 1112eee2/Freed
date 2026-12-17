@@ -25,7 +25,7 @@ class TB3Service:
     def _expire_locked(self):
         if self._state == "loading" and time.perf_counter() - self._started >= self.timeout_sec:
             self._state = "timeout"
-            self._error = "TB3 startup load exceeded its deadline; check storage and restart server"
+            self._error = "TB3 startup load exceeded its deadline; check storage and restart engine"
             self._generation += 1  # A late IO completion cannot publish readiness.
 
     def start(self) -> threading.Thread | None:

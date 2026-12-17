@@ -6,7 +6,6 @@ handles, TB3 warmup/service, configuration, and clear/close lifecycle.
 
 from __future__ import annotations
 
-from collections import Counter
 import hashlib
 from pathlib import Path
 import sys
@@ -17,9 +16,7 @@ from .core import (
     DEFAULT_RULES,
     EMPTY,
     Rules,
-    format_position,
     legal_moves,
-    parse_position,
 )
 from .clockless import NO_PROGRESS_UNLIMITED, is_clockless, tablebase_horizon
 from .compact_tb3 import CompactTablebase
@@ -99,27 +96,6 @@ def rules_profile_name(rules: Rules) -> str:
     """The profile key of ``rules`` (its own name for rules outside the table)."""
 
     return next((key for key, known in RULE_PROFILES.items() if known == rules), rules.name)
-
-
-def parse_position_history(data: dict, state) -> Counter:
-    """Validate browser-supplied repetition history against the current root."""
-
-    raw_history = data.get("history")
-    if raw_history is None:
-        return Counter({state.position_key: 1})
-    if not isinstance(raw_history, list) or not 1 <= len(raw_history) <= 1000:
-        raise ValueError("history must be a JSON array with 1..1000 positions")
-    counts: Counter = Counter()
-    last_key = None
-    for index, text in enumerate(raw_history):
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError(f"history[{index}] must be a position string")
-        historical = parse_position(text)
-        counts[historical.position_key] += 1
-        last_key = historical.position_key
-    if last_key != state.position_key:
-        raise ValueError("history must end at the current position")
-    return counts
 
 
 def production_native_library(project_root: Path = PROJECT_ROOT) -> Path:
@@ -223,8 +199,7 @@ def configure_engine_release(
 ) -> dict | None:
     """Select the hash-checked release, or explicit files, for the shared engine.
 
-    The GUI server and the text protocol both start here, so they play the
-    same engine. Returns the release, or None for explicit files or an
+    Returns the release metadata, or None for explicit files or an
     unconfigured development checkout.
     """
 
@@ -509,7 +484,7 @@ def _close_engine_resources(engine: Engine) -> None:
 
 
 def native_backend_label(native_search) -> str:
-    """Name the native search backend for provenance and /api/engine."""
+    """Name the native search backend for provenance and UCI reporting."""
 
     if native_search is None:
         return "unavailable"
