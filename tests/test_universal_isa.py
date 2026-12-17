@@ -76,9 +76,10 @@ class CpuidHelperNativeTests(unittest.TestCase):
         if sys.platform == "win32":
             if find_clang() is None or not ORCHESTRATOR.is_file():
                 raise unittest.SkipTest("Windows LLVM Clang and build_orchestrator required")
+            ps_exe = shutil.which("pwsh") or "powershell"
             result = subprocess.run(
                 [
-                    "powershell",
+                    ps_exe,
                     "-NoProfile",
                     "-ExecutionPolicy",
                     "Bypass",

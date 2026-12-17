@@ -1,10 +1,15 @@
 import unittest
 
-import numpy as np
+try:
+    import numpy as np
+    from makhos.eval_tune import _metrics, fit_logistic_weights
+except ImportError:  # pragma: no cover - optional [tune] dependency
+    np = None  # type: ignore[assignment]
+    _metrics = None  # type: ignore[assignment]
+    fit_logistic_weights = None  # type: ignore[assignment]
 
-from makhos.eval_tune import _metrics, fit_logistic_weights
 
-
+@unittest.skipUnless(np is not None, "optional numpy dependency required for eval_tune tests")
 class EvaluationTuneTests(unittest.TestCase):
     def test_logistic_fit_improves_synthetic_soft_label_loss(self) -> None:
         features = np.asarray([

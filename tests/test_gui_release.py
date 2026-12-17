@@ -45,7 +45,7 @@ class GuiReleaseTests(unittest.TestCase):
         return load_release(self.pointer, root=self.root, **kwargs)
 
     def test_release_binds_exact_files_and_allows_explicit_hce_rollback(self):
-        self.assertEqual(self.load()["nnue_model"], self.model)
+        self.assertEqual(self.load()["nnue_model"].resolve(), self.model.resolve())
         rollback = self.load(profile="hce")
         self.assertFalse(rollback["nnue_enabled"])
         self.assertIsNone(rollback["nnue_model"])
@@ -95,7 +95,7 @@ class GuiReleaseTests(unittest.TestCase):
 
     def test_release_binds_its_endgame_library(self):
         endgame = self.name_endgame_library()
-        self.assertEqual(self.load()["native_endgame_library"], endgame)
+        self.assertEqual(self.load()["native_endgame_library"].resolve(), endgame.resolve())
 
     def test_endgame_library_drift_fails(self):
         self.name_endgame_library().write_bytes(b"another endgame")

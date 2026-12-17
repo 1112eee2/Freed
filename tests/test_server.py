@@ -230,6 +230,8 @@ class ServerApiTests(unittest.TestCase):
         self.assertIn("history must end", data["error"])
 
     def test_handle_bestmove(self) -> None:
+        if not (Path(__file__).resolve().parents[1] / "build" / "makhos_native_accepted.dll").is_file():
+            self.skipTest("native baseline DLL not present in source-only checkout")
         handler = DummyHandler({})
         pos_str = "B:BM25,26,27,28,29,30,31,32:RM1,2,3,4,5,6,7,8"
         handler.handle_bestmove({
@@ -267,6 +269,8 @@ class ServerApiTests(unittest.TestCase):
         self.assertIsNone(data["native_error"])
 
     def test_handle_bestmove_reports_parallel_backend(self) -> None:
+        if not (Path(__file__).resolve().parents[1] / "build" / "makhos_native_accepted.dll").is_file():
+            self.skipTest("native baseline DLL not present in source-only checkout")
         handler = DummyHandler({})
         pos_str = "B:BM25,26,27,28,29,30,31,32:RM1,2,3,4,5,6,7,8"
         handler.handle_bestmove({
@@ -358,6 +362,8 @@ class ServerApiTests(unittest.TestCase):
         self.assertFalse(args.native_endgame)
 
     def test_engine_reconfiguration_reuses_tablebases_and_engine(self) -> None:
+        if not (Path(__file__).resolve().parents[1] / "build" / "makhos_native_accepted.dll").is_file():
+            self.skipTest("native baseline DLL not present in source-only checkout")
         close_global_engine()
         first = get_default_engine(threads=1, hash_mb=16)
         ranked = first.ranked_tablebases

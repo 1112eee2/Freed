@@ -1,4 +1,9 @@
-# Exclude tests, build tooling, schemas, and release metadata from GitHub Linguist
+# Preserve exact LF line endings for hash-bound contracts, shell scripts, and generated headers
+RULESET.json text eol=lf
+*.sh text eol=lf
+native/*.h text eol=lf
+
+# Exclude tests, build tooling, schemas, docs, and release metadata from GitHub Linguist
 # language statistics so the repository language bar reflects the core engine (C17 + Python + Web GUI).
 tests/** linguist-documentation
 tools/** linguist-documentation
