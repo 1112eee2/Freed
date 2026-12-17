@@ -71,7 +71,10 @@ jobs:
             -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSISTENT_SMP_POOL=1 \
             -DMAKHOS_NATIVE_LAZY_SMP=1 -DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1 \
             -DMAKHOS_SHARED_TT=1 -DMAKHOS_LOCKLESS_TT=1 -DMAKHOS_TT_CLUSTER16=1 \
-            -DMAKHOS_FAST_SEARCH_MOVEGEN=1 -DMAKHOS_QSEARCH_CAPTURE_ONLY=1 \
+            -DMAKHOS_BITBOARD_FAST_CAPTURE=1 -DMAKHOS_BITBOARD_FAST_QUIET=1 \
+            -DMAKHOS_QSEARCH_CAPTURE_ONLY=1 -DMAKHOS_QSEARCH_NO_REDUNDANT_LEGAL=1 \
+            -DMAKHOS_QSEARCH_FAST_SEE=1 -DMAKHOS_QSEARCH_SKIP_ROOT_TT=1 \
+            -DMAKHOS_FAST_SEARCH_MOVEGEN=1 \
             -fsanitize=address,undefined -fno-sanitize-recover=all \
             native/makhos_native.c -o build/makhos_native_san -lpthread -ldl -lm
           ./build/makhos_native_san perft 8 | tee build/perft8_san.txt
@@ -139,7 +142,7 @@ jobs:
               -TtClocklessKey -TtCluster16 -NnueFastAvx2 -NnueU2 -NnueU3 `
               -NnueBuckets 2 -FeatureWidth 256 -LazySmp -Tunable -SmartTime -SmartTimeV2 `
               -SmpFrontierVote -SmpNmpTaintVerify -SpeedPackV2 -SpeedPackV3 `
-              -SpeedPackV3B -PersistentSmpPool
+              -SpeedPackV3B -PersistentSmpPool -SkipV1Prereqs
           }
 
       - name: Run Python & native unit test suite

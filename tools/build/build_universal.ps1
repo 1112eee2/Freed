@@ -128,6 +128,9 @@ if ($Lto) { $CommonSearchFlags['Lto'] = $true }
 if ($PgoUse) { $CommonSearchFlags['PgoUse'] = $PgoUse }
 if ($ModelPin) { $CommonSearchFlags['ModelPin'] = $ModelPin }
 if ($ModelV2b) { $CommonSearchFlags['ModelV2b'] = $true }
+if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'build\makhos_native_accepted.dll') -PathType Leaf)) {
+    $CommonSearchFlags['SkipV1Prereqs'] = $true
+}
 
 $CommonC4Flags = @{
     NnueU2       = $true

@@ -161,7 +161,10 @@ param(
     [int]$FeatureWidth = 0,
 
     [Parameter(Mandatory=$false)]
-    [switch]$TbWinBand
+    [switch]$TbWinBand,
+
+    [Parameter(Mandatory=$false)]
+    [switch]$SkipV1Prereqs
 )
 
 $ErrorActionPreference = 'Stop'
@@ -345,6 +348,10 @@ function Assert-Prerequisites {
 
     if (-not (Test-Path -LiteralPath $ClangCompiler -PathType Leaf)) {
         throw "LLVM Clang is unavailable: $ClangCompiler"
+    }
+
+    if ($SkipV1Prereqs) {
+        return
     }
 
     $Accepted = Join-Path $ProjectRoot 'build\makhos_native_accepted.dll'
