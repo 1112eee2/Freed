@@ -10,32 +10,32 @@ SHLIB_EXT ?= .so
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Unknown)
 ifeq ($(UNAME_S),Darwin)
-	SHLIB_EXT := .dylib
+  SHLIB_EXT := .dylib
 endif
 ifneq (,$(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring CYGWIN,$(UNAME_S)))
-	EXT       := .exe
-	SHLIB_EXT := .dll
+  EXT       := .exe
+  SHLIB_EXT := .dll
 endif
 
 # Architecture flags matching Freed's 6-tier Universal ISA hierarchy
 ifeq ($(ARCH),native)
-	ARCH_FLAGS := -march=native
+  ARCH_FLAGS := -march=native
 else ifeq ($(ARCH),x86-64)
-	ARCH_FLAGS := -march=x86-64
+  ARCH_FLAGS := -march=x86-64
 else ifeq ($(ARCH),sse41-popcnt)
-	ARCH_FLAGS := -march=x86-64 -msse4.1 -mpopcnt
+  ARCH_FLAGS := -march=x86-64 -msse4.1 -mpopcnt
 else ifeq ($(ARCH),avx2)
-	ARCH_FLAGS := -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi
+  ARCH_FLAGS := -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi
 else ifeq ($(ARCH),bmi2)
-	ARCH_FLAGS := -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mbmi2
+  ARCH_FLAGS := -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mbmi2
 else ifeq ($(ARCH),avxvnni)
-	ARCH_FLAGS := -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mbmi2 -mavxvnni
+  ARCH_FLAGS := -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mbmi2 -mavxvnni
 else ifeq ($(ARCH),avx512vnni)
-	ARCH_FLAGS := -march=x86-64 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mpopcnt -mbmi -mbmi2
+  ARCH_FLAGS := -march=x86-64 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mpopcnt -mbmi -mbmi2
 else ifeq ($(ARCH),znver3)
-	ARCH_FLAGS := -march=znver3
+  ARCH_FLAGS := -march=znver3
 else
-	$(error Unsupported ARCH='$(ARCH)'. Use: native, x86-64, sse41-popcnt, avx2, bmi2, avxvnni, avx512vnni, znver3)
+  $(error Unsupported ARCH='$(ARCH)'. Use: native, x86-64, sse41-popcnt, avx2, bmi2, avxvnni, avx512vnni, znver3)
 endif
 
 BASE_CFLAGS := -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE
