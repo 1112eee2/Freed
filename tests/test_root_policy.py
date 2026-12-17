@@ -5,15 +5,15 @@ import unittest
 from unittest import mock
 
 from makhos.core import Move
-from makhos.distance import EndgameDistance
 from makhos.exact import Outcome
 from makhos.parallel_native import ParallelNativeSearch, _RootResult
-from makhos.policy_value import PolicyValueEstimate
 from makhos.root_policy import choose_root
 from makhos.search import (
+    EndgameDistance,
     Engine,
     MATE_SCORE,
     Mode,
+    PolicyValueEstimate,
     RootCandidate,
     UNKNOWN_WDL,
     WDLBound,

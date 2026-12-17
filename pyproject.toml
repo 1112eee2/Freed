@@ -41,7 +41,6 @@ makhos = ["*.json"]
 
 [tool.setuptools.data-files]
 "share/freed" = ["RULESET.json"]
-"share/freed/web" = ["web/index.html", "web/app.js", "web/style.css"]
 "share/freed/config" = ["config/gui_release.json"]
 "share/freed/docs" = ["docs/NNUE.md", "docs/PROTOCOL.md"]
 

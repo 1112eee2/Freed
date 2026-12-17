@@ -11,11 +11,8 @@ from typing import Callable, Iterable, Mapping
 
 from .eval import evaluate_handcrafted
 from .exact import ExactSolver, Outcome, StateLimitExceeded
-from .distance import DistanceOracle, EndgameDistance
 from .native_tablebase import NativeTablebase
 from .native import NativeSearch, NativeSearchResult
-from .policy_value import EmpiricalPolicyValueModel, PolicyValueEstimate, PolicyValueModel
-from .proof import MappedProofStrategy, ProofStrategy
 from .ranked_tablebase import RankedTablebase
 from .clockless import (
     CLOCKLESS_MAX_DEPTH,
@@ -210,6 +207,56 @@ class TimeManager:
 
 
 @dataclass(frozen=True, slots=True)
+class EndgameDistance:
+    """Minimal exact distance metadata for endgame and clockless tablebase probes."""
+
+    outcome: Outcome | None = None
+    dtm: int | None = None
+    dtr: int | None = None
+    exact: bool = False
+
+    @classmethod
+    def unknown(cls) -> "EndgameDistance":
+        return cls(None, None, None, False)
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyValueEstimate:
+    """Neutral placeholder estimate retained for RootCandidate/SearchResult shape."""
+
+    win: float
+    draw: float
+    loss: float
+    policy: float
+    samples: float = 0.0
+
+    @property
+    def expected_score(self) -> float:
+        return self.win + 0.5 * self.draw
+
+    @classmethod
+    def neutral(cls) -> "PolicyValueEstimate":
+        return cls(0.0, 1.0, 0.0, 0.0, 0.0)
+
+
+class _NeutralPolicyValueModel:
+    def predict(self, state: State, moves: Iterable[Move]) -> dict[Move, PolicyValueEstimate]:
+        neutral = PolicyValueEstimate.neutral()
+        return {move: neutral for move in moves}
+
+
+class _NullDistanceOracle:
+    def __init__(self) -> None:
+        self.read_clock_zero = False
+        self._dtm_cache: dict = {}
+        self._dtr_cache: dict = {}
+        self._nodes = 0
+
+    def for_move(self, state: State, move: Move) -> EndgameDistance:
+        return EndgameDistance.unknown()
+
+
+@dataclass(frozen=True, slots=True)
 class RootCandidate:
     move: Move
     score: int
@@ -278,9 +325,9 @@ class Engine:
         native_tablebase: NativeTablebase | None = None,
         ranked_tablebase: RankedTablebase | None = None,
         ranked_tablebases: Iterable[RankedTablebase] = (),
-        policy_value_model: PolicyValueModel | None = None,
+        policy_value_model: object | None = None,
         distance_max_nodes: int = 0,
-        proof_strategy: ProofStrategy | MappedProofStrategy | None = None,
+        proof_strategy: object | None = None,
         enable_single_move_pruning: bool = True,
         eval_fn: Callable[[State, int], int] | None = None,
         native_search: NativeSearch | None = None,
@@ -361,7 +408,7 @@ class Engine:
             self.ranked_tablebases[tablebase.piece_count] = tablebase
         # Retained for callers that inspect the original single-tablebase slot.
         self.ranked_tablebase = ranked_tablebase
-        self.policy_value_model = policy_value_model or EmpiricalPolicyValueModel()
+        self.policy_value_model = policy_value_model or _NeutralPolicyValueModel()
         exact_rules = Rules(
             name=rules.name + "-no-repetition-tablebase",
             starting_player=rules.starting_player,
@@ -369,14 +416,7 @@ class Engine:
             no_progress_plies=horizon,
         )
         self._exact = ExactSolver(exact_rules, max_states=exact_max_states)
-        self._distance = DistanceOracle(
-            exact_rules,
-            native=native_tablebase,
-            ranked_tablebases=self.ranked_tablebases.values(),
-            exact_solver=self._exact,
-            exact_piece_limit=exact_piece_limit,
-            max_nodes=distance_max_nodes,
-        )
+        self._distance = _NullDistanceOracle()
         self._exact_failed: set[tuple] = set()
         self.nodes = 0
         self.tablebase_hits = 0

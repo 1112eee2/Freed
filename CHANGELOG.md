@@ -45,7 +45,7 @@ Major engine, NNUE, multi-ISA, protocol, and tooling release.
   GitHub Actions CI (`.github/workflows/ci.yml`), and companion desktop GUI
   [**MakhosArena**](https://github.com/1112eee2/MakhosArena).
 
-### Verified Results (Bare — Book OFF, Learned Losses OFF)
+### Verified Results (Bare — Book OFF)
 - **vs Invincible II (12T/512MB, `60s+1s`):** **100/100 undefeated (`0W–100D–0L`)**
 - **Open-Source Thai Makhos Gauntlet (1T/128MB, `300ms/move`, 200 games):**
   **`183W–17D–0L` (`95.75%`, `+541.1` agg. Elo)**

@@ -7,8 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from makhos.gui_release import load_release
-from makhos import server
-from tests.test_server import DummyHandler
 
 
 class GuiReleaseTests(unittest.TestCase):
@@ -106,27 +104,6 @@ class GuiReleaseTests(unittest.TestCase):
         self.bundle["profiles"]["nnue"]["native_endgame_library"] = "../outside.dll"
         self.publish()
         with self.assertRaisesRegex(ValueError, "escapes"): self.load()
-
-    def test_settings_failure_returns_http_error(self):
-        handler = DummyHandler({"position": "B:BM25,26:RM1,2"})
-        handler.path = "/api/bestmove"
-        with patch.object(server, "get_default_engine", side_effect=RuntimeError("NNUE model missing")):
-            handler.do_POST()
-        self.assertEqual(handler.response_status, 503)
-        result = json.loads(handler.wfile.bytes)
-        self.assertTrue(result["engine_unavailable"])
-        self.assertNotIn("bestmove", result)
-
-    def test_forced_move_never_initializes_unused_tb3(self):
-        server.close_global_engine()
-        self.addCleanup(server.close_global_engine)
-        handler = DummyHandler({})
-        with patch.object(server, "ensure_native_tablebase_ready", side_effect=AssertionError("unnecessary TB3 initialization")):
-            handler.handle_bestmove({"position": "B:BM18:RM14,1", "threads": 1, "hash_mb": 16})
-        result = json.loads(handler.wfile.bytes)
-        self.assertEqual(handler.response_status, 200)
-        self.assertEqual(result["search_backend"], "forced")
-        self.assertEqual(result["nodes"], 1)
 
 
 if __name__ == "__main__": unittest.main()

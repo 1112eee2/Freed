@@ -29,7 +29,7 @@ All 15 Windows x64 DLLs (1 baseline `makhos_cpuid.dll`, 7 search tiers, 7 C4 end
 | Double-SPRT Confirm (Cycle 48) | 1T, `6s+0.06s`, `invincible2` + TB2–6 vs `swarm/base-8` | **PASS** at 346p (351p final: **`+14.86 ± 8.77 Elo`**, `LLR +3.129`, **0 LL**, `180W-372D-150L`) |
 | 12T Head-to-Head (Cycle 49) | 12T/512MB, `10s+0.1s`, 100 pairs vs `swarm/base-8` | **`+6.95 ± 10.69 Elo`**, `37W-130D-33L`, Penta `[0,3,90,7,0]` (0 LL, 0 time overruns) |
 | Open-Source Gauntlet (Cycle 51) | **1T/128MB**, Book OFF, `project`, `300ms/move`, 200 games | **UNDEFEATED `183W–17D–0L`** (`95.75%`, **`+541.1` agg. Elo**, 0 losses vs CU_Makhos AlphaZero, MakHosFish-E2, Limakhos, makhos-thai-next-move) |
-| Invincible II Match (Cycle 55) | **12T/512MB**, `60s+1s`, **Bare** (Book OFF, Learned Losses OFF) | **UNDEFEATED `100 / 100` (`0W–100D–0L`, 0.00% loss)** — Black `0-48-0`, Red `0-52-0`, median `33.35M` / peak `67.90M NPS`, avg `d46.6` |
+| Invincible II Match (Cycle 55) | **12T/512MB**, `60s+1s`, **Bare** (Book OFF) | **UNDEFEATED `100 / 100` (`0W–100D–0L`, 0.00% loss)** — Black `0-48-0`, Red `0-52-0`, median `33.35M` / peak `67.90M NPS`, avg `d46.6` |
 | Direct V2 vs V1 (`v1.0.2`) Match (Cycle 56) | **1T/128MB**, `2s+0.05s`, `project` + TB3–6 + C4, **Bare**, 100 games | **`79W–20D–1L` (`89.00%`, `+363.2 ± 68.2 Elo`)**, Penta `[0,0,1,20,29]` (0 lost pairs / 50, 0 illegal/TO) |
 
 ## 3. Rollback Contract

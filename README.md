@@ -10,7 +10,7 @@
 
 **Freed** is the first strong, rules-exact, open-source engine for **Thai Makhos** (หมากฮอสไทย, Thai checkers) — engineered in C17 + AVX2/Universal Multi-ISA NNUE + Persistent-Pool Lazy SMP + 2–6 piece endgame tablebases.
 
-## Verified V2 Benchmarks (Bare Engine — Book OFF, Learned Losses OFF)
+## Verified V2 Benchmarks (Bare Engine — Book OFF)
 
 | Match / Benchmark | Settings | Score (W–D–L) | Strength / Notes |
 |---|---|---|---|
@@ -45,9 +45,8 @@ All **400 verified games** (100g vs Invincible II, 200g Open-Source Gauntlet, 10
   (4.85 billion positions under the 80-ply rule, plus clockless 2–6 piece WDL+distance tables
   under `invincible2`), accelerated by the overhauled **6.05× faster C4 native endgame**
   with `-TbWinBand` progress ordering
-- **Official Thai Makhos PDN/PGN & Opening Book:** full PDN/PGN game export, Web GUI
-  multi-game replay viewer, optional DOE Opening Book V2 (`6,000` positions, default OFF),
-  and UCI-style text protocol (`python -m makhos uci`; [protocol](docs/PROTOCOL.md))
+- **UCI Protocol & Opening Book:** UCI-style text protocol (`python -m makhos uci`;
+  [protocol](docs/PROTOCOL.md)) with optional DOE Opening Book V2 (`6,000` positions, default OFF)
 - **Desktop GUI (`MakhosArena`):** for an Arena-style standalone desktop GUI with engine
   tournaments, multi-engine UCI management, and game analysis, see our companion project
   [**MakhosArena**](https://github.com/1112eee2/MakhosArena)
@@ -63,8 +62,8 @@ All **400 verified games** (100g vs Invincible II, 200g Open-Source Gauntlet, 10
    join the TB6 parts (see [Tablebases](#tablebases)).
 3. *(Optional)* Download **`Freed-v2.0.0-doe-opening-book.mkbook.gz`** (6,000-position DOE
    opening book) and pass `--own-book <path>` to `python -m makhos uci` (or set UCI `OwnBook`).
-4. Launch the built-in Web GUI with `python server.py` (opens <http://localhost:8000>),
-   connect over UCI with `python -m makhos uci`, or load Freed inside
+4. Connect over UCI with `python -m makhos uci`, play in the terminal with
+   `python -m makhos play`, or load Freed inside
    [**MakhosArena**](https://github.com/1112eee2/MakhosArena).
 
 ## From source
@@ -76,13 +75,12 @@ git clone https://github.com/1112eee2/Freed.git
 cd Freed
 python -m makhos perft --depth 6          # move-generation check
 python -m makhos bestmove --depth 8       # best move from the start position
-python server.py                          # Web GUI (supports --isa, --release-pointer, --release-profile)
 python -m makhos uci                      # UCI protocol (supports --isa, --own-book, --rules-profile)
 ```
 
-The GUI and UCI entrypoints load the release named by `config/gui_release.json` (or
-`--release-pointer`), verify `makhos_cpuid` and the selected ISA variant against SHA-256
-before loading, and never silently fall back to HCE on checksum drift.
+The UCI entrypoint loads the release named by `config/gui_release.json` (or
+`--release-pointer`), verifies `makhos_cpuid` and the selected ISA variant against SHA-256
+before loading, and never silently falls back to HCE on checksum drift.
 
 Build a reproducible Universal 6-tier release bundle on Windows (`cpuid` + all 6 ISA tiers + matching `endgame_c4`):
 
@@ -136,12 +134,11 @@ Full definition: [RULESET.json](RULESET.json).
 
 | Path | Contents |
 |---|---|
-| `makhos/` | Python engine, CLI, UCI protocol, PDN/PGN codec, OpeningBook, GUI server, hash-bound release/ISA loader |
 | `native/` | C17 search, multi-ISA NNUE inference, CPUID detector, OS sync primitives, tablebase readers & builders |
-| `web/` | Browser GUI with multi-game PDN/PGN replay viewer |
-| `tests/` | Unit, parity, release, PDN/PGN, and native verification test suite |
+| `makhos/` | Minimal Python UCI protocol, CLI, OpeningBook, hash-bound release/ISA loader, and reference rules |
+| `tests/` | Unit, parity, release, UCI, and native verification test suite |
 | `tools/build/` | Reproducible build orchestrator (`build_orchestrator.ps1`) & Universal bundlers (`.ps1` / `.sh`) |
-| `config/`, `releases/` | Hash-bound GUI release pointers, manifests, and promotion attestations |
+| `config/`, `releases/` | Hash-bound release pointers, manifests, and promotion attestations |
 | `docs/` | Architecture notes ([NNUE](docs/NNUE.md), [text protocol](docs/PROTOCOL.md)) |
 
 Research notes, experiment evidence and SPRT records are on the
