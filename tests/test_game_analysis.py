@@ -22,6 +22,7 @@ from makhos.game_analysis import (
     parse_game_record,
     replay_game,
 )
+from tests._native_test_helpers import repo_root
 
 
 def sample_record() -> dict:
@@ -93,7 +94,7 @@ class GameAnalysisTests(unittest.TestCase):
             "mode": "best",
             "rules_profile": "project",
             "search_backend": "native-root-split",
-            "native_library": r"D:\ThaiMakhosEngine\build\makhos_native_accepted.dll",
+            "native_library": str(repo_root() / "build" / "makhos_native_accepted.dll"),
             "native_library_sha256": "a" * 64,
             "native_search_abi": 5,
             "nnue_enabled": True,

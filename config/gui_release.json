@@ -1,0 +1,7 @@
+{
+  "format": "thai-makhos-gui-release-pointer-v1",
+  "manifest": "releases/freed-v2.0.0/manifest.json",
+  "profile": "nnue",
+  "manifest_sha256": "135A2981F16176F214FA29458992D85D21D7AC77E8B526CD18A810FACB885AB9",
+  "clockless_tablebase_dir": "build/tb_clockless_v2"
+}

@@ -39,3 +39,10 @@ Thumbs.db
 
 # Claude Code local state and worktrees
 /.claude/
+
+# Secrets: never commit environment files, private keys or certificates
+.env
+.env.*
+!.env.example
+*.pem
+*.key

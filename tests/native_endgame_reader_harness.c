@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
             assert(out.distance==-1 && out.material_count==pieces);
         } else {
             assert(status==MK_EG_INVALID || status==MK_EG_MISS);
-            assert(out.outcome==99 && out.distance==99 && out.material_count==99 && out.reserved==99);
+            assert(out.outcome==99 && out.distance==99 && out.material_count==99 && out.progress==99);
             if (status==MK_EG_INVALID) invalid++; else miss++;
         }
     }

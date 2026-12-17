@@ -23,7 +23,9 @@ typedef struct {
 MK_TB_API uint32_t makhos_endgame_search_version(void);
 /* One owner per session. run/get/destroy are idle-only except cancel, which is
  * thread-safe. Run copies history, owns private line/workspace and retains TB.
- * No TT scores are read/written; no selective pruning; 1T only.  The
+ * No TT scores are read/written; no selective pruning; single-threaded per
+ * session (parallel root search uses multiple sessions via
+ * makhos_endgame_run_partition sharing one immutable MakhosTBSet). The
  * translation unit may select the isolated NNUE candidate evaluator, while
  * terminal/TB WDL proofs remain authoritative over scalar evaluation.
  */

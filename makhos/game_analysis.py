@@ -472,6 +472,7 @@ def engine_provenance_issues(
     if backend is not None and backend not in {
         "native-single",
         "native-root-split",
+        "native-lazy-smp",
         "python",
         "python-fallback",
         "forced",
@@ -580,7 +581,9 @@ def engine_provenance_mismatches(
     if isinstance(recorded_budget, int) and recorded_budget != budget_ms:
         mismatches.append("requested_time_ms")
     recorded_backend = metadata.get("search_backend")
-    expected_backend = "native-single" if threads == 1 else "native-root-split"
-    if isinstance(recorded_backend, str) and recorded_backend != expected_backend:
+    expected_backends = (
+        {"native-single"} if threads == 1 else {"native-root-split", "native-lazy-smp"}
+    )
+    if isinstance(recorded_backend, str) and recorded_backend not in expected_backends:
         mismatches.append("search_backend")
     return tuple(mismatches)

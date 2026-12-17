@@ -14,6 +14,7 @@ from pathlib import Path
 import threading
 import time
 
+from .clockless import NATIVE_CLOCK_OFF, is_clockless, without_clock
 from .core import State, Move, Rules, apply_move, legal_moves
 from .native import _PackedMove, _unpack_move
 from .native_endgame import NativeEndgameTablebase, Position
@@ -217,8 +218,16 @@ class NativeEndgameSearch:
         if not isinstance(depth, int) or not 1 <= depth < 95:
             raise ValueError('depth must be 1..94')
         repetition = rules.repetition_limit or 0
-        if rules.no_progress_plies != self.horizon or not 0 <= repetition <= 255:
+        clockless = is_clockless(rules)
+        if (not clockless and rules.no_progress_plies != self.horizon) or not 0 <= repetition <= 255:
             raise ValueError('rules mismatch or invalid repetition limit')
+        # Clockless rules: the DLL reads NATIVE_CLOCK_OFF as "no clock", takes the
+        # root clock as 0 and reads the tablebases at clock 0.
+        clock = NATIVE_CLOCK_OFF if clockless else self.horizon
+        if clockless:
+            if not hasattr(self._dll, 'makhos_search_clock_off_version'):
+                raise ValueError('the endgame DLL does not implement the clockless rules')
+            state = without_clock(state)
         if not isinstance(time_ms, int) or not 0 <= time_ms <= 2**32-1:
             raise ValueError('invalid time limit')
         if not isinstance(node_limit, int) or not 0 <= node_limit <= 2**64-1:
@@ -245,13 +254,13 @@ class NativeEndgameSearch:
             if worker_count > 1 and hasattr(self._dll, 'makhos_endgame_run_partition'):
                 status = self._dll.makhos_endgame_run_partition(
                     self._handle, C.byref(native_position),
-                    native_history, len(entries), depth, self.horizon, repetition,
+                    native_history, len(entries), depth, clock, repetition,
                     time_ms, node_limit, worker_index, worker_count
                 )
             else:
                 status = self._dll.makhos_endgame_run(
                     self._handle, C.byref(native_position),
-                    native_history, len(entries), depth, self.horizon, repetition,
+                    native_history, len(entries), depth, clock, repetition,
                     time_ms, node_limit
                 )
             if status not in (0, 2):

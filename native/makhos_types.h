@@ -9,12 +9,24 @@
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
+#if defined(MAKHOS_SPEEDPACK_V3B) && MAKHOS_SPEEDPACK_V3B && (defined(__BMI__) || defined(__BMI2__) || defined(__LZCNT__))
+#include <immintrin.h>
+#endif
 
 #define RED 1
 #define BLACK 2
 #define MAX_MOVES 4096
 #define MAKHOS_MAX_PATH 17
 #define MAKHOS_SEARCH_MAX_PLY 96
+/* A no_progress_plies argument of exactly this value switches the clock rule
+ * off for that search (the Invincible II page has no no-progress draw): no
+ * draw by the clock, tablebases are read as if the clock were 0, and the root
+ * clock is taken as 0. Every other
+ * value keeps the project rules unchanged. */
+#define MAKHOS_NO_PROGRESS_OFF 255
+/* With the clock off the line clock only delimits the repetition window. Lines
+ * stop as leaves at this clock because the NNUE clock buckets end below 80. */
+#define MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON 79
 
 enum {
     OUTCOME_LOSS = -1,
@@ -140,7 +152,12 @@ static inline uint32_t pieces_for(Position position, uint8_t player) {
 }
 
 static inline int pop_lsb(uint32_t *bits) {
-#if defined(_MSC_VER)
+#if defined(MAKHOS_SPEEDPACK_V3B) && MAKHOS_SPEEDPACK_V3B && defined(__BMI__)
+    uint32_t v = *bits;
+    int index = (int)_tzcnt_u32(v);
+    *bits = _blsr_u32(v);
+    return index;
+#elif defined(_MSC_VER)
     unsigned long index;
     _BitScanForward(&index, *bits);
     *bits &= *bits - 1;
@@ -151,5 +168,38 @@ static inline int pop_lsb(uint32_t *bits) {
     return index;
 #endif
 }
+
+#if defined(MAKHOS_SPEEDPACK_V3B) && MAKHOS_SPEEDPACK_V3B
+static inline int ctz_u32(uint32_t v) {
+#if defined(__BMI__)
+    return (int)_tzcnt_u32(v);
+#elif defined(__clang__) || defined(__GNUC__)
+    return __builtin_ctz(v);
+#elif defined(_MSC_VER)
+    unsigned long index;
+    _BitScanForward(&index, v);
+    return (int)index;
+#else
+    return __builtin_ctz(v);
+#endif
+}
+
+static inline int pop_msb(uint32_t *bits) {
+    uint32_t v = *bits;
+#if defined(__LZCNT__)
+    int index = 31 - (int)_lzcnt_u32(v);
+#elif defined(__clang__) || defined(__GNUC__)
+    int index = 31 - __builtin_clz(v);
+#elif defined(_MSC_VER)
+    unsigned long idx;
+    _BitScanReverse(&idx, v);
+    int index = (int)idx;
+#else
+    int index = 31 - __builtin_clz(v);
+#endif
+    *bits = v ^ (UINT32_C(1) << index);
+    return index;
+}
+#endif
 
 #endif /* MAKHOS_TYPES_H */

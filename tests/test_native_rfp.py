@@ -49,9 +49,11 @@ class RfpCensus(ctypes.Structure):
     ]
 
 
+from tests._native_test_helpers import find_c_compiler
+
+
 def _compiler() -> str | None:
-    clang = Path(r"C:\Program Files\LLVM\bin\clang.exe")
-    return str(clang) if clang.is_file() else shutil.which("clang") or shutil.which("gcc")
+    return find_c_compiler()
 
 
 def _flags() -> list[str]:

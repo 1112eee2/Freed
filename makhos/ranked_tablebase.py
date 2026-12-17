@@ -21,6 +21,7 @@ from .core import (
     State,
 )
 from .exact import Outcome
+from .native import native_library_name
 from .native_tablebase import NativeProbe
 
 
@@ -78,11 +79,11 @@ def fnv1a_file_ranges(
     if native_library is not None:
         supplied = Path(native_library).resolve()
         candidates.append(supplied)
-        candidates.append(supplied.with_name("makhos_native_next.dll"))
+        candidates.append(supplied.with_name(native_library_name("makhos_native_next")))
     project_build = Path(__file__).resolve().parent.parent / "build"
     candidates.extend((
-        project_build / "makhos_native.dll",
-        project_build / "makhos_native_next.dll",
+        project_build / native_library_name("makhos_native"),
+        project_build / native_library_name("makhos_native_next"),
     ))
     seen: set[Path] = set()
     for candidate in candidates:

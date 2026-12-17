@@ -17,6 +17,14 @@ from .native import NativeSearch, NativeSearchResult
 from .policy_value import EmpiricalPolicyValueModel, PolicyValueEstimate, PolicyValueModel
 from .proof import MappedProofStrategy, ProofStrategy
 from .ranked_tablebase import RankedTablebase
+from .experience import LearnedLosses
+from .clockless import (
+    CLOCKLESS_MAX_DEPTH,
+    is_clockless,
+    rules_terminal_status,
+    tablebase_horizon,
+    without_clock,
+)
 from .root_policy import choose_root
 
 from .core import (
@@ -36,7 +44,6 @@ from .core import (
     legal_moves,
     opponent,
     piece_player,
-    terminal_status,
 )
 
 INFINITY = 2_000_000
@@ -103,12 +110,15 @@ class SearchLimits:
     # WIN mode never crosses this many evaluation points below the best search
     # score.  Zero is the safety-first default.
     win_margin: int = 0
+    soft_time_ms: int | None = None
 
     def __post_init__(self) -> None:
         if self.depth < 1:
             raise ValueError("depth must be at least 1")
         if self.time_ms is not None and self.time_ms < 1:
             raise ValueError("time_ms must be positive")
+        if self.soft_time_ms is not None and self.soft_time_ms < 1:
+            raise ValueError("soft_time_ms must be positive")
         if self.win_margin < 0:
             raise ValueError("win_margin cannot be negative")
 
@@ -134,6 +144,70 @@ class TimeManager:
         max_allowed = min(my_time_ms * 0.4, max(50.0, my_time_ms - 200.0))
         allocated = int(min(base_alloc, max_allowed))
         return max(50, allocated)
+
+    @staticmethod
+    def allocate_time_bounds(
+        my_time_ms: int,
+        opp_time_ms: int = 0,
+        my_inc_ms: int = 0,
+        opp_inc_ms: int = 0,
+        moves_to_go: int | None = None,
+        pieces: int | None = None,
+    ) -> tuple[int, int]:
+        """Return (soft_time_ms, max_time_ms) for smart iterative-deepening control."""
+        if my_time_ms <= 0:
+            return (50, 100)
+        if moves_to_go and moves_to_go > 0:
+            mtg = float(max(moves_to_go, 4))
+        elif pieces is not None:
+            mtg = max(8.0, min(18.0, 1.25 * max(pieces - 6, 1) + 5.5))
+        else:
+            mtg = 16.0
+        buffer_ms = min(150.0, my_time_ms * 0.12)
+        usable_ms = max(40.0, my_time_ms - buffer_ms)
+        target_ms = (usable_ms / mtg) + (my_inc_ms * 0.80)
+        opt_ms = target_ms * 0.72
+        hard_cap = min(target_ms * 2.30, usable_ms * 0.35)
+        max_ms = max(25, int(hard_cap))
+        soft_ms = max(15, min(int(opt_ms), max_ms))
+        return (soft_ms, max_ms)
+
+    @staticmethod
+    def allocate_time_bounds_v2(
+        my_time_ms: int,
+        opp_time_ms: int = 0,
+        my_inc_ms: int = 0,
+        opp_inc_ms: int = 0,
+        moves_to_go: int | None = None,
+        pieces: int | None = None,
+    ) -> tuple[int, int]:
+        """SmartTime v2: front-loaded 11-16p middlegame clock calibrated to TB6 horizon."""
+        if my_time_ms <= 0:
+            return (50, 100)
+        if moves_to_go and moves_to_go > 0:
+            mtg = float(max(moves_to_go, 4))
+            opt_ratio = 0.78
+        elif pieces is not None:
+            if pieces >= 11:
+                mtg = 11.0
+                opt_ratio = 0.84
+            elif pieces >= 9:
+                mtg = 9.5
+                opt_ratio = 0.78
+            else:
+                mtg = 11.5
+                opt_ratio = 0.62
+        else:
+            mtg = 11.0
+            opt_ratio = 0.80
+        buffer_ms = min(140.0, my_time_ms * 0.10)
+        usable_ms = max(40.0, my_time_ms - buffer_ms)
+        target_ms = (usable_ms / mtg) + (my_inc_ms * 0.85)
+        opt_ms = target_ms * opt_ratio
+        hard_cap = min(target_ms * 2.45, usable_ms * 0.38)
+        max_ms = max(25, int(hard_cap))
+        soft_ms = max(15, min(int(opt_ms), max_ms))
+        return (soft_ms, max_ms)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +290,7 @@ class Engine:
         enable_native_endgame: bool | None = None,
         native_endgame: bool | None = None,
         reference_search: bool = False,
+        learned_losses: LearnedLosses | None = None,
     ) -> None:
         if exact_piece_limit < 0:
             raise ValueError("exact_piece_limit cannot be negative")
@@ -226,7 +301,9 @@ class Engine:
         self.enable_single_move_pruning = enable_single_move_pruning and not reference_search
         self.eval_fn = eval_fn or evaluate_handcrafted
         self.native_search = native_search
-        aliases = [flag for flag in (enable_native_endgame, native_endgame) if flag is not None]
+        # Root moves into these positions are skipped (see makhos.experience).
+        self.learned_losses = learned_losses
+        aliases =[flag for flag in (enable_native_endgame, native_endgame) if flag is not None]
         if aliases and any(bool(flag) != bool(aliases[0]) for flag in aliases):
             raise ValueError("conflicting native endgame capability flags")
         if aliases:
@@ -241,6 +318,14 @@ class Engine:
         self.native_endgame_tablebase = None
         self.native_endgame_library = None
         self.native_endgame_evaluator = None
+        # Clockless (invincible2) rules: the clockless WDL + distance tables
+        # (any object with ``probe(state) -> ClocklessProbe`` and
+        # ``max_pieces``, normally makhos.native_clockless). While they are
+        # attached, or while ``clockless_tablebase_required`` says they must
+        # be, no clock-layered (np80) table, TB3 or C4 endgame search is used
+        # under clockless rules; other rules ignore both slots.
+        self.clockless_tablebase = None
+        self.clockless_tablebase_required = False
         self._native_eval_compatible = eval_fn is None
         self.last_native_error: str | None = None
         # Counts native PV tails cut at an illegal move (diagnostic only).
@@ -250,9 +335,12 @@ class Engine:
         # fallback paths.  A configured native DLL alone is not proof that a
         # particular search result came from it.
         self.last_search_backend = "unsearched"
+        # Clockless rules have no limit of their own: the tablebases keep the
+        # horizon they were built with and are always read at clock 0.
+        horizon = tablebase_horizon(rules)
         if (
             native_tablebase is not None and
-            native_tablebase.no_progress_plies != rules.no_progress_plies
+            native_tablebase.no_progress_plies != horizon
         ):
             raise ValueError("native tablebase no-progress rule mismatch")
         if (
@@ -268,7 +356,7 @@ class Engine:
             ranked.append(ranked_tablebase)
         self.ranked_tablebases: dict[int, RankedTablebase] = {}
         for tablebase in ranked:
-            if tablebase.no_progress_plies != rules.no_progress_plies:
+            if tablebase.no_progress_plies != horizon:
                 raise ValueError("ranked tablebase no-progress rule mismatch")
             if tablebase.piece_count in self.ranked_tablebases:
                 raise ValueError(
@@ -282,7 +370,7 @@ class Engine:
             name=rules.name + "-no-repetition-tablebase",
             starting_player=rules.starting_player,
             repetition_limit=None,
-            no_progress_plies=rules.no_progress_plies,
+            no_progress_plies=horizon,
         )
         self._exact = ExactSolver(exact_rules, max_states=exact_max_states)
         self._distance = DistanceOracle(
@@ -325,6 +413,11 @@ class Engine:
         self.last_native_error = None
         self.last_search_backend = "unsearched"
 
+    def _terminal_status(self, state: State, repetition_count: int):
+        return rules_terminal_status(
+            state, repetition_count=repetition_count, rules=self.rules
+        )
+
     def search(
         self,
         state: State,
@@ -342,14 +435,24 @@ class Engine:
         )
         self.nodes = 0
         self.tablebase_hits = 0
+        clockless = is_clockless(self.rules)
+        self._distance.read_clock_zero = clockless
+        if clockless:
+            if getattr(self.native_search, "supports_clock_off", None) is False:
+                # An older DLL would take the limit 255 as a real limit and play
+                # on without its tablebases: refuse instead of playing wrong.
+                raise RuntimeError(
+                    "the native search DLL does not implement the clockless rules"
+                )
+            # No clock under these rules: the root clock is 0 and the tables
+            # are read at clock 0; the line clock only bounds repetition.
+            state = without_clock(state)
+            if limits.depth > CLOCKLESS_MAX_DEPTH:
+                limits = replace(limits, depth=CLOCKLESS_MAX_DEPTH)
         counts = Counter(history or {})
         counts[state.position_key] = max(1, counts[state.position_key])
 
-        root_status = terminal_status(
-            state,
-            repetition_count=counts[state.position_key],
-            rules=self.rules,
-        )
+        root_status = self._terminal_status(state, counts[state.position_key])
         if root_status.terminal:
             raise ValueError("cannot search a terminal position")
         root_moves = legal_moves(state)
@@ -369,6 +472,14 @@ class Engine:
             ):
                 raise ValueError("verified proof strategy returned invalid moves")
             root_moves = strategy_moves
+
+        clockless_tables = self._clockless_tables()
+        if (
+            clockless_tables is not None
+            and not proof_strategy_used
+            and sum(piece != EMPTY for piece in state.board) <= clockless_tables.max_pieces
+        ):
+            return self._clockless_root_result(state, root_moves, counts, mode, start)
 
         # C3 is an explicit capability gate.  It runs before the forced-move
         # shortcut so a transition root still gets a native proof layer, while
@@ -400,15 +511,26 @@ class Engine:
                 self.last_native_error = str(error)
                 self.last_search_backend = "python-fallback"
 
+        learned = (
+            self.learned_losses.avoided(state, root_moves)
+            if self.learned_losses is not None and not proof_strategy_used and not clockless
+            else ()
+        )
+        restricted = bool(learned) and len(learned) < len(root_moves)
+        if restricted:
+            root_moves = tuple(move for move in root_moves if move not in learned)
+            if len(root_moves) > 1 and self._can_use_native_search(state, proof_strategy_used=False):
+                try:
+                    return self._native_restricted_result(state, root_moves, mode, limits, counts, start)
+                except (OSError, RuntimeError, ValueError) as error:
+                    self.last_native_error = str(error)
+                    self.last_search_backend = "python-fallback"
+
         if len(root_moves) == 1 and not proof_strategy_used and self.enable_single_move_pruning:
             self.last_search_backend = "forced"
             single_move = root_moves[0]
             child = apply_move(state, single_move, validate=False)
-            status = terminal_status(
-                child,
-                repetition_count=counts[child.position_key],
-                rules=self.rules,
-            )
+            status = self._terminal_status(child, counts[child.position_key])
             if status.terminal:
                 if status.winner == state.turn:
                     bound = WDLBound.exact(Outcome.WIN)
@@ -448,19 +570,23 @@ class Engine:
                 (),
             )
 
-        if self._can_use_native_search(
+        if not restricted and self._can_use_native_search(
             state,
             proof_strategy_used=proof_strategy_used,
         ):
             try:
-                native_result = self.native_search.search(
-                    state,
-                    depth=limits.depth,
-                    time_ms=limits.time_ms,
-                    no_progress_plies=self.rules.no_progress_plies,
-                    repetition_limit=self.rules.repetition_limit,
-                    history=counts,
-                )
+                search_kwargs = {
+                    "depth": limits.depth,
+                    "time_ms": limits.time_ms,
+                    "no_progress_plies": self.rules.no_progress_plies,
+                    "repetition_limit": self.rules.repetition_limit,
+                    "history": counts,
+                }
+                if limits.soft_time_ms is not None and getattr(
+                    self.native_search, "supports_smart_time", False
+                ):
+                    search_kwargs["soft_time_ms"] = limits.soft_time_ms
+                native_result = self.native_search.search(state, **search_kwargs)
                 return self._native_result(
                     state,
                     root_moves,
@@ -545,6 +671,175 @@ class Engine:
             proof_strategy_used,
             strategy_moves,
         )
+
+    def _clockless_tables(self):
+        """The clockless tables when the rules are clockless and they are attached."""
+
+        tables = getattr(self, "clockless_tablebase", None)
+        return tables if tables is not None and is_clockless(self.rules) else None
+
+    def _clock_layered_tables_allowed(self) -> bool:
+        """False under clockless rules once clockless tables are attached or required."""
+
+        return not (
+            is_clockless(self.rules)
+            and (
+                getattr(self, "clockless_tablebase", None) is not None
+                or getattr(self, "clockless_tablebase_required", False)
+            )
+        )
+
+    def _clockless_child(
+        self, state: State, move: Move, counts: Mapping, tables
+    ) -> tuple[Outcome, int | None]:
+        """Outcome and plies to the end for the side moving ``move`` at ``state``.
+
+        The game rules come first (capture of the last piece, no move, third
+        occurrence); otherwise the clockless table value of
+        the child, which is exact for a position without earlier history.
+        """
+
+        child = apply_move(state, move, validate=False)
+        status = self._terminal_status(child, counts.get(child.position_key, 0) + 1)
+        if status.terminal:
+            if status.winner is None:
+                return Outcome.DRAW, None
+            return (Outcome.WIN, 1) if status.winner == state.turn else (Outcome.LOSS, 1)
+        value = tables.probe(child)
+        self.tablebase_hits += 1
+        if value.outcome == Outcome.DRAW:
+            return Outcome.DRAW, None
+        return Outcome(-value.outcome), value.distance + 1
+
+    @staticmethod
+    def _clockless_rank(outcome: Outcome, distance: int | None) -> tuple[int, int]:
+        """Larger is better: the shortest win, any draw, the longest loss."""
+
+        if outcome == Outcome.WIN:
+            return 2, -(distance or 0)
+        if outcome == Outcome.LOSS:
+            return 0, distance or 0
+        return 1, 0
+
+    def _clockless_root_result(
+        self,
+        state: State,
+        root_moves: tuple[Move, ...],
+        counts: Counter,
+        mode: Mode,
+        start: float,
+    ) -> SearchResult:
+        """Choose a <=6-piece root move by the clockless table, without search.
+
+        Every move is valued exactly with the game history: the shortest win,
+        else a draw, else the longest loss. Among equal values the move that
+        leaves the opponent the most replies that throw its result away is
+        preferred (after a draw: replies that lose; after a loss: replies
+        that do not win), then the notation.
+        """
+
+        tables = self._clockless_tables()
+        self.tablebase_hits = 0
+        valued: list[tuple[Move, Outcome, int | None, int]] = []
+        for move in root_moves:
+            outcome, distance = self._clockless_child(state, move, counts, tables)
+            chances = 0
+            if outcome != Outcome.WIN:
+                child = apply_move(state, move, validate=False)
+                after = Counter(counts)
+                after[child.position_key] += 1
+                if not self._terminal_status(child, after[child.position_key]).terminal:
+                    for reply in legal_moves(child):
+                        reply_outcome, _ = self._clockless_child(child, reply, after, tables)
+                        # The reply's mover is the opponent: its LOSS is our WIN.
+                        if reply_outcome == Outcome.LOSS or (
+                            outcome == Outcome.LOSS and reply_outcome == Outcome.DRAW
+                        ):
+                            chances += 1
+            valued.append((move, outcome, distance, chances))
+
+        best = max(
+            valued,
+            key=lambda item: (self._clockless_rank(item[1], item[2]), item[3], item[0].notation),
+        )
+        candidates = tuple(
+            RootCandidate(
+                move,
+                self._clockless_score(outcome, distance),
+                (move,),
+                float(chances),
+                WDLBound.exact(outcome),
+                distance=EndgameDistance(outcome, distance, None, True),
+            )
+            for move, outcome, distance, chances in valued
+        )
+        chosen = next(candidate for candidate in candidates if candidate.move == best[0])
+        chosen = replace(chosen, pv=self._clockless_pv(state, best[0], counts))
+        self.last_search_backend = "clockless-tablebase"
+        self.last_native_error = None
+        self.nodes = self.tablebase_hits
+        elapsed_ms = round((time.perf_counter() - start) * 1000)
+        return SearchResult(
+            chosen.move,
+            chosen.score,
+            1,
+            self.nodes,
+            elapsed_ms,
+            chosen.pv,
+            mode,
+            tuple(sorted(candidates, key=lambda item: (-item.score, item.move.notation))),
+            self.tablebase_hits,
+            chosen.bound,
+            chosen.policy_value,
+            chosen.distance,
+            common_depth=1,
+        )
+
+    @staticmethod
+    def _clockless_score(outcome: Outcome, distance: int | None) -> int:
+        if outcome == Outcome.WIN:
+            return MATE_SCORE - (distance or 0)
+        if outcome == Outcome.LOSS:
+            return -MATE_SCORE + (distance or 0)
+        return 0
+
+    def _clockless_pv(
+        self, state: State, first: Move, counts: Mapping, limit: int = 24
+    ) -> tuple[Move, ...]:
+        """The table's line from ``first`` while it is decisive: both sides keep their value."""
+
+        tables = self._clockless_tables()
+        history = Counter(counts)
+        pv = [first]
+        cursor = apply_move(state, first, validate=False)
+        history[cursor.position_key] += 1
+        while len(pv) < limit:
+            if self._terminal_status(cursor, history[cursor.position_key]).terminal:
+                break
+            valued = [
+                (self._clockless_rank(*self._clockless_child(cursor, reply, history, tables)),
+                 reply.notation, reply)
+                for reply in legal_moves(cursor)
+            ]
+            if not valued:
+                break
+            rank, _, move = max(valued, key=lambda item: (item[0], item[1]))
+            if rank[0] == 1:
+                break  # a drawn line has no end to show
+            pv.append(move)
+            cursor = apply_move(cursor, move, validate=False)
+            history[cursor.position_key] += 1
+        return tuple(pv)
+
+    def _clockless_move_distance(self, state: State, move: Move) -> EndgameDistance:
+        tables = self._clockless_tables()
+        if tables is None:
+            return EndgameDistance.unknown()
+        child = apply_move(state, move, validate=False)
+        if sum(piece != EMPTY for piece in child.board) > tables.max_pieces:
+            return EndgameDistance.unknown()
+        outcome, distance = self._clockless_child(state, move, {}, tables)
+        return EndgameDistance(outcome, distance, None, True)
 
     def _can_use_native_search(
         self,
@@ -643,6 +938,54 @@ class Engine:
             selective_root=native.selective_root,
         )
 
+    def _native_restricted_result(
+        self,
+        state: State,
+        root_moves: tuple[Move, ...],
+        mode: Mode,
+        limits: SearchLimits,
+        counts: Counter,
+        start: float,
+    ) -> SearchResult:
+        """Search only these root moves: each child with the native core and an equal share of the time."""
+        share = None if limits.time_ms is None else max(1, limits.time_ms // len(root_moves))
+        best: tuple[int, Move, NativeSearchResult | None] | None = None
+        nodes = depth = 0
+        for move in root_moves:
+            child = apply_move(state, move, validate=False)
+            child_counts = counts.copy()
+            child_counts[child.position_key] += 1
+            status = self._terminal_status(child, child_counts[child.position_key])
+            result = None
+            if status.terminal:
+                score = 0 if status.winner is None else MATE_SCORE if status.winner == state.turn else -MATE_SCORE
+            else:
+                result = self.native_search.search(
+                    child,
+                    depth=max(1, limits.depth - 1),
+                    time_ms=share,
+                    no_progress_plies=self.rules.no_progress_plies,
+                    repetition_limit=self.rules.repetition_limit,
+                    history=child_counts,
+                )
+                score = -result.score
+                nodes += result.nodes
+                depth = max(depth, result.depth + 1)
+            if best is None or score > best[0]:
+                best = (score, move, result)
+        score, move, result = best
+        native = NativeSearchResult(
+            move=move,
+            score=score,
+            depth=max(1, depth),
+            nodes=nodes,
+            elapsed_ms=round((time.perf_counter() - start) * 1000),
+            pv=(move,) + (() if result is None else result.pv),
+        )
+        searched = self._native_result(state, root_moves, native, mode, limits, start)
+        self.last_search_backend = "native-learned"
+        return searched
+
     def _can_use_native_endgame(
         self,
         state: State,
@@ -650,6 +993,9 @@ class Engine:
         proof_strategy_used: bool,
     ) -> bool:
         """Check the additive C3 capability without touching normal roots."""
+        if not self._clock_layered_tables_allowed():
+            # C4 probes the clock-layered tables; clockless rules play without it.
+            return False
         if (
             self.reference_search
             or not self.native_endgame_enabled
@@ -807,8 +1153,12 @@ class Engine:
                 for candidate in ranked
                 if candidate.score >= score_floor
             }
+        if not self._clock_layered_tables_allowed():
+            distance_for = self._clockless_move_distance  # never the np80 oracle
+        else:
+            distance_for = self._distance.for_move
         return tuple(
-            replace(candidate, distance=self._distance.for_move(state, candidate.move))
+            replace(candidate, distance=distance_for(state, candidate.move))
             if candidate.move in eligible else candidate
             for candidate in candidates
         )
@@ -826,9 +1176,7 @@ class Engine:
         self.nodes += 1
         self._check_time()
 
-        status = terminal_status(
-            state, repetition_count=counts[state.position_key], rules=self.rules
-        )
+        status = self._terminal_status(state, counts[state.position_key])
         if status.terminal:
             if status.winner is None:
                 return 0, (), WDLBound.exact(Outcome.DRAW)
@@ -1020,7 +1368,21 @@ class Engine:
         return best_score, best_pv, self._combine_bounds(move_bounds, complete, exact_bound)
 
     def _probe_exact(self, state: State) -> tuple[int, WDLBound] | None:
+        if is_clockless(self.rules):
+            state = without_clock(state)  # the tables are read at clock 0
         piece_count = sum(piece != EMPTY for piece in state.board)
+        clockless_tables = self._clockless_tables()
+        if clockless_tables is not None and 2 <= piece_count <= clockless_tables.max_pieces:
+            result = clockless_tables.probe(state)
+            self.tablebase_hits += 1
+            if result.outcome == Outcome.DRAW:
+                return 0, self._tablebase_bound(Outcome.DRAW)
+            distance = result.distance or 0
+            if result.outcome == Outcome.WIN:
+                return MATE_SCORE - distance, self._tablebase_bound(Outcome.WIN)
+            return -MATE_SCORE + distance, self._tablebase_bound(Outcome.LOSS)
+        if not self._clock_layered_tables_allowed():
+            return None  # never the 80-ply np80 tables or solver under these rules
         ranked = self.ranked_tablebases.get(piece_count)
         if ranked is not None:
             result = ranked.probe(state)
@@ -1039,6 +1401,9 @@ class Engine:
             if result.outcome == Outcome.WIN:
                 return MATE_SCORE - distance, self._tablebase_bound(Outcome.WIN)
             return -MATE_SCORE + distance, self._tablebase_bound(Outcome.LOSS)
+        return self._probe_exact_solver(state, piece_count)
+
+    def _probe_exact_solver(self, state: State, piece_count: int) -> tuple[int, WDLBound] | None:
         if self.exact_piece_limit == 0:
             return None
         if piece_count > self.exact_piece_limit:
@@ -1079,9 +1444,7 @@ class Engine:
         ply_from_root: int,
         moves: tuple[Move, ...] | None = None,
     ) -> tuple[int, tuple[Move, ...], WDLBound]:
-        status = terminal_status(
-            state, repetition_count=counts[state.position_key], rules=self.rules
-        )
+        status = self._terminal_status(state, counts[state.position_key])
         if status.terminal:
             if status.winner is None:
                 return 0, (), WDLBound.exact(Outcome.DRAW)

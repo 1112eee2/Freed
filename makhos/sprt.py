@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import math
 import random
 import time
-from typing import Callable
+from typing import Callable, Sequence
 
 from .core import (
     BLACK,
@@ -33,6 +33,9 @@ from .core import (
     terminal_status,
 )
 from .search import Engine, Mode, SearchLimits, TimeManager
+
+# One game per logical thread at most on the 12-thread host (1T engines).
+MAX_PARALLEL_GAMES = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,11 +367,20 @@ def run_sprt_match(
     resume_result: SPRTResult | None = None,
     on_pair_completed: Callable[[SPRTResult], None] | None = None,
     on_game_completed: Callable[[dict], None] | None = None,
+    openings: Sequence[Sequence[str]] | None = None,
+    stop_at_bounds: bool = True,
 ) -> SPRTResult:
     """Run an SPRT match between candidate dev engine and baseline master engine.
 
     ``on_game_completed`` receives each finished game of a complete pair
     (opening moves, per-ply transcript, result) before the pair is counted.
+    With ``stop_at_bounds=False`` the match plays all ``max_pairs`` pairs
+    (a fixed-length gate); the status still reports where the LLR ends.
+
+    ``openings`` replaces the random openings: pair ``i`` plays
+    ``openings[i - 1]`` (move notations from the initial position), so
+    ``max_pairs`` may not exceed its length. A fixed-size measurement such as
+    self-play uses it together with ``stop_at_bounds=False``.
     """
 
     if fixed_move_time_ms is not None:
@@ -377,13 +389,16 @@ def run_sprt_match(
         if move_time_cap_ms is not None:
             raise ValueError("fixed move time and clock cap are mutually exclusive")
     rng = random.Random(seed)
-    if parallel_games not in (1, 2):
-        raise ValueError("parallel_games must be 1 or 2")
+    if parallel_games != 1 and (parallel_games % 2 or not 2 <= parallel_games <= MAX_PARALLEL_GAMES):
+        raise ValueError(f"parallel_games must be 1 or an even number up to {MAX_PARALLEL_GAMES}")
     if max_game_plies < 1:
         raise ValueError("max_game_plies must be positive")
     if max_pairs < 1:
         raise ValueError("max_pairs must be positive")
     rules = DEFAULT_RULES
+    fixed_openings = None if openings is None else [tuple(o) for o in openings]
+    if fixed_openings is not None and max_pairs > len(fixed_openings):
+        raise ValueError("max_pairs exceeds the number of fixed openings")
     if resume_result is None:
         wins = draws = losses = 0
         pentanomial = [0, 0, 0, 0, 0]
@@ -421,13 +436,29 @@ def run_sprt_match(
             )
         ):
             raise ValueError("resume statistics do not match the pentanomial")
-        if status != "INCONCLUSIVE" or completed_pairs == max_pairs:
+        if (stop_at_bounds and status != "INCONCLUSIVE") or completed_pairs == max_pairs:
             return resume_result
 
+    opening_index = 0
+
     def generate_opening() -> tuple[State, Counter, tuple[str, ...]]:
+        nonlocal opening_index
         state = initial_state(rules=rules)
         history = Counter({state.position_key: 1})
         played: list[str] = []
+        if fixed_openings is not None:
+            line = fixed_openings[opening_index]
+            opening_index += 1
+            for notation in line:
+                matches = [m for m in legal_moves(state) if m.notation == notation]
+                if len(matches) != 1:
+                    raise ValueError(
+                        f"opening {opening_index}: {notation!r} is not a unique legal move"
+                    )
+                played.append(notation)
+                state = apply_move(state, matches[0], validate=False)
+                history[state.position_key] += 1
+            return state, history, tuple(played)
         for _ in range(opening_plies):
             moves = legal_moves(state)
             if not moves:
@@ -451,156 +482,151 @@ def run_sprt_match(
         print(f"  STC Bounds: H0 ({elo0:g} Elo) vs H1 ({elo1:g} Elo) -> LLR [-2.94, +2.94]", flush=True)
         print("==================================================", flush=True)
 
+    # Games run in threads (the native search releases the GIL).  Pairs are played
+    # in batches of parallel_games // 2 and recorded in pair order, so openings,
+    # resume-by-count and the LLR sequence are the same as one pair at a time;
+    # a batch cut short by a bound or an error records nothing past that pair.
+    pairs_in_flight = max(1, parallel_games // 2)
     executor = (
-        ThreadPoolExecutor(max_workers=2, thread_name_prefix="makhos-sprt")
-        if parallel_games == 2 else None
+        ThreadPoolExecutor(max_workers=parallel_games, thread_name_prefix="makhos-sprt")
+        if parallel_games > 1 else None
     )
-    for pair_idx in range(completed_pairs + 1, max_pairs + 1):
-        try:
-            if workload_checkpoint is not None:
-                workload_checkpoint(f"SPRT pair {pair_idx}")
-        except BaseException:
-            if executor is not None:
-                executor.shutdown(wait=True, cancel_futures=True)
-            raise
 
-        state, history, opening = generate_opening()
-        transcripts: dict[bool, list[dict]] = {}
-
-        def play_assignment(dev_is_black: bool) -> tuple[int | None, str]:
-            dev_engine = dev_factory()
-            master_engine = master_factory()
-            recording = {}
-            if on_game_completed is not None:
-                transcripts[dev_is_black] = []
-                recording["transcript"] = transcripts[dev_is_black]
-            try:
-                return play_timed_game(
-                    state,
-                    Counter(history),
-                    black_engine=dev_engine if dev_is_black else master_engine,
-                    black_mode=Mode.WIN,
-                    red_engine=master_engine if dev_is_black else dev_engine,
-                    red_mode=Mode.WIN,
-                    initial_time_ms=initial_time_ms,
-                    inc_ms=inc_ms,
-                    rules=rules,
-                    move_time_cap_ms=move_time_cap_ms,
-                    fixed_move_time_ms=fixed_move_time_ms,
-                    max_game_plies=max_game_plies,
-                    workload_checkpoint=workload_checkpoint,
-                    **recording,
-                )
-            finally:
-                for engine in (dev_engine, master_engine):
-                    if getattr(engine, "native_endgame_search", None) is not None:
-                        engine.native_endgame_search.close()
-                    if engine.native_search is not None:
-                        engine.native_search.close()
-
-        try:
-            if executor is None:
-                winner1, reason1 = play_assignment(True)
-                winner2, reason2 = play_assignment(False)
-            else:
-                black_future = executor.submit(play_assignment, True)
-                red_future = executor.submit(play_assignment, False)
-                winner1, reason1 = black_future.result()
-                winner2, reason2 = red_future.result()
-        except BaseException:
-            if executor is not None:
-                executor.shutdown(wait=True, cancel_futures=True)
-            raise
-
-        if reason1 == "sprt_max_plies" or reason2 == "sprt_max_plies":
-            if executor is not None:
-                executor.shutdown(wait=True, cancel_futures=True)
-            raise RuntimeError(
-                f"SPRT pair {pair_idx} truncated at "
-                f"max_game_plies={max_game_plies}: "
-                f"candidate_black={reason1}, candidate_red={reason2}; "
-                "no result was recorded"
-            )
-
+    def play_assignment(state, history, transcripts, dev_is_black: bool) -> tuple[int | None, str]:
+        dev_engine = dev_factory()
+        master_engine = master_factory()
+        recording = {}
         if on_game_completed is not None:
-            try:
-                for dev_is_black, winner, reason in (
-                    (True, winner1, reason1),
-                    (False, winner2, reason2),
-                ):
-                    on_game_completed(
-                        {
-                            "pair": pair_idx,
-                            "candidate_color": "black" if dev_is_black else "red",
-                            "opening": opening,
-                            "moves": tuple(transcripts.get(dev_is_black, ())),
-                            "winner": (
-                                None if winner is None
-                                else "black" if winner == BLACK else "red"
-                            ),
-                            "reason": reason,
-                        }
-                    )
-            except BaseException:
-                if executor is not None:
-                    executor.shutdown(wait=True, cancel_futures=True)
-                raise
-
-        if winner1 == BLACK:
-            wins += 1
-            first_score = 1.0
-        elif winner1 == RED:
-            losses += 1
-            first_score = 0.0
-        else:
-            draws += 1
-            first_score = 0.5
-
-        if winner2 == RED:
-            wins += 1
-            second_score = 1.0
-        elif winner2 == BLACK:
-            losses += 1
-            second_score = 0.0
-        else:
-            draws += 1
-            second_score = 0.5
-
-        pentanomial[pentanomial_index(first_score, second_score)] += 1
-
-        # Evaluate SPRT condition
-        status, llr, elo, elo_err = calculate_pentanomial_sprt(
-            tuple(pentanomial), elo0=elo0, elo1=elo1
-        )
-        total_games = wins + draws + losses
-        pair_result = SPRTResult(
-            status=status,
-            llr=llr,
-            elo=elo,
-            elo_error=elo_err,
-            wins=wins,
-            draws=draws,
-            losses=losses,
-            games=total_games,
-            pentanomial=tuple(pentanomial),
-        )
-        if on_pair_completed is not None:
-            on_pair_completed(pair_result)
-
-        if verbose:
-            print(
-                f"Pair {pair_idx:3d} ({total_games:3d} games) | "
-                f"W: {wins:3d} D: {draws:3d} L: {losses:3d} | "
-                f"Ptnml: {'/'.join(str(value) for value in pentanomial)} | "
-                f"LLR: {llr:+6.2f} | Elo: {elo:+5.1f} +/-95% {elo_err:4.1f} | "
-                f"Status: {status}",
-                flush=True,
+            transcripts[dev_is_black] = []
+            recording["transcript"] = transcripts[dev_is_black]
+        try:
+            return play_timed_game(
+                state,
+                Counter(history),
+                black_engine=dev_engine if dev_is_black else master_engine,
+                black_mode=Mode.WIN,
+                red_engine=master_engine if dev_is_black else dev_engine,
+                red_mode=Mode.WIN,
+                initial_time_ms=initial_time_ms,
+                inc_ms=inc_ms,
+                rules=rules,
+                move_time_cap_ms=move_time_cap_ms,
+                fixed_move_time_ms=fixed_move_time_ms,
+                max_game_plies=max_game_plies,
+                workload_checkpoint=workload_checkpoint,
+                **recording,
             )
+        finally:
+            for engine in (dev_engine, master_engine):
+                if getattr(engine, "native_endgame_search", None) is not None:
+                    engine.native_endgame_search.close()
+                if engine.native_search is not None:
+                    engine.native_search.close()
 
-        if status != "INCONCLUSIVE":
-            break
+    pair_idx = completed_pairs + 1
+    stopped = False
+    try:
+        while pair_idx <= max_pairs and not stopped:
+            batch = []
+            for index in range(pair_idx, min(pair_idx + pairs_in_flight, max_pairs + 1)):
+                if workload_checkpoint is not None:
+                    workload_checkpoint(f"SPRT pair {index}")
+                state, history, opening = generate_opening()
+                transcripts: dict[bool, list[dict]] = {}
+                if executor is None:
+                    games = [play_assignment(state, history, transcripts, True),
+                             play_assignment(state, history, transcripts, False)]
+                else:
+                    games = [executor.submit(play_assignment, state, history, transcripts, True),
+                             executor.submit(play_assignment, state, history, transcripts, False)]
+                batch.append((index, opening, transcripts, games))
+            for index, opening, transcripts, games in batch:
+                if executor is not None:
+                    games = [future.result() for future in games]
+                (winner1, reason1), (winner2, reason2) = games
+                if reason1 == "sprt_max_plies" or reason2 == "sprt_max_plies":
+                    raise RuntimeError(
+                        f"SPRT pair {index} truncated at "
+                        f"max_game_plies={max_game_plies}: "
+                        f"candidate_black={reason1}, candidate_red={reason2}; "
+                        "no result was recorded"
+                    )
 
-    if executor is not None:
-        executor.shutdown(wait=True)
+                if on_game_completed is not None:
+                    for dev_is_black, winner, reason in (
+                        (True, winner1, reason1),
+                        (False, winner2, reason2),
+                    ):
+                        on_game_completed(
+                            {
+                                "pair": index,
+                                "candidate_color": "black" if dev_is_black else "red",
+                                "opening": opening,
+                                "moves": tuple(transcripts.get(dev_is_black, ())),
+                                "winner": (
+                                    None if winner is None
+                                    else "black" if winner == BLACK else "red"
+                                ),
+                                "reason": reason,
+                            }
+                        )
 
+                if winner1 == BLACK:
+                    wins += 1
+                    first_score = 1.0
+                elif winner1 == RED:
+                    losses += 1
+                    first_score = 0.0
+                else:
+                    draws += 1
+                    first_score = 0.5
+
+                if winner2 == RED:
+                    wins += 1
+                    second_score = 1.0
+                elif winner2 == BLACK:
+                    losses += 1
+                    second_score = 0.0
+                else:
+                    draws += 1
+                    second_score = 0.5
+
+                pentanomial[pentanomial_index(first_score, second_score)] += 1
+
+                # Evaluate SPRT condition
+                status, llr, elo, elo_err = calculate_pentanomial_sprt(
+                    tuple(pentanomial), elo0=elo0, elo1=elo1
+                )
+                total_games = wins + draws + losses
+                pair_result = SPRTResult(
+                    status=status,
+                    llr=llr,
+                    elo=elo,
+                    elo_error=elo_err,
+                    wins=wins,
+                    draws=draws,
+                    losses=losses,
+                    games=total_games,
+                    pentanomial=tuple(pentanomial),
+                )
+                if on_pair_completed is not None:
+                    on_pair_completed(pair_result)
+
+                if verbose:
+                    print(
+                        f"Pair {index:3d} ({total_games:3d} games) | "
+                        f"W: {wins:3d} D: {draws:3d} L: {losses:3d} | "
+                        f"Ptnml: {'/'.join(str(value) for value in pentanomial)} | "
+                        f"LLR: {llr:+6.2f} | Elo: {elo:+5.1f} +/-95% {elo_err:4.1f} | "
+                        f"Status: {status}",
+                        flush=True,
+                    )
+
+                if stop_at_bounds and status != "INCONCLUSIVE":
+                    stopped = True
+                    break
+            pair_idx += len(batch)
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=True, cancel_futures=True)
     return pair_result

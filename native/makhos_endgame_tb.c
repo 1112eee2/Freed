@@ -306,7 +306,7 @@ static int probe_tb3(const MakhosTBSet *set, const MakhosEndgamePosition *p, Mak
     if (value && tag!=1 && tag!=2) return MK_EG_CORRUPT;
     out->outcome=value?(tag==1?-1:1):0;
     out->distance=value?(int32_t)(value&0x3fff):-1;
-    out->material_count=n; out->reserved=0;
+    out->material_count=n; out->progress=value?(value&0x3fff):0;
     return MK_EG_OK;
 }
 static int probe_ranked(const MakhosTBSet *set, const MakhosEndgamePosition *p,
@@ -339,7 +339,8 @@ static int probe_ranked(const MakhosTBSet *set, const MakhosEndgamePosition *p,
     uint32_t threshold=encoded&0x7fu;
     if (encoded && (!threshold || threshold>set->clock)) return MK_EG_CORRUPT;
     out->outcome=(!encoded || p->reversible_plies>=threshold)?0:((encoded&0x80)?1:-1);
-    out->distance=-1; out->material_count=pieces; out->reserved=0;
+    out->distance=-1; out->material_count=pieces;
+    out->progress=out->outcome?set->clock-threshold:0;
     return MK_EG_OK;
 }
 int32_t makhos_tb_set_probe(const MakhosTBSet *set,

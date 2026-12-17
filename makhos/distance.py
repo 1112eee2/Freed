@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
+from .clockless import without_clock
 from .core import EMPTY, Move, Rules, State, apply_move, legal_moves
 from .exact import ExactSolver, Outcome, StateLimitExceeded
 from .native_tablebase import NativeProbe, NativeTablebase
@@ -76,6 +77,8 @@ class DistanceOracle:
         self.exact_solver = exact_solver
         self.exact_piece_limit = exact_piece_limit
         self.max_nodes = max_nodes
+        # Set by the engine under clockless rules: every probe reads clock 0.
+        self.read_clock_zero = False
         self._nodes = 0
         self._dtm_cache: dict[tuple, int] = {}
         self._dtr_cache: dict[tuple, int] = {}
@@ -94,6 +97,8 @@ class DistanceOracle:
             raise DistanceBudgetExceeded
 
     def probe(self, state: State) -> NativeProbe | None:
+        if self.read_clock_zero:
+            state = without_clock(state)
         if state.reversible_plies >= self.rules.no_progress_plies:
             return NativeProbe(Outcome.DRAW, None)
         moves = legal_moves(state)

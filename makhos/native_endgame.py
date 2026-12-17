@@ -25,7 +25,7 @@ class Position(C.Structure):
 class Probe(C.Structure):
     _fields_ = [("struct_size", C.c_uint32), ("version", C.c_uint32),
                 ("outcome", C.c_int32), ("distance", C.c_int32),
-                ("material_count", C.c_uint32), ("reserved", C.c_uint32)]
+                ("material_count", C.c_uint32), ("progress", C.c_uint32)]
 
 
 class RankedInfo(C.Structure):

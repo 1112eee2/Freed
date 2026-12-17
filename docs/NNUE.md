@@ -1,133 +1,98 @@
 # NNUE in Freed
 
-Freed scores positions with a small NNUE (efficiently updatable neural network).
-The shipped network is **NNUE v1** (`build/nnue_quantized_v1/model_a.mknnue`,
-SHA-256 `07B9AB0F…164C`). In SPRT gates against the hand-written evaluation (HCE)
-at 12 threads it gained about **+80 Elo**, at both 1 s and 2 s per move
-(see [`releases/nnue-v1-20260908`](../releases/nnue-v1-20260908/)).
+Freed scores non-terminal positions with a compact integer NNUE (efficiently updatable
+neural network). Terminal positions, draw rules, proofs, and endgame tablebases always
+take precedence over NNUE.
 
-This page covers the network's inputs, its shape, how the engine runs it, and how v1
-was trained.
+This document covers both the **V2 U3B2 architecture** (`thai-makhos-pair-921-v3`, active on
+`swarm/base-9`) and the historical **V1 architecture** (`thai-makhos-shared-137-v1`, shipped
+in `v1.0.x`).
 
-## Input features
+---
 
-The feature set is called `thai-makhos-shared-137-v1`. The reference
-implementation is [`makhos/nnue_features.py`](../makhos/nnue_features.py), and
-every native path must produce the same indices.
+## V2 Architecture: U3B2 (`thai-makhos-pair-921-v3`)
 
-Each position is seen from two points of view, the side to move and the opponent.
-Each view has its own accumulator and 137 inputs:
+### Input features (921 sparse inputs per perspective)
+
+Each position is evaluated from both perspectives (side to move first, opponent second):
 
 | Inputs | Count | Meaning |
 |---|---|---|
-| Piece on square | 128 | 4 piece kinds × 32 playable squares |
-| Reversible clock | 9 | 0, 1–9, 10–19, … 70–79 plies without a capture or man move |
+| Piece on square | 128 | 4 relative piece kinds (own man/king, opponent man/king) × 32 dark squares |
+| Reversible clock | 9 | 0, 1–9, 10–19, …, 70–79 reversible plies |
+| Occupied adjacent diagonal pairs | 784 | 49 adjacent diagonal board edges × 16 ordered `(cat_a, cat_b)` piece-kind combinations |
 
-- **Piece kinds are relative to the viewer:** own man, own king, opponent man,
-  opponent king. Index = `kind × 32 + square`.
-- **Squares are mirrored for red:** black reads squares as 0–31 and red reads
-  them as `31 − square`, so both colours see the board from their own side.
-- **Exactly one clock input is on.** Its index is `128 + bucket`, where bucket
-  0 is a clock of 0 and bucket `1 + plies / 10` covers the rest. At 80 plies the
-  game is drawn by rule, so the network is never asked.
-- **Few inputs are active:** at most 16 pieces plus 1 clock input, which is
-  17 per view. There is no side-to-move input. The order of the two
-  accumulators carries that information.
+- **Board mirroring:** Black indexes squares `0..31`; Red mirrors squares as `31 - sq` and
+  swaps perspective color bits so both views share one feature transformer.
+- **Incremental updates:** Moves only touch changed squares and their incident diagonal edges
+  (pre-filtered in `SpeedPackV3B` by active-edge bitboard masks, cutting empty-edge iterations
+  by ~74%). A full refresh happens once at the search root (`ref = 1`).
 
-## Network shape
+### Network shape (`FT=256`, 2 output buckets, PSQT linear skip)
 
 ```
-side to move: 137 sparse inputs ─► 128 ─┐
-                                        ├─► concat 256 ─► 32 ─► 1
-opponent:     137 sparse inputs ─► 128 ─┘
+side to move: 921 sparse inputs ─► FT 256 (int16) ─► Pairwise CReLU (128 u8) ─┐
+                                                                              ├─► 256 ─► Sparse L1 (32 u8, linear CReLU) ─► L2 (1) + PSQT[bucket]
+opponent:     921 sparse inputs ─► FT 256 (int16) ─► Pairwise CReLU (128 u8) ─┘
 ```
 
-- Both views share one feature layer (137 × 128 weights plus 128 biases).
-- The 128-wide accumulators pass through a clipped ReLU (clamped to 0…1) and are
-  joined into 256 values, side to move first.
-- A dense layer of 256 → 32 follows, with another clipped ReLU, then a dense
-  layer of 32 → 1.
-- The output is trained to predict `tanh(cp / 600)`. The engine turns it back
-  into centipawns with `600 × atanh(output)` and clips the result to ±2000 cp.
+- **Feature Transformer (`FT=256`):** `921 × 256` `int16` weights (`FEATURE_SCALE = 512`),
+  split into two 128-wide halves multiplied pairwise (`clamp(a,0,511) * clamp(b,0,511) >> 11`,
+  clamped to `[0, 127]`, yielding 128 `uint8` activations per perspective = 256 hidden inputs).
+  Total model payload is **496,144 bytes** (fits cleanly inside a 512 KB per-core L2 cache).
+- **Hidden Layer (`L1`, 256 → 32):** `int8` weights (`HIDDEN_WEIGHT_SCALE = 128`) with
+  linear clipped ReLU `(clamp(sum, 0, 16319) + 64) >> 7` (`u2_crelu_l1`, `ACTIVATION_SCALE = 128`).
+  Because pairwise activations are ~78% zero, Freed uses a Stockfish-style **4-byte-chunk
+  Sparse L1** (`MAKHOS_NNUE_SPARSE_L1`) plus deterministic **load-time Co-Activation neuron
+  permutation** (`SpeedPackV3B`), packing co-active pairs into contiguous 4-byte chunks
+  without modifying `.mknnue` files on disk.
+- **Output Buckets & PSQT:** 2 piece-count output buckets (`OUTPUT_BUCKETS = 2`) plus an
+  incrementally updated linear PSQT skip connection `(psqt_stm - psqt_opp) / 2`.
+- **Centipawn mapping:** Raw output sum maps via a load-time precomputed `600 × atanh(s / 16384)`
+  lookup table clipped to `±2000 cp` (`MAKHOS_NNUE_FAST_AVX2`).
 
-## Quantization and the `.mknnue` file
+### Universal 6-Tier x86-64 SIMD Backends (100% Bit-Exact)
 
-The engine runs integer arithmetic only. The float model is quantized once,
-offline, with these types and scales:
+All 6 compiled tiers produce **bit-exact** outputs matching `native/makhos_nnue_scalar.c`
+(verified across 494×2 positions and `MAKHOS_NNUE_PARITY_GUARD=1`):
 
-| Part | Type | Scale |
-|---|---|---|
-| Feature weights, biases, accumulator | int16 | 2048 (1.0 = 2048) |
-| Activations after clipped ReLU | int8 | 127 |
-| Hidden weights | int8 | 256 |
-| Hidden biases and sums | int32 | 127 × 256 |
-| Output weights | int8 | 192 |
-| Output bias and sum | int32 | 127 × 192 |
+| Tier | Compiler target | Accumulator update (`FT=256`) | Sparse L1 / L2 kernel |
+|---|---|---|---|
+| `avx512vnni` | `-march=x86-64-v4 -mavx512vnni` | 8× ZMM single-pass | 2× ZMM `vpdpbusd` + `vpmovdb` |
+| `avxvnni` | `-march=x86-64-v3 -mavxvnni` | 16× YMM single-pass | 4× YMM `{vex} vpdpbusd` |
+| `bmi2` | `-march=x86-64-v3` (fast PEXT) | 16× YMM single-pass | Dual-chain `tzcnt`/`blsr` `vpmaddubsw`+`vpmaddwd` |
+| `avx2` | `-march=x86-64-v3 -mno-bmi2` (Zen 1/2 safe) | 16× YMM single-pass | Dual-chain `tzcnt`/`blsr` `vpmaddubsw`+`vpmaddwd` |
+| `sse41-popcnt` | `-march=x86-64-v2` | 2× 16 XMM | 8× XMM `pmaddubsw`+`pmaddwd` |
+| `x86-64` | `-march=x86-64` | Scalar incremental | Scalar sparse-chunk fallback (no AVX2 required) |
 
-A `.mknnue` file is exactly 43,872 bytes: a 188-byte header followed by a
-43,684-byte payload.
+Runtime tier detection is performed once at startup by baseline-compiled `makhos_cpuid`
+(`native/makhos_cpuid_inline.h`, `MAKHOS_NO_AVX_TARGET`), validating OS XCR0 YMM/ZMM state
+and guarding AMD Family `< 0x19` (Zen 1/+/2) slow microcoded `PEXT`.
 
-- **Header:** starts with the magic `MKNNUE1\0` and holds the format version,
-  the four dimensions (137, 128, 32, 1), the four scales and the non-terminal
-  score bound. It also carries SHA-256 digests that bind the file to the feature
-  spec, to [`RULESET.json`](../RULESET.json) and to the float model it was
-  exported from.
-- **Payload:** little-endian, in this order: feature weights `[137][128]`,
-  feature biases, hidden weights `[32][256]`, hidden biases, output weights,
-  output bias.
+---
 
-The loader rejects the file if any size, scale, digest or overflow bound is wrong.
+## Source Layout
 
-## How the engine runs it
+- [`native/makhos_nnue_scalar.c`](../native/makhos_nnue_scalar.c): `.mknnue` SHA-256 + bounds
+  validator, quantization constants, and exact scalar reference evaluator.
+- [`native/makhos_nnue_incremental.c`](../native/makhos_nnue_incremental.c): 64B-aligned
+  incremental model, load-time CoAct permutation, lane-folded transposed L1 weights, and
+  accumulator state.
+- [`native/makhos_nnue_avx2.c`](../native/makhos_nnue_avx2.c): 6-tier SIMD/scalar L0/L1/L2
+  evaluators and register-resident fused leaf evaluator (`evaluate_leaf_delta_fast_avx2`).
+- [`native/makhos_nnue_avx2_update.c`](../native/makhos_nnue_avx2_update.c): 6-tier
+  single-pass and dual-perspective incremental accumulator + PSQT update kernels.
+- [`native/makhos_cpuid_inline.h`](../native/makhos_cpuid_inline.h): shared `MAKHOS_NO_AVX_TARGET`
+  CPUID/XGETBV feature detector preventing `SIGILL` on unsupported hosts.
 
-- [`native/makhos_nnue_scalar.c`](../native/makhos_nnue_scalar.c) is the plain C
-  reference evaluator. It loads and validates the file and defines the exact
-  integer results.
-- [`native/makhos_nnue_incremental.c`](../native/makhos_nnue_incremental.c)
-  holds the accumulators per search ply. After a move it subtracts the inputs
-  that turned off and adds those that turned on, so most nodes skip the full
-  137 × 128 refresh. A full refresh happens only at the root of a search.
-- [`native/makhos_nnue_avx2.c`](../native/makhos_nnue_avx2.c) and
-  [`native/makhos_nnue_avx2_update.c`](../native/makhos_nnue_avx2_update.c) do the
-  same work with AVX2 and must give bit-identical results. The search build
-  requires a CPU with AVX2.
-- A build flag (`MAKHOS_NNUE_PARITY_GUARD`) checks every incremental result
-  against a full refresh and stops the search on any difference.
+---
 
-Terminal positions, the 80-ply draw, proofs and endgame tablebases are handled by
-the search before the network is asked.
+## Historical V1 Reference (`thai-makhos-shared-137-v1`, `v1.0.x`)
 
-## How v1 was trained
-
-The training tools live on the
-[`research-archive`](https://github.com/1112eee2/Freed/tree/research-archive)
-branch, under `scratch/`. They are research tooling, not part of the engine
-package, and the trainer needs PyTorch.
-
-1. **Data** (`nnue_quiet_leaf_acquire.py`): positions were sampled from
-   self-play games of the classical engine, each starting with 2–12 random
-   opening plies. Each game goes wholly into the training or the validation set,
-   and colour-mirrored copies of a position never cross between them. Each
-   position was labelled by the classical engine's search at 100, 500 and
-   2000 ms. Game outcome and exact tablebase WDL were kept as extra targets.
-   v1 used 199,923 training rows and 23,550 validation rows.
-2. **Contract** (`nnue_trainer_contract_freezer.py`,
-   `nnue_trainer_contract_gate.py`): the data inventories, targets, loss mix and
-   optimiser settings are frozen and hashed before training. The trainer refuses
-   to run without a passing gate, and the sealed test set stays unopened.
-3. **Float training** (`nnue_float_trainer.py`): the main target is the teacher
-   score as `tanh(cp / 600)` with a Huber loss, mixed with MSE losses on game
-   outcome and WDL. It uses AdamW (peak learning rate 0.001 after a warm-up) and
-   checkpoints on validation loss. The released run stopped after 12 epochs and
-   kept epoch 7.
-4. **Quantization** (`nnue_quantized_export.py`): the float model is exported to
-   `.mknnue` with the scales above, and its outputs are checked against the float
-   model on the validation set.
-5. **Native parity:** the `nnue_*_parity.py` scripts check that the scalar,
-   incremental and AVX2 paths agree exactly.
-6. **Strength gate:** a search DLL built with `build_nnue_search_candidate.ps1`
-   has to pass SPRT against the current release before it ships.
-
-To train a different network, check out `research-archive` and follow the same
-steps. A model with new features or a new shape needs a new feature spec and a
-new header version, because the loader rejects anything that does not match v1.
+The original V1 network (`build/nnue_quantized_v1/model_a.mknnue`, SHA-256 `07B9AB0F…164C`,
+43,872 bytes, magic `MKNNUE1\0`) used 137 sparse inputs (`128` piece-square + `9` clock buckets,
+reference oracle in [`makhos/nnue_features.py`](../makhos/nnue_features.py)), two 128-wide
+`int16` accumulators (`FEATURE_SCALE = 2048`), a dense `256 → 32 → 1` head (`ACTIVATION_SCALE = 127`,
+`HIDDEN_WEIGHT_SCALE = 256`, `OUTPUT_WEIGHT_SCALE = 192`), and gained ~+80 Elo over HCE at 12T
+(see [`releases/nnue-v1-20260908`](../releases/nnue-v1-20260908/)). Its training and audit scripts
+are archived on the [`research-archive`](https://github.com/1112eee2/Freed/tree/research-archive) branch.

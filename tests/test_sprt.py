@@ -1,7 +1,7 @@
 """Unit tests for the SPRT testing harness."""
 
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -273,6 +273,20 @@ class SPRTTests(unittest.TestCase):
         self.assertEqual([c.kwargs["fixed_move_time_ms"] for c in play.call_args_list],
                          [2000, 2000])
 
+    def test_no_early_stop_plays_every_pair_past_the_bound(self):
+        def factory():
+            return SimpleNamespace(native_search=None)
+        options = dict(max_pairs=40, elo0=0.0, elo1=400.0, opening_plies=0,
+                       fixed_move_time_ms=10, verbose=False)
+        with patch("makhos.sprt.play_timed_game", return_value=(None, "repetition")):
+            stopped = run_sprt_match(factory, factory, **options)
+            fixed = run_sprt_match(factory, factory, stop_at_bounds=False, **options)
+        self.assertEqual(stopped.status, "FAIL")
+        self.assertLess(sum(stopped.pentanomial), 40)
+        self.assertEqual(fixed.status, "FAIL")
+        self.assertEqual(sum(fixed.pentanomial), 40)
+        self.assertEqual(fixed.games, 80)
+
 
     def test_batch_priority_uses_windows_below_normal_class(self) -> None:
         with (
@@ -345,6 +359,22 @@ class SPRTTests(unittest.TestCase):
         )
         self.assertTrue(shared.shared_tt)
         self.assertEqual(shared.shared_tt_group_size, 4)
+
+        lazy = parser.parse_args(
+            ["sprt", "--threads", "12", "--hash-mb", "512", "--lazy-smp"]
+        )
+        self.assertTrue(lazy.lazy_smp)
+        self.assertFalse(shared.lazy_smp)
+        server = parser.parse_args(
+            ["sprt", "--dev-threads", "256", "--master-threads", "12",
+             "--hash-mb", "16384", "--lazy-smp"]
+        )
+        self.assertEqual(server.dev_threads, 256)
+        self.assertEqual(server.hash_mb, 16384)
+        with redirect_stderr(io.StringIO()):
+            for threads in ("0", "1025"):
+                with self.assertRaises(SystemExit):
+                    parser.parse_args(["sprt", "--dev-threads", threads])
 
         architecture = parser.parse_args(
             [
@@ -419,6 +449,40 @@ class SPRTTests(unittest.TestCase):
                 max_game_plies=20,
                 verbose=False,
             )
+
+    def test_parallel_pairs_record_the_same_sequence_as_one_pair_at_a_time(self) -> None:
+        def fake_game(state, history, *, black_engine, red_engine, **_kwargs):
+            # Deterministic by opening and colour; the dev engine is tagged.
+            key = sum(i * cell for i, cell in enumerate(state.board)) % 3
+            dev_black = black_engine.tag == "dev"
+            if key == 2:
+                return None, "draw"
+            dev_wins = (key == 0) == dev_black
+            dev_colour, other = (2, 1) if dev_black else (1, 2)
+            return (dev_colour if dev_wins else other), "no_legal_move"
+
+        def factory(tag):
+            return lambda: SimpleNamespace(tag=tag, native_search=None)
+
+        def run(parallel, **kwargs):
+            pairs, games = [], []
+            with patch("makhos.sprt.play_timed_game", fake_game):
+                result = run_sprt_match(
+                    factory("dev"), factory("master"), seed=7, opening_plies=6,
+                    parallel_games=parallel, verbose=False,
+                    on_pair_completed=lambda r: pairs.append(r.pentanomial),
+                    on_game_completed=lambda g: games.append((g["pair"], g["candidate_color"], g["opening"])),
+                    **kwargs)
+            return result, pairs, games
+
+        for kwargs in ({"max_pairs": 23, "stop_at_bounds": False}, {"max_pairs": 400, "elo0": 0, "elo1": 5}):
+            single = run(1, **kwargs)
+            for parallel in (2, 6, 12):
+                with self.subTest(parallel=parallel, **kwargs):
+                    self.assertEqual(run(parallel, **kwargs), single)
+        self.assertLess(sum(single[0].pentanomial), 400)  # the bound stopped it mid-batch
+        with self.assertRaises(ValueError):
+            run_sprt_match(factory("dev"), factory("master"), parallel_games=3)
 
     def test_timed_game_uses_clock_allocation_without_hidden_30ms_cap(self) -> None:
         class RecordingEngine:

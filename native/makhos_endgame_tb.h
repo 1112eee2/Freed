@@ -14,7 +14,10 @@ typedef struct { uint32_t red, black, kings, turn, reversible_plies; } MakhosEnd
 typedef struct {
     uint32_t struct_size, version;
     int32_t outcome, distance;
-    uint32_t material_count, reserved;
+    /* progress: plies the winner may still spend before it must capture or
+     * promote (ranked 4-6: horizon - threshold; TB3: the stored distance);
+     * 0 for a draw.  A heuristic for move choice, never a proof. */
+    uint32_t material_count, progress;
 } MakhosTBProbe;
 MK_TB_API uint32_t makhos_endgame_api_version(void);
 MK_TB_API uint32_t makhos_tb_set_horizon(const MakhosTBSet *set);

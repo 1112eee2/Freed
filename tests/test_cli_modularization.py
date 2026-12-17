@@ -25,6 +25,7 @@ class CLIModularizationTests(unittest.TestCase):
         self.assertIs(cli.command_arena, play_h.command_arena)
         self.assertIs(cli.command_train_selfplay, play_h.command_train_selfplay)
         self.assertIs(cli.command_gauntlet, play_h.command_gauntlet)
+        self.assertIs(cli.command_gui, play_h.command_gui)
         self.assertIs(cli.command_uci, play_h.command_uci)
 
         self.assertIs(cli.command_verify_endgames, proof_h.command_verify_endgames)
@@ -60,6 +61,7 @@ class CLIModularizationTests(unittest.TestCase):
             (["verify-native"], cli.command_verify_native),
             (["bench-native", "--cases", "1"], cli.command_bench_native),
             (["fit-eval"], cli.command_fit_eval),
+            (["gui", "--no-browser"], cli.command_gui),
             (["uci"], cli.command_uci),
             (["check-proof", "--certificate", "cert.json"], cli.command_check_proof),
         ]

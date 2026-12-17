@@ -1,0 +1,166 @@
+name: Freed CI
+
+on:
+  push:
+    branches:
+      - main
+      - "swarm/**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-x64:
+    name: Linux x64 (Clang Universal + Sanitizer + Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Clang, LLD, and LLVM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm
+          clang --version
+          ld.lld --version
+
+      - name: Syntax-check Linux universal build script
+        run: |
+          bash -n tools/build/build_universal.sh
+          bash tools/build/build_universal.sh --verify-only
+
+      - name: Build native HCE binary and verify Perft(1..10) + differential movegen
+        run: |
+          mkdir -p build
+          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
+            native/makhos_native.c -o build/makhos_native -lpthread -ldl -lm
+          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
+            -shared -fPIC -DMAKHOS_NO_MAIN=1 \
+            native/makhos_native.c -o build/makhos_native.so -lpthread -ldl -lm
+          ./build/makhos_native perft 10 | tee build/perft10.txt
+          grep -Fx "depth 10: 861842812" build/perft10.txt
+          python -B -m makhos verify-native --executable build/makhos_native
+
+      - name: Build Universal Multi-ISA Linux bundle (6 tiers + CPUID + C4)
+        run: |
+          bash tools/build/build_universal.sh \
+            --output build/ci_universal \
+            --cc clang \
+            --tiers x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni \
+            --speedpack-v3b \
+            --persistent-smp-pool
+          python -B -c "import json, pathlib; m = json.loads(pathlib.Path('build/ci_universal/universal_manifest.json').read_text()); assert len(m['native_library_variants']) == 6; assert len(m['native_endgame_library_variants']) == 6; print('Linux universal manifest OK:', list(m['native_library_variants']))"
+
+      - name: Verify generated NNUE SHA-256 header
+        run: python -B tools/nnue2/gen_nnue_sha_header.py --check
+
+      - name: ASan + UBSan native smoke (Perft + SpeedPackV3B + PersistentSmpPool + NNUE scalar)
+        env:
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+        run: |
+          clang -O1 -g -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
+            -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSISTENT_SMP_POOL=1 \
+            -DMAKHOS_NATIVE_LAZY_SMP=1 -DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1 \
+            -DMAKHOS_SHARED_TT=1 -DMAKHOS_LOCKLESS_TT=1 -DMAKHOS_TT_CLUSTER16=1 \
+            -DMAKHOS_FAST_SEARCH_MOVEGEN=1 -DMAKHOS_QSEARCH_CAPTURE_ONLY=1 \
+            -fsanitize=address,undefined -fno-sanitize-recover=all \
+            native/makhos_native.c -o build/makhos_native_san -lpthread -ldl -lm
+          ./build/makhos_native_san perft 8 | tee build/perft8_san.txt
+          grep -Fx "depth 8: 14533014" build/perft8_san.txt
+          clang -O1 -g -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
+            -shared -fPIC -fsanitize=address,undefined -fno-sanitize-recover=all \
+            native/makhos_nnue_scalar.c -o build/makhos_nnue_scalar_san.so -lm
+
+      - name: Run Python & native unit test suite
+        run: python -B -m unittest discover -s tests -p "test_*.py" -v
+
+  windows-x64:
+    name: Windows x64 (Clang Orchestrator + Tests)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify LLVM Clang toolchain
+        shell: pwsh
+        run: |
+          clang --version
+          lld-link --version
+
+      - name: PowerShell AST check on build scripts
+        shell: pwsh
+        run: |
+          foreach ($script in @('tools/build/build_orchestrator.ps1', 'tools/build/build_universal.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              throw "Parse errors in ${script}: $($errors -join '; ')"
+            }
+            Write-Host "AST OK: $script"
+          }
+
+      - name: Build native HCE binary and verify Perft(1..10) + differential movegen
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function native/makhos_native.c -o build/makhos_native.exe
+          if ($LASTEXITCODE -ne 0) { throw "HCE build failed" }
+          $perft = & build/makhos_native.exe perft 10
+          $perft | ForEach-Object { Write-Host $_ }
+          if (-not ($perft -contains 'depth 10: 861842812')) {
+            throw "Perft(10) mismatch"
+          }
+          python -B -m makhos verify-native --executable build/makhos_native.exe
+
+      - name: Verify build_orchestrator.ps1 (cpuid + x86-64 + bmi2 SP3B/Pool)
+        shell: pwsh
+        run: |
+          & tools/build/build_orchestrator.ps1 -Variant cpuid -OutputDirectory build/ci_win/cpuid
+          foreach ($tier in @('x86-64', 'bmi2')) {
+            & tools/build/build_orchestrator.ps1 -Variant nnue_search_candidate `
+              -OutputDirectory "build/ci_win/search/$tier" -IsaTier $tier `
+              -StrictSearchKey -TablebaseDrawCutoff -TablebaseWdl -TablebaseClockless `
+              -NullEvalGuard -LogLmr -HistoryMalus -Singular -NullVerify `
+              -TtClocklessKey -TtCluster16 -NnueFastAvx2 -NnueU2 -NnueU3 `
+              -NnueBuckets 2 -FeatureWidth 256 -LazySmp -Tunable -SmartTime -SmartTimeV2 `
+              -SmpFrontierVote -SmpNmpTaintVerify -SpeedPackV2 -SpeedPackV3 `
+              -SpeedPackV3B -PersistentSmpPool
+          }
+
+      - name: Run Python & native unit test suite
+        shell: pwsh
+        run: python -B -m unittest discover -s tests -p "test_*.py" -v
+
+  packaging-check:
+    name: Packaging Metadata (pyproject.toml)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate pyproject.toml and editable install
+        run: |
+          python -B -m pip install --upgrade pip setuptools wheel
+          python -B -c "import tomllib, pathlib; data = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8')); assert data['project']['name'] == 'freed'; assert 'dev' in data['project']['optional-dependencies']; assert 'test' in data['project']['optional-dependencies']; print('pyproject.toml valid:', data['project']['version'])"
+          python -B -m pip install --no-build-isolation --no-deps .
+          freed --help > /dev/null

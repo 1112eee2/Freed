@@ -1,0 +1,154 @@
+{
+  "created_at_utc": "2026-12-17T15:30:00+00:00",
+  "format": "thai-makhos-gui-release-v1",
+  "release_id": "freed-v2.0.0",
+  "promotion": "PROMOTED_OWNER_APPROVED",
+  "owner_approval": "2026-12-17, owner authorized promotion of verified b9_v2_rc1 (100/100 undefeated vs Invincible II, 183-17-0 1T Open-Source Gauntlet, Double-SPRT PASS) to default production GUI/UCI release Freed V2 (v2.0.0)",
+  "replaces": {
+    "release_id": "base7-20261212",
+    "manifest_sha256": "3E165665D0E8508C43DA9C1CD16B54A0EC92EC96DFF186F0BCE9F3FF4C3DF8C4"
+  },
+  "summary": {
+    "version": "2.0.0",
+    "model": "U3B2-Gen6 (thai-makhos-pair-921-v3, 921 diagonal-pair features, FT=256, H=32, 2 buckets <=7/8..16, 496,332 B L2-fit, SHA E4D75EA2...)",
+    "compiler": "LLVM Clang 22.1.6 (-O3 -flto=thin /Brepro + Fresh PGO 6BA29227...)",
+    "tunables": {
+      "lmr_base": 75,
+      "lmr_div": 223,
+      "null_deep_reduction": 5,
+      "null_deep_depth": 6,
+      "history_bonus": 32,
+      "tune_sha256": "035A941B22D1B1A8A530E1C3168171FA61714295334AC3AE6010BB846F675C77"
+    },
+    "features": [
+      "Universal 6-Tier x86-64 ISA Auto-Dispatch via makhos_cpuid (avx512vnni -> avxvnni -> bmi2 [Zen 1/2 slow-PEXT guard] -> avx2 -> sse41-popcnt -> x86-64 scalar; optional znver3)",
+      "SpeedPackV2 + SpeedPackV3 + SpeedPackV3B (100% bit-exact): Co-Activation neuron permutation, lane-folded 4B Sparse L1 AVX2, 16-YMM single-pass update, register-resident fused leaf eval, U3 empty-edge filter, 32-bit PEXT/Magic king rays, staged quiet TT moves, contiguous move arena, 16B 4-way cluster TT + 2 MiB Large Pages",
+      "PersistentSmpPool Lazy SMP + SMP-only FrontierVote & NmpTaintVerify (0% 1T overhead, 33.35M median / 67.90M peak 12T NPS)",
+      "SmartTime v2 front-loaded middlegame clock + next-iteration abort prediction",
+      "C4 Native Endgame (+505% / 6.05x NPS) + Clockless TB2-6 (invincible2) + np80 TB2-6 (project)",
+      "Official Thai Makhos PDN/PGN codec, Web GUI multi-game replay viewer, UCI OwnBook/ISA CLI options, and DOE Opening Book V2 compatibility (default OFF)"
+    ],
+    "authoritative_evidence": [
+      "Cycle 48 Screen SPRT (2s+0.05s, 1T, invincible2+TB2-6) vs swarm/base-8: PASS at 251p (final 256p: +25.15 +/- 11.00 Elo, LLR +3.001, 139W-271D-102L, Penta [1,12,195,45,3])",
+      "Cycle 48 Confirm SPRT (6s+0.06s, 1T, invincible2+TB2-6) vs swarm/base-8: PASS at 346p (final 351p: +14.86 +/- 8.77 Elo, LLR +3.129, 0 LL, 180W-372D-150L, Penta [0,25,273,51,2])",
+      "Cycle 49 12T H2H (10s+0.1s, 100p/200g, 12T/512MB) vs swarm/base-8: +6.95 +/- 10.69 Elo, 37W-130D-33L, Penta [0,3,90,7,0] (0 LL, 0 time overruns)",
+      "Cycle 50 Hardening: 0 UBSan/ASan traps, 494x2 parity 0/0 mismatches, Perft(1..10) = 861,842,812",
+      "Cycle 51 Open-Source Thai Makhos Gauntlet (1T/128MB, Book OFF, 300ms/move, 200 games): 183W-17D-0L (95.75%, +541.1 agg. Elo, Penta [0,0,0,17,83]) vs CU_Makhos AlphaZero (44-6-0), MakHosFish-E2 (45-5-0), Limakhos (45-5-0), makhos-thai-next-move (49-1-0)",
+      "Cycle 55 Invincible II 100-Game Bare Match (12T/512MB, 60s+1s, Book OFF, Learned Losses OFF): 100/100 valid games UNDEFEATED 0W-100D-0L (black 0-48-0, red 0-52-0, 0 voids, 0 illegal moves, median 33.35M / peak 67.90M NPS, avg d46.6)"
+    ]
+  },
+  "cpuid_helper": {
+    "path": "build/freed_v2_0_0/cpuid/makhos_cpuid.dll",
+    "sha256": "A2617592D1F0AAB5CFF585BA22FCDFC9BDF955B42FFEE105A2A11D60C10F0588"
+  },
+  "profiles": {
+    "hce": {
+      "native_library": "build/makhos_native_accepted.dll",
+      "native_library_sha256": "FEEDD39CF16E5F5ABC236452BE897ABE1ECF26B8BA7ADCDA4A25022B868C3DDD",
+      "native_search_abi": 5,
+      "nnue_enabled": false,
+      "nnue_feature_abi": null,
+      "nnue_model": null,
+      "nnue_model_sha256": null
+    },
+    "nnue": {
+      "native_endgame_library": "build/freed_v2_0_0/endgame_c4/bmi2/makhos_endgame_search_nnue.dll",
+      "native_endgame_library_sha256": "083F502F082DBF169FA71F5BA8F28E4005C07CB948916C567900614D2F375DEE",
+      "native_endgame_library_variants": {
+        "x86-64": {
+          "path": "build/freed_v2_0_0/endgame_c4/x86-64/makhos_endgame_search_nnue.dll",
+          "sha256": "24B566251871AADF669EDDF73CC69835EB1DDF77D72470CDCA9CD4AFCD91793D"
+        },
+        "sse41-popcnt": {
+          "path": "build/freed_v2_0_0/endgame_c4/sse41-popcnt/makhos_endgame_search_nnue.dll",
+          "sha256": "C474003FAAD2DCD2CC00B7E9F4F5B99EC62E71821214FAD1A17DBC7F81E0C5F2"
+        },
+        "avx2": {
+          "path": "build/freed_v2_0_0/endgame_c4/avx2/makhos_endgame_search_nnue.dll",
+          "sha256": "60D511A8B0A3371C7DB36F91AEAB68CAFA26FE282BB3FD70AD9ED3AC930C597F"
+        },
+        "bmi2": {
+          "path": "build/freed_v2_0_0/endgame_c4/bmi2/makhos_endgame_search_nnue.dll",
+          "sha256": "083F502F082DBF169FA71F5BA8F28E4005C07CB948916C567900614D2F375DEE"
+        },
+        "avxvnni": {
+          "path": "build/freed_v2_0_0/endgame_c4/avxvnni/makhos_endgame_search_nnue.dll",
+          "sha256": "5154ED3158542DAF43D23B6803044DAC5B40639DD9230E86E5C7577FFF81CE40"
+        },
+        "avx512vnni": {
+          "path": "build/freed_v2_0_0/endgame_c4/avx512vnni/makhos_endgame_search_nnue.dll",
+          "sha256": "09DC7BDB59FACBBE73423441D50A593F99E152481A4957B53FD4034459DBB7EC"
+        },
+        "znver3": {
+          "path": "build/freed_v2_0_0/endgame_c4/znver3/makhos_endgame_search_nnue.dll",
+          "sha256": "A361EC23F4C5705A0C38962FC0FDA258899580D534E5B6FB075F3D623F77364E"
+        }
+      },
+      "native_library": "build/freed_v2_0_0/search/bmi2/makhos_native_nnue_candidate_v1.dll",
+      "native_library_sha256": "671FB4BDBB24DD5C218331B4220303258EBAE598E926AB2E8369D4CC6328C1E2",
+      "native_library_variants": {
+        "x86-64": {
+          "path": "build/freed_v2_0_0/search/x86-64/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "224A02B49B7C43E86CF93511F0677942AD7796F197C04E23D0F08CEAEB0EC694"
+        },
+        "sse41-popcnt": {
+          "path": "build/freed_v2_0_0/search/sse41-popcnt/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "B7542D1DBF82C3B841769A8293C1C7E7BF0FBAD00AABEBDBC52ACC73049CC86B"
+        },
+        "avx2": {
+          "path": "build/freed_v2_0_0/search/avx2/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "83CA95E082D77F8C43A3A7EFF38795EDD88646CB91C661B0B28B35F9E39C5DB9"
+        },
+        "bmi2": {
+          "path": "build/freed_v2_0_0/search/bmi2/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "671FB4BDBB24DD5C218331B4220303258EBAE598E926AB2E8369D4CC6328C1E2"
+        },
+        "avxvnni": {
+          "path": "build/freed_v2_0_0/search/avxvnni/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "17C63C27AD30EF550560170469F81B42F67C64DEE2D21BE0FCA1921AD7713A14"
+        },
+        "avx512vnni": {
+          "path": "build/freed_v2_0_0/search/avx512vnni/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "7175C52A12AEC6581C2F1CAA3DBAB1F93FA6CEF677100E2D700E2EA8C4BBC275"
+        },
+        "znver3": {
+          "path": "build/freed_v2_0_0/search/znver3/makhos_native_nnue_candidate_v1.dll",
+          "sha256": "32DBEDF970FF8AD2F7D789EEB19455B34253B94663C5C575F4A5D2FC61CB4B55"
+        }
+      },
+      "native_search_abi": 5,
+      "nnue_enabled": true,
+      "nnue_feature_abi": "thai-makhos-pair-921-v3",
+      "nnue_model": "build/freed_v2_0_0/model/model.mknnue",
+      "nnue_model_sha256": "E4D75EA255C5FC947632E9C18E784DE3D1391887BDB051C1A305A876A08AEFE8"
+    }
+  },
+  "rules_sha256": "77528ADDC0E08B17217346C511C7C4084BAD4AF48789955C3EC85EF76A64871F",
+  "settings": {
+    "budgets_ms": [
+      1000,
+      2000
+    ],
+    "hash_mb_total": 512,
+    "mode": "win",
+    "rules_profile": "project",
+    "threads": 12
+  },
+  "tablebases": [
+    {
+      "bytes": 12419180,
+      "path": "build/tb4_np80.compact.bin",
+      "sha256": "650B0C862343D718FD0FE438DB28E47D48618DEA69D693D65210088775DE30E9"
+    },
+    {
+      "bytes": 278902544,
+      "path": "build/tb5_np80.compact.bin",
+      "sha256": "718763FB0F7E026E2FBFE09C066B5B40C480D37DF9586F1BE84CBE604466F4CC"
+    },
+    {
+      "bytes": 4852172800,
+      "path": "build/tb6_np80.compact.bin",
+      "sha256": "17A0196F3AFEEFD9D57FB00B641045B0EF790B38A64DA73E19DA3F3369D04A4F"
+    }
+  ]
+}

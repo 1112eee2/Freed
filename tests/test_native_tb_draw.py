@@ -14,7 +14,7 @@ import unittest
 
 from makhos.compact_tb3 import CompactTablebase
 from makhos.core import initial_state, legal_moves, parse_position
-from makhos.native import NativeSearch
+from makhos.native import NativeLazySmpSearch, NativeSearch
 from makhos.native_endgame import NativeEndgameTablebase
 from makhos.parallel_native import ParallelNativeSearch
 
@@ -25,9 +25,11 @@ ALL_DRAW_FIXTURES = ("B:BK1:RM8,14", "R:BM15,19:RK5", "R:BM6,11:RK2")
 SEARCH = dict(depth=6, time_ms=None, no_progress_plies=80, repetition_limit=3)
 
 
+from tests._native_test_helpers import find_c_compiler
+
+
 def _compiler() -> str | None:
-    clang = Path(r"C:\Program Files\LLVM\bin\clang.exe")
-    return str(clang) if clang.is_file() else shutil.which("clang") or shutil.which("gcc")
+    return find_c_compiler()
 
 
 def _outcome(result):
@@ -171,6 +173,191 @@ class NativeTablebaseDrawTests(unittest.TestCase):
         self.assertGreater(draws, 0)
         self.assertEqual(errors, 0)
         self.assertGreaterEqual(probes, draws)
+
+
+LAZY_FLAGS = [
+    "-DMAKHOS_SHARED_TT=1",
+    "-DMAKHOS_LOCKLESS_TT=1",
+    "-DMAKHOS_NATIVE_LAZY_SMP=1",
+    "-DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1",
+]
+
+
+@unittest.skipUnless(os.name == "nt", "native Lazy SMP uses Win32 threads")
+class NativeLazySmpTablebaseDrawTests(unittest.TestCase):
+    """Main and helper contexts of one Lazy-SMP handle probe one attached set."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not (ROOT / "data" / "tb3_np80.tb3").is_file():
+            raise unittest.SkipTest("data/tb3_np80.tb3 is required for TB draw tests")
+        compiler = _compiler()
+        if compiler is None:
+            raise unittest.SkipTest("a C compiler is required for the TB draw candidate")
+        (ROOT / "build").mkdir(exist_ok=True)
+        build = Path(tempfile.mkdtemp(prefix="tb-lazy-tests-", dir=ROOT / "build"))
+        cls.addClassCleanup(shutil.rmtree, build, ignore_errors=True)
+        flags = ["-O2", "-std=c17", "-shared", "-DMAKHOS_NO_MAIN=1"]
+        cls.control_path = build / "lazy_control.dll"
+        cls.candidate_path = build / "lazy_candidate.dll"
+        cls.tb_library = build / "endgame_tb.dll"
+        for output, source, defines in (
+            (cls.control_path, "native/makhos_native.c", LAZY_FLAGS),
+            (
+                cls.candidate_path,
+                "native/makhos_native.c",
+                [*LAZY_FLAGS, "-DMAKHOS_SEARCH_TB_DRAW=1"],
+            ),
+            (cls.tb_library, "native/makhos_endgame_tb.c", []),
+        ):
+            process = subprocess.run(
+                [compiler, *flags, *defines, str(ROOT / source), "-o", str(output)],
+                cwd=ROOT, capture_output=True, text=True, check=False,
+            )
+            if process.returncode:
+                raise AssertionError(process.stderr)
+        cls.tb3 = CompactTablebase()
+        cls.addClassCleanup(cls.tb3.close)
+        cls.tablebase = NativeEndgameTablebase(cls.tb3, library=cls.tb_library)
+        cls.addClassCleanup(cls.tablebase.close)
+
+    def test_default_lazy_build_exposes_no_tablebase_hook(self):
+        with NativeLazySmpSearch(self.control_path, threads=2, hash_mb=16) as engine:
+            self.assertFalse(engine.supports_tablebase_draw)
+            with self.assertRaises(RuntimeError):
+                engine.attach_tablebase(self.tablebase)
+            self.assertEqual(engine.tablebase_counters(), (0, 0, 0))
+
+    def test_unattached_lazy_candidate_counts_nothing(self):
+        state = parse_position(ALL_DRAW_FIXTURES[1])
+        with NativeLazySmpSearch(self.candidate_path, threads=2, hash_mb=16) as engine:
+            self.assertTrue(engine.supports_tablebase_draw)
+            engine.search(state, **SEARCH, history={state.position_key: 1})
+            self.assertEqual(engine.tablebase_counters(), (0, 0, 0))
+
+    def test_two_threads_probe_and_score_exact_draws(self):
+        for fen in ALL_DRAW_FIXTURES:
+            with self.subTest(fen=fen):
+                state = parse_position(fen)
+                history = {state.position_key: 1}
+                with NativeLazySmpSearch(
+                    self.candidate_path, threads=2, hash_mb=16
+                ) as engine:
+                    engine.attach_tablebase(self.tablebase)
+                    result = engine.search(state, **SEARCH, history=history)
+                    probes, draws, errors = engine.tablebase_counters()
+                    self.assertEqual(engine.tablebase_decisive_cutoffs(), 0)
+                self.assertEqual(result.score, 0)
+                self.assertIn(result.move, legal_moves(state))
+                self.assertGreater(probes, 0)
+                self.assertGreater(draws, 0)
+                self.assertEqual(errors, 0)
+
+    def test_main_and_helper_workers_both_probe(self):
+        prototype = ctypes.CFUNCTYPE(
+            ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+        )
+        tablebase = self.tablebase
+        real = {}
+        callers = {}
+        thread_id = ctypes.windll.kernel32.GetCurrentThreadId
+
+        def spying_probe(table, query, output):
+            identity = thread_id()
+            callers[identity] = callers.get(identity, 0) + 1
+            return real["probe"](table, query, output)
+
+        spy = prototype(spying_probe)
+
+        class Spy:
+            no_progress_plies = tablebase.no_progress_plies
+            max_pieces = tablebase.max_pieces
+
+            def borrow_for_search(self):
+                address, probe, release = tablebase.borrow_for_search()
+                real["probe"] = prototype(probe)
+                return address, ctypes.cast(spy, ctypes.c_void_p).value, release
+
+        state = parse_position(ALL_DRAW_FIXTURES[1])
+        with NativeLazySmpSearch(self.candidate_path, threads=2, hash_mb=16) as engine:
+            engine.attach_tablebase(Spy())
+            engine.search(state, **SEARCH, history={state.position_key: 1})
+            probes = engine.tablebase_counters()[0]
+        # One search runs one native thread per worker context.
+        self.assertGreaterEqual(len(callers), 2)
+        self.assertEqual(sum(callers.values()), probes)
+
+    def test_detach_stops_probing_and_releases_once(self):
+        released = []
+        tablebase = self.tablebase
+
+        class Counting:
+            no_progress_plies = tablebase.no_progress_plies
+            max_pieces = tablebase.max_pieces
+
+            def borrow_for_search(self):
+                address, probe, release = tablebase.borrow_for_search()
+
+                def counted():
+                    released.append(True)
+                    release()
+
+                return address, probe, counted
+
+        state = parse_position(ALL_DRAW_FIXTURES[0])
+        history = {state.position_key: 1}
+        with NativeLazySmpSearch(self.candidate_path, threads=2, hash_mb=16) as engine:
+            engine.attach_tablebase(Counting())
+            engine.search(state, **SEARCH, history=history)
+            before = engine.tablebase_counters()
+            self.assertGreater(before[0], 0)
+            engine.detach_tablebase()
+            self.assertEqual(released, [True])
+            engine.detach_tablebase()
+            engine.clear()
+            engine.search(state, **SEARCH, history=history)
+            self.assertEqual(engine.tablebase_counters(), before)
+        self.assertEqual(released, [True])
+
+    def test_close_releases_an_attached_tablebase_once(self):
+        released = []
+        tablebase = self.tablebase
+
+        class Counting:
+            no_progress_plies = tablebase.no_progress_plies
+            max_pieces = tablebase.max_pieces
+
+            def borrow_for_search(self):
+                address, probe, release = tablebase.borrow_for_search()
+                return address, probe, lambda: (released.append(True), release())
+
+        engine = NativeLazySmpSearch(self.candidate_path, threads=2, hash_mb=16)
+        engine.attach_tablebase(Counting())
+        engine.close()
+        engine.close()
+        self.assertEqual(released, [True])
+
+    def test_probe_errors_fail_closed(self):
+        prototype = ctypes.CFUNCTYPE(
+            ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+        )
+        corrupt = prototype(lambda _set, _position, _output: 4)  # MK_EG_CORRUPT
+        released = []
+
+        class CorruptTablebase:
+            no_progress_plies = 80
+            max_pieces = 3
+
+            def borrow_for_search(self):
+                address = ctypes.cast(corrupt, ctypes.c_void_p).value
+                return address, address, lambda: released.append(True)
+
+        state = parse_position(ALL_DRAW_FIXTURES[0])
+        with NativeLazySmpSearch(self.candidate_path, threads=2, hash_mb=16) as engine:
+            engine.attach_tablebase(CorruptTablebase())
+            with self.assertRaisesRegex(RuntimeError, "tablebase probe failed"):
+                engine.search(state, **SEARCH, history={state.position_key: 1})
+        self.assertEqual(released, [True])
 
 
 if __name__ == "__main__":

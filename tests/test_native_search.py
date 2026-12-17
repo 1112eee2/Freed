@@ -371,9 +371,10 @@ class NativeSearchPositionKeyCandidateTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        from tests._native_test_helpers import find_c_compiler
+
         root = Path(__file__).resolve().parents[1]
-        clang = Path(r"C:\Program Files\LLVM\bin\clang.exe")
-        compiler = str(clang) if clang.is_file() else shutil.which("clang") or shutil.which("gcc")
+        compiler = find_c_compiler()
         if compiler is None:
             raise unittest.SkipTest("a C compiler is required for TT identity regression")
         (root / "build").mkdir(exist_ok=True)

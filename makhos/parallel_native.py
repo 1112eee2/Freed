@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import os
 import time
 from typing import Mapping
 
@@ -23,7 +24,7 @@ from .root_policy import choose_root
 
 MATE_SCORE = 1_000_000
 SEARCH_INFINITY = 2_000_000
-MAX_PARALLEL_NATIVE_THREADS = 12
+MAX_PARALLEL_NATIVE_THREADS = min(1024, max(12, os.cpu_count() or 12))
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,12 +73,14 @@ class ParallelNativeSearch:
     ) -> None:
         if not 2 <= threads <= MAX_PARALLEL_NATIVE_THREADS:
             raise ValueError(
-                "parallel native search requires threads in 2..12"
+                f"parallel native search requires threads in 2..{MAX_PARALLEL_NATIVE_THREADS}"
             )
         if not 0.05 <= selective_reserve <= 0.8:
             raise ValueError("selective_reserve must be in 0.05..0.8")
         if not 1 <= selective_candidates <= MAX_PARALLEL_NATIVE_THREADS:
-            raise ValueError("selective_candidates must be in 1..12")
+            raise ValueError(
+                f"selective_candidates must be in 1..{MAX_PARALLEL_NATIVE_THREADS}"
+            )
         if selective_margin < 0:
             raise ValueError("selective_margin must be non-negative")
         if root_alpha and selective_root:
@@ -93,7 +96,9 @@ class ParallelNativeSearch:
         if not 2 <= root_alpha_min_depth <= 64:
             raise ValueError("root_alpha_min_depth must be in 2..64")
         if not 2 <= shared_tt_group_size <= MAX_PARALLEL_NATIVE_THREADS:
-            raise ValueError("shared_tt_group_size must be in 2..12")
+            raise ValueError(
+                f"shared_tt_group_size must be in 2..{MAX_PARALLEL_NATIVE_THREADS}"
+            )
         self.path = Path(library)
         self.threads = threads
         self.requested_hash_mb = hash_mb
@@ -222,6 +227,18 @@ class ParallelNativeSearch:
         self._require_open()
         return all(worker.supports_tablebase_draw for worker in self._workers)
 
+    @property
+    def supports_tablebase_wdl(self) -> bool:
+        self._require_open()
+        return all(worker.supports_tablebase_wdl for worker in self._workers)
+
+    @property
+    def supports_tablebase_clockless(self) -> bool:
+        self._require_open()
+        return all(
+            getattr(worker, "supports_tablebase_clockless", False) for worker in self._workers
+        )
+
     def attach_tablebase(self, tablebase) -> None:
         """Attach one shared tablebase to every worker; see NativeSearch."""
 
@@ -247,6 +264,12 @@ class ParallelNativeSearch:
             for index, value in enumerate(worker.tablebase_counters()):
                 totals[index] += value
         return totals[0], totals[1], totals[2]
+
+    def tablebase_decisive_cutoffs(self) -> int:
+        """Exact WIN/LOSS cutoffs summed over workers."""
+
+        self._require_open()
+        return sum(worker.tablebase_decisive_cutoffs() for worker in self._workers)
 
     def clear(self) -> None:
         self._require_open()

@@ -11,12 +11,13 @@ import sys
 from ..core import DEFAULT_RULES
 from ..game_analysis import build_match_game_record
 from ..native import (
+    NativeLazySmpSearch,
     NativeSearch,
     hash_power_for_megabytes,
     native_tt_entry_bytes,
 )
 from ..native_tablebase import NativeTablebase
-from ..parallel_native import ParallelNativeSearch
+from ..parallel_native import MAX_PARALLEL_NATIVE_THREADS, ParallelNativeSearch
 from ..ranked_tablebase import RankedTablebase
 from ..search import Engine
 from .. import sprt
@@ -78,6 +79,22 @@ def _resolve_ranked_tablebase_paths(requested: list[str] | None) -> list[Path]:
             + "; pass --ranked-tablebase with existing files or --no-tablebase"
         )
     return paths
+
+
+def load_openings_file(path: Path) -> list[tuple[str, ...]]:
+    """Read one opening per line: move notations from the start, space-separated.
+
+    Blank lines and lines starting with ``#`` are skipped. An empty line list
+    is an error; legality is checked when each opening is played.
+    """
+    openings = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            openings.append(tuple(line.split()))
+    if not openings:
+        raise ValueError(f"no openings in {path}")
+    return openings
 
 
 def _sprt_result_payload(
@@ -208,6 +225,20 @@ def command_sprt(args: argparse.Namespace) -> int:
         raise ValueError("--root-alpha requires candidate Threads 2 or greater")
     if args.root_alpha and (args.selective_root or args.shared_tt):
         raise ValueError("test --root-alpha separately from selective-root/shared-TT")
+    lazy_smp = bool(getattr(args, "lazy_smp", False))
+    if lazy_smp and candidate_threads == 1:
+        raise ValueError("--lazy-smp requires candidate Threads 2 or greater")
+    if lazy_smp and (args.selective_root or args.shared_tt or args.root_alpha):
+        raise ValueError("test --lazy-smp separately from the root-split options")
+    if baseline_threads > MAX_PARALLEL_NATIVE_THREADS:
+        raise ValueError(
+            f"baseline Threads must be in 1..{MAX_PARALLEL_NATIVE_THREADS}"
+        )
+    if candidate_threads > MAX_PARALLEL_NATIVE_THREADS and not lazy_smp:
+        raise ValueError(
+            f"candidate Threads above {MAX_PARALLEL_NATIVE_THREADS} "
+            "require --lazy-smp"
+        )
     if args.resume and not args.output:
         raise ValueError("--resume requires --output")
     tb_draw_cutoff = bool(getattr(args, "tb_draw_cutoff", False))
@@ -278,6 +309,20 @@ def command_sprt(args: argparse.Namespace) -> int:
             "candidate DLL does not provide the windowed API required by "
             "--root-alpha"
         )
+    if lazy_smp:
+        # Builds one worker on the smallest TT: proves the Lazy-SMP API and
+        # the NNUE binding before any game starts.
+        with NativeLazySmpSearch(
+            dev_library,
+            threads=1,
+            hash_mb=1,
+            nnue_model=dev_nnue_model,
+        ) as lazy_probe:
+            if tb_draw_cutoff and not lazy_probe.supports_tablebase_draw:
+                raise RuntimeError(
+                    "--tb-draw-cutoff needs a Lazy-SMP candidate built with "
+                    "MAKHOS_SEARCH_TB_DRAW"
+                )
 
     effective_hash_mb = args.hash_mb
     if max(candidate_threads, baseline_threads) > 1 and effective_hash_mb is None:
@@ -290,6 +335,8 @@ def command_sprt(args: argparse.Namespace) -> int:
     ranked: list[RankedTablebase] = []
     native_tablebase = None
     shared_endgame_tb = None
+    dev_endgame_tb = None
+    dev_endgame_lib = None
     tb3_compact = None
     endgame_lib = None
     native_endgame_requested = getattr(args, "native_endgame", True)
@@ -330,6 +377,31 @@ def command_sprt(args: argparse.Namespace) -> int:
                     ranked_paths=tuple(ranked_paths),
                     no_progress_plies=80,
                 )
+                if getattr(args, "dev_native_endgame_library", None) is not None:
+                    # A DLL loads one pinned NNUE model, so a candidate with
+                    # another model needs its own endgame DLL and mappings.
+                    dev_endgame_lib = Path(args.dev_native_endgame_library).resolve()
+                    if not dev_endgame_lib.is_file():
+                        raise FileNotFoundError(
+                            f"candidate native endgame library not found: {dev_endgame_lib}"
+                        )
+                    if dev_endgame_lib == endgame_lib:
+                        raise ValueError(
+                            "candidate and baseline endgame DLL must be different files"
+                        )
+                    dev_endgame_tb = NativeEndgameTablebase(
+                        tb3_compact,
+                        library=dev_endgame_lib,
+                        ranked_paths=tuple(ranked_paths),
+                        no_progress_plies=80,
+                    )
+        if (
+            getattr(args, "dev_native_endgame_library", None) is not None
+            and dev_endgame_tb is None
+        ):
+            raise ValueError(
+                "--dev-native-endgame-library needs tablebases and the native endgame"
+            )
     except Exception:
         for tablebase in ranked:
             tablebase.close()
@@ -337,6 +409,8 @@ def command_sprt(args: argparse.Namespace) -> int:
             native_tablebase.close()
         if shared_endgame_tb is not None:
             shared_endgame_tb.close()
+        if dev_endgame_tb is not None:
+            dev_endgame_tb.close()
         if tb3_compact is not None:
             tb3_compact.close()
         raise
@@ -360,6 +434,12 @@ def command_sprt(args: argparse.Namespace) -> int:
             endgame_lib.read_bytes()
         ).hexdigest()
         tablebase_config["candidate_endgame_threads"] = candidate_threads
+        if dev_endgame_lib is not None:
+            # Present only when used, so existing checkpoint identities hold.
+            tablebase_config["candidate_native_endgame_library"] = str(dev_endgame_lib)
+            tablebase_config["candidate_native_endgame_library_sha256"] = hashlib.sha256(
+                dev_endgame_lib.read_bytes()
+            ).hexdigest()
         tablebase_config["baseline_endgame_threads"] = baseline_threads
 
     batch_priority = _set_batch_process_priority()
@@ -414,6 +494,19 @@ def command_sprt(args: argparse.Namespace) -> int:
         sprt_config["baseline_endgame_threads"] = baseline_threads
     # Preserve legacy clock-mode checkpoint identities byte-for-byte in shape.
     # Fixed-time checkpoints bind their budget explicitly for resume validation.
+    openings = None
+    openings_file = getattr(args, "openings_file", None)
+    if openings_file:
+        openings_path = Path(openings_file).resolve()
+        openings = load_openings_file(openings_path)
+        # Present only when used, so existing checkpoint identities hold.
+        sprt_config["openings_file_sha256"] = hashlib.sha256(
+            openings_path.read_bytes()
+        ).hexdigest()
+        sprt_config["openings_count"] = len(openings)
+    play_all_pairs = bool(getattr(args, "play_all_pairs", False))
+    if play_all_pairs:
+        sprt_config["play_all_pairs"] = True
     if args.fixed_move_time_ms is not None:
         sprt_config["fixed_move_time_ms"] = args.fixed_move_time_ms
     if tb_draw_cutoff:
@@ -422,6 +515,12 @@ def command_sprt(args: argparse.Namespace) -> int:
             raise ValueError("--tb-draw-cutoff requires the native endgame tablebases")
         sprt_config["candidate_tb_draw_cutoff"] = True
         sprt_config["candidate_tb_draw_max_pieces"] = shared_endgame_tb.max_pieces
+    if lazy_smp:
+        # Present only when enabled, so existing checkpoint identities hold.
+        sprt_config["candidate_lazy_smp"] = True
+    if getattr(args, "no_early_stop", False):
+        # Present only when enabled, so existing checkpoint identities hold.
+        sprt_config["no_early_stop"] = True
     print(
         "SPRT_CONFIG " + json.dumps(sprt_config, sort_keys=True),
         flush=True,
@@ -440,7 +539,15 @@ def command_sprt(args: argparse.Namespace) -> int:
         selective_root: bool,
         root_alpha: bool,
         shared_tt: bool,
+        lazy_smp: bool = False,
     ):
+        if lazy_smp:
+            return NativeLazySmpSearch(
+                library,
+                threads=threads,
+                hash_mb=effective_hash_mb,
+                nnue_model=nnue_model,
+            )
         if threads == 1:
             hash_power = args.search_hash_power
             if effective_hash_mb is not None:
@@ -470,18 +577,20 @@ def command_sprt(args: argparse.Namespace) -> int:
             nnue_model=nnue_model,
         )
 
+    candidate_endgame_tb = dev_endgame_tb if dev_endgame_tb is not None else shared_endgame_tb
+
     def dev_factory():
         dev_eg_search = None
-        if shared_endgame_tb is not None:
+        if candidate_endgame_tb is not None:
             if candidate_threads > 1:
                 dev_eg_search = ParallelNativeEndgameSearch(
-                    shared_endgame_tb,
+                    candidate_endgame_tb,
                     threads=candidate_threads,
                     nnue_model=dev_nnue_model,
                 )
             else:
                 dev_eg_search = NativeEndgameSearch(
-                    shared_endgame_tb,
+                    candidate_endgame_tb,
                     nnue_model=dev_nnue_model,
                 )
         dev_native_search = make_native_search(
@@ -491,9 +600,10 @@ def command_sprt(args: argparse.Namespace) -> int:
             selective_root=args.selective_root,
             root_alpha=args.root_alpha,
             shared_tt=args.shared_tt,
+            lazy_smp=lazy_smp,
         )
         if tb_draw_cutoff:
-            dev_native_search.attach_tablebase(shared_endgame_tb)
+            dev_native_search.attach_tablebase(candidate_endgame_tb)
         return Engine(
             DEFAULT_RULES,
             exact_piece_limit=2,
@@ -617,6 +727,8 @@ def command_sprt(args: argparse.Namespace) -> int:
                 resume_result=resume_result,
                 on_pair_completed=checkpoint_result if args.resume else None,
                 on_game_completed=write_game,
+                openings=openings,
+                stop_at_bounds=not (play_all_pairs or getattr(args, "no_early_stop", False)),
             )
     finally:
         for tablebase in ranked:
@@ -625,6 +737,8 @@ def command_sprt(args: argparse.Namespace) -> int:
             native_tablebase.close()
         if shared_endgame_tb is not None:
             shared_endgame_tb.close()
+        if dev_endgame_tb is not None:
+            dev_endgame_tb.close()
         if tb3_compact is not None:
             tb3_compact.close()
     print("\nFinal Result:")

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import ctypes
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 import math
 from pathlib import Path
+import sys
 import threading
 from typing import Mapping
 
@@ -17,6 +18,7 @@ from .core import (
     RED_MAN,
     State,
 )
+from .clockless import native_clock_arguments
 
 MAX_PATH = 17
 MAX_PLY = 96
@@ -123,7 +125,11 @@ class _RepetitionCensusTelemetry(ctypes.Structure):
     ]
 
 
-_NATIVE_LAZY_SMP_MAX_THREADS = 12
+# Server-class Lazy-SMP limits, matching makhos_native.c.
+NATIVE_LAZY_SMP_MAX_THREADS = 1024
+_NATIVE_LAZY_SMP_MIN_TT_ENTRIES = 1 << 12
+_NATIVE_LAZY_SMP_MAX_TT_ENTRIES = 1 << 36
+_NATIVE_ROOT_PVS_MAX_THREADS = 12
 
 
 class _LazySmpStats(ctypes.Structure):
@@ -133,8 +139,6 @@ class _LazySmpStats(ctypes.Structure):
         ("aggregate_nodes", ctypes.c_uint64),
         ("leader_nodes", ctypes.c_uint64),
         ("leader_depth", ctypes.c_uint32),
-        ("worker_nodes", ctypes.c_uint64 * _NATIVE_LAZY_SMP_MAX_THREADS),
-        ("worker_depth", ctypes.c_uint32 * _NATIVE_LAZY_SMP_MAX_THREADS),
     ]
 
 
@@ -240,6 +244,32 @@ def hash_power_for_megabytes(
     bytes_per_partition = hash_mb * 1024 * 1024 // partitions
     entries = max(1, bytes_per_partition // entry_bytes)
     return max(12, min(24, int(math.floor(math.log2(entries)))))
+
+
+def lazy_smp_tt_entries_for_megabytes(
+    hash_mb: float,
+    *,
+    entry_bytes: int = NATIVE_TT_ENTRY_BYTES,
+) -> int:
+    """Return the Lazy-SMP TT entry count for Hash MiB, without rounding.
+
+    Like a UCI Hash option, the whole budget is used; a power-of-two count
+    keeps the private-TT index, any other count maps keys by multiply-high.
+    """
+
+    if hash_mb < 1:
+        raise ValueError("hash_mb must be positive")
+    if entry_bytes < 1:
+        raise ValueError("entry_bytes must be positive")
+    entries = max(
+        _NATIVE_LAZY_SMP_MIN_TT_ENTRIES,
+        int(hash_mb * 1024 * 1024) // entry_bytes,
+    )
+    if entries > _NATIVE_LAZY_SMP_MAX_TT_ENTRIES:
+        raise ValueError(
+            f"Lazy-SMP Hash above {_NATIVE_LAZY_SMP_MAX_TT_ENTRIES} TT entries"
+        )
+    return entries
 
 
 def hash_megabytes_for_power(
@@ -370,16 +400,20 @@ class NativeRootPvsShadowStats:
     main_wait_us: int
 
 
-def _unpack_lazy_smp_stats(raw: _LazySmpStats) -> NativeLazySmpStats:
-    threads = min(int(raw.requested_threads), _NATIVE_LAZY_SMP_MAX_THREADS)
+def _unpack_lazy_smp_stats(
+    raw: _LazySmpStats,
+    worker_nodes,
+    worker_depth,
+) -> NativeLazySmpStats:
+    threads = min(int(raw.requested_threads), len(worker_nodes))
     return NativeLazySmpStats(
         requested_threads=threads,
         completed_threads=min(int(raw.completed_threads), threads),
         aggregate_nodes=int(raw.aggregate_nodes),
         leader_nodes=int(raw.leader_nodes),
         leader_depth=int(raw.leader_depth),
-        worker_nodes=tuple(int(raw.worker_nodes[index]) for index in range(threads)),
-        worker_depth=tuple(int(raw.worker_depth[index]) for index in range(threads)),
+        worker_nodes=tuple(int(worker_nodes[index]) for index in range(threads)),
+        worker_depth=tuple(int(worker_depth[index]) for index in range(threads)),
     )
 
 
@@ -446,12 +480,35 @@ class NativeSearchResult:
     selective_root: bool = False
 
 
+def native_library_suffix(platform: str | None = None) -> str:
+    """Return the shared-library file extension for the current platform."""
+
+    target = sys.platform if platform is None else platform
+    if target == "win32":
+        return ".dll"
+    if target == "darwin":
+        return ".dylib"
+    return ".so"
+
+
+def native_library_name(stem: str, platform: str | None = None) -> str:
+    """Append the platform shared-library suffix to ``stem``."""
+
+    return f"{stem}{native_library_suffix(platform)}"
+
+
 def project_native_library() -> Path:
-    """Return the accepted production DLL, falling back for fresh builds."""
+    """Return the accepted production native library, falling back for fresh builds."""
 
     build_dir = Path(__file__).resolve().parent.parent / "build"
-    accepted = build_dir / "makhos_native_accepted.dll"
-    return accepted if accepted.is_file() else build_dir / "makhos_native.dll"
+    accepted = build_dir / native_library_name("makhos_native_accepted")
+    if accepted.is_file():
+        return accepted
+    if sys.platform != "win32":
+        legacy_accepted = build_dir / "makhos_native_accepted.dll"
+        if legacy_accepted.is_file():
+            return legacy_accepted
+    return build_dir / native_library_name("makhos_native")
 
 
 def native_tt_entry_bytes(library: str | Path | None = None) -> int:
@@ -469,15 +526,66 @@ def native_tt_entry_bytes(library: str | Path | None = None) -> int:
     loaded.makhos_search_compact_move_selftest.argtypes = []
     loaded.makhos_search_compact_move_selftest.restype = ctypes.c_int
     entry_bytes = int(loaded.makhos_search_tt_entry_bytes())
-    if entry_bytes != NATIVE_TT_ENTRY_BYTES:
+    if entry_bytes not in (NATIVE_TT_ENTRY_BYTES, 16):
         raise RuntimeError(
             "native TT layout mismatch: Python expects "
-            f"{NATIVE_TT_ENTRY_BYTES} bytes, DLL reports {entry_bytes}"
+            f"{NATIVE_TT_ENTRY_BYTES} or 16 bytes, DLL reports {entry_bytes}"
         )
     selftest = int(loaded.makhos_search_compact_move_selftest())
     if selftest != 0:
         raise RuntimeError(f"native compact move self-test failed ({selftest})")
     return entry_bytes
+
+
+def native_lazy_smp_available(library: str | Path) -> bool:
+    """Whether the DLL was built with native Lazy SMP (MAKHOS_NATIVE_LAZY_SMP)."""
+
+    loaded = ctypes.CDLL(str(Path(library).resolve()))
+    if not hasattr(loaded, "makhos_lazy_smp_available"):
+        return False
+    loaded.makhos_lazy_smp_available.argtypes = []
+    loaded.makhos_lazy_smp_available.restype = ctypes.c_int
+    return bool(loaded.makhos_lazy_smp_available())
+
+
+def _tablebase_wdl_enabled(library) -> bool:
+    """Whether a loaded DLL returns exact tablebase WIN/LOSS bands in its main
+    search (built with MAKHOS_SEARCH_TB_WDL).  A DLL without the export, or one
+    that exports it as 0 (draw-only builds), reports False."""
+
+    if not hasattr(library, "makhos_search_tablebase_wdl"):
+        return False
+    library.makhos_search_tablebase_wdl.argtypes = []
+    library.makhos_search_tablebase_wdl.restype = ctypes.c_int
+    return bool(library.makhos_search_tablebase_wdl())
+
+
+def _tablebase_clockless_enabled(library) -> bool:
+    """Whether a loaded DLL can map and probe the clockless tables in its main
+    search (MAKHOS_SEARCH_TB_CLOCKLESS; see makhos.native_clockless)."""
+
+    if not hasattr(library, "makhos_tbc_version"):
+        return False
+    library.makhos_tbc_version.argtypes = []
+    library.makhos_tbc_version.restype = ctypes.c_int
+    return library.makhos_tbc_version() >= 1
+
+
+def _clock_off_supported(library) -> bool:
+    """Whether a loaded DLL implements the clock-off rules (no_progress_plies 255)."""
+
+    if not hasattr(library, "makhos_search_clock_off_version"):
+        return False
+    library.makhos_search_clock_off_version.argtypes = []
+    library.makhos_search_clock_off_version.restype = ctypes.c_int
+    return library.makhos_search_clock_off_version() >= 1
+
+
+def native_tablebase_wdl_available(library: str | Path) -> bool:
+    """Whether the DLL at ``library`` can use an attached tablebase for exact
+    WIN/LOSS/DRAW results in the main search (MAKHOS_SEARCH_TB_WDL)."""
+
+    return _tablebase_wdl_enabled(ctypes.CDLL(str(Path(library).resolve())))
 
 
 def _board_bitboards(board: tuple[int, ...]) -> tuple[int, int, int]:
@@ -515,98 +623,13 @@ def _unpack_move(packed: _PackedMove) -> Move:
     )
 
 
-class NativeSearch:
-    """Fast native search with a stable, deliberately small Python surface."""
+class _NnueCandidateBinding:
+    """Bind the process-wide NNUE model of an NNUE candidate DLL.
 
-    def __init__(
-        self,
-        library: str | Path | None = None,
-        *,
-        hash_power: int = 20,
-        persistent: bool = False,
-        shared_with: "NativeSearch | None" = None,
-        nnue_model: str | Path | None = None,
-    ) -> None:
-        if not 12 <= hash_power <= 24:
-            raise ValueError("hash_power must be in 12..24")
-        self.path = Path(library) if library is not None else project_native_library()
-        if not self.path.is_file():
-            raise FileNotFoundError(f"native search library not found: {self.path}")
-        self.hash_power = hash_power
-        self._library = ctypes.CDLL(str(self.path.resolve()))
-        self._lock = threading.RLock()
-        self._handle: int | None = None
-        self._closed = False
-        self.supports_fixed_search = False
-        self.supports_window_search = False
-        self.supports_shared_tt = False
-        self.supports_iterative_session = False
-        self.supports_iir_census = False
-        self.supports_repetition_census = False
-        self.nnue_enabled = False
-        self.nnue_model_path: Path | None = None
-        self.nnue_model_sha256: str | None = None
-        self.nnue_source_model_sha256: str | None = None
-        self.nnue_feature_abi: str | None = None
-        self.supports_nnue_telemetry = False
-        self.supports_tablebase_draw = False
-        self._tablebase = None
-        self._tablebase_release = None
-        self._tablebase_errors_seen = 0
-        self.shared_tt = shared_with is not None
-        self._iterative_session_active = False
-        if shared_with is not None and not persistent:
-            raise ValueError("shared TT requires persistent search")
-        self._configure_signatures()
-        self.abi_version = int(self._library.makhos_search_abi_version())
-        if not MIN_SEARCH_ABI_VERSION <= self.abi_version <= SEARCH_ABI_VERSION:
-            raise RuntimeError(
-                "native search ABI mismatch: expected "
-                f"{MIN_SEARCH_ABI_VERSION}..{SEARCH_ABI_VERSION}, got {self.abi_version}"
-            )
-        self._configure_nnue_candidate(nnue_model)
-        if persistent and self.abi_version < 3:
-            raise RuntimeError("persistent search requires native ABI 3")
-        if self.abi_version >= 4:
-            self._configure_telemetry_signatures()
-        if self.abi_version >= 5:
-            self._configure_layout_signatures()
-            self.tt_entry_bytes = int(
-                self._library.makhos_search_tt_entry_bytes()
-            )
-            if self.tt_entry_bytes != NATIVE_TT_ENTRY_BYTES:
-                raise RuntimeError(
-                    "native TT layout mismatch: Python expects "
-                    f"{NATIVE_TT_ENTRY_BYTES} bytes, DLL reports "
-                    f"{self.tt_entry_bytes}"
-                )
-            selftest = int(self._library.makhos_search_compact_move_selftest())
-            if selftest != 0:
-                raise RuntimeError(
-                    f"native compact move self-test failed ({selftest})"
-                )
-        else:
-            self.tt_entry_bytes = LEGACY_NATIVE_TT_ENTRY_BYTES
-        if self.abi_version >= 6:
-            self._configure_search_telemetry_signatures()
-        if persistent:
-            self._configure_persistent_signatures()
-            if shared_with is not None:
-                shared_with._require_open()
-                if self.path.resolve() != shared_with.path.resolve():
-                    raise ValueError("shared TT workers must use the same DLL")
-                if self.hash_power != shared_with.hash_power:
-                    raise ValueError("shared TT workers must use one hash power")
-                if not self.supports_shared_tt:
-                    raise RuntimeError("shared TT is unavailable in this DLL")
-                handle = self._library.makhos_search_create_shared(
-                    shared_with._require_handle()
-                )
-            else:
-                handle = self._library.makhos_search_create(self.hash_power)
-            if not handle:
-                raise MemoryError("native persistent search allocation failed")
-            self._handle = int(handle)
+    The model lives in the DLL, so it must be loaded before any search
+    context is allocated.  Subclasses set ``self._library`` and the
+    ``nnue_*`` defaults first.
+    """
 
     def _configure_nnue_candidate(self, model: str | Path | None) -> None:
         library = self._library
@@ -678,6 +701,105 @@ class NativeSearch:
             ]
             library.makhos_search_nnue_telemetry.restype = ctypes.c_int
 
+
+class NativeSearch(_NnueCandidateBinding):
+    """Fast native search with a stable, deliberately small Python surface."""
+
+    def __init__(
+        self,
+        library: str | Path | None = None,
+        *,
+        hash_power: int = 20,
+        persistent: bool = False,
+        shared_with: "NativeSearch | None" = None,
+        nnue_model: str | Path | None = None,
+    ) -> None:
+        if not 12 <= hash_power <= 24:
+            raise ValueError("hash_power must be in 12..24")
+        self.path = Path(library) if library is not None else project_native_library()
+        if not self.path.is_file():
+            raise FileNotFoundError(f"native search library not found: {self.path}")
+        self.hash_power = hash_power
+        self._library = ctypes.CDLL(str(self.path.resolve()))
+        self._lock = threading.RLock()
+        self._handle: int | None = None
+        self._closed = False
+        self.supports_fixed_search = False
+        self.supports_window_search = False
+        self.supports_shared_tt = False
+        self.supports_iterative_session = False
+        self.supports_iir_census = False
+        self.supports_repetition_census = False
+        self.nnue_enabled = False
+        self.nnue_model_path: Path | None = None
+        self.nnue_model_sha256: str | None = None
+        self.nnue_source_model_sha256: str | None = None
+        self.nnue_feature_abi: str | None = None
+        self.supports_nnue_telemetry = False
+        self.supports_tablebase_draw = False
+        self.supports_tablebase_wdl = False
+        self.supports_tablebase_clockless = False
+        self.supports_clock_off = False
+        self.supports_smart_time = False
+        self.supports_smart_time_v2 = False
+        self._tablebase = None
+        self._tablebase_release = None
+        self._tablebase_errors_seen = 0
+        self.shared_tt = shared_with is not None
+        self._iterative_session_active = False
+        if shared_with is not None and not persistent:
+            raise ValueError("shared TT requires persistent search")
+        self._configure_signatures()
+        self.abi_version = int(self._library.makhos_search_abi_version())
+        if not MIN_SEARCH_ABI_VERSION <= self.abi_version <= SEARCH_ABI_VERSION:
+            raise RuntimeError(
+                "native search ABI mismatch: expected "
+                f"{MIN_SEARCH_ABI_VERSION}..{SEARCH_ABI_VERSION}, got {self.abi_version}"
+            )
+        self._configure_nnue_candidate(nnue_model)
+        if persistent and self.abi_version < 3:
+            raise RuntimeError("persistent search requires native ABI 3")
+        if self.abi_version >= 4:
+            self._configure_telemetry_signatures()
+        if self.abi_version >= 5:
+            self._configure_layout_signatures()
+            self.tt_entry_bytes = int(
+                self._library.makhos_search_tt_entry_bytes()
+            )
+            if self.tt_entry_bytes not in (NATIVE_TT_ENTRY_BYTES, 16):
+                raise RuntimeError(
+                    "native TT layout mismatch: Python expects "
+                    f"{NATIVE_TT_ENTRY_BYTES} or 16 bytes, DLL reports "
+                    f"{self.tt_entry_bytes}"
+                )
+            selftest = int(self._library.makhos_search_compact_move_selftest())
+            if selftest != 0:
+                raise RuntimeError(
+                    f"native compact move self-test failed ({selftest})"
+                )
+        else:
+            self.tt_entry_bytes = LEGACY_NATIVE_TT_ENTRY_BYTES
+        if self.abi_version >= 6:
+            self._configure_search_telemetry_signatures()
+        if persistent:
+            self._configure_persistent_signatures()
+            if shared_with is not None:
+                shared_with._require_open()
+                if self.path.resolve() != shared_with.path.resolve():
+                    raise ValueError("shared TT workers must use the same DLL")
+                if self.hash_power != shared_with.hash_power:
+                    raise ValueError("shared TT workers must use one hash power")
+                if not self.supports_shared_tt:
+                    raise RuntimeError("shared TT is unavailable in this DLL")
+                handle = self._library.makhos_search_create_shared(
+                    shared_with._require_handle()
+                )
+            else:
+                handle = self._library.makhos_search_create(self.hash_power)
+            if not handle:
+                raise MemoryError("native persistent search allocation failed")
+            self._handle = int(handle)
+
     def _configure_signatures(self) -> None:
         library = self._library
         library.makhos_search_abi_version.argtypes = []
@@ -748,6 +870,15 @@ class NativeSearch:
                 ctypes.POINTER(_RepetitionCensusTelemetry),
             ]
             library.makhos_search_repetition_census.restype = ctypes.c_int
+        self.supports_clock_off = _clock_off_supported(library)
+        self.supports_smart_time = hasattr(library, "makhos_search_set_soft_time_ms")
+        self.supports_smart_time_v2 = hasattr(library, "makhos_smart_time_v2_available")
+        if self.supports_smart_time:
+            library.makhos_search_set_soft_time_ms.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            library.makhos_search_set_soft_time_ms.restype = ctypes.c_int
         self.supports_tablebase_draw = hasattr(
             library, "makhos_search_attach_tablebase"
         )
@@ -765,6 +896,18 @@ class NativeSearch:
                 ctypes.POINTER(ctypes.c_uint64),
             ]
             library.makhos_search_tablebase_counters.restype = ctypes.c_int
+            # Builds that predate MAKHOS_SEARCH_TB_WDL lack these two exports.
+            if hasattr(library, "makhos_search_tablebase_decisive_cutoffs"):
+                library.makhos_search_tablebase_decisive_cutoffs.argtypes = [
+                    ctypes.c_void_p
+                ]
+                library.makhos_search_tablebase_decisive_cutoffs.restype = (
+                    ctypes.c_uint64
+                )
+            self.supports_tablebase_wdl = _tablebase_wdl_enabled(library)
+            self.supports_tablebase_clockless = (
+                self.supports_tablebase_wdl and _tablebase_clockless_enabled(library)
+            )
         self.supports_fixed_search = hasattr(library, "makhos_search_fixed")
         if self.supports_fixed_search:
             library.makhos_search_fixed.argtypes = [
@@ -1061,6 +1204,18 @@ class NativeSearch:
             self._require_open()
             return self._tablebase_counters_locked()
 
+    def tablebase_decisive_cutoffs(self) -> int:
+        """Cumulative exact WIN/LOSS cutoffs (a MAKHOS_SEARCH_TB_WDL build)."""
+        with self._lock:
+            self._require_open()
+            if not self.supports_tablebase_wdl:
+                return 0
+            return int(
+                self._library.makhos_search_tablebase_decisive_cutoffs(
+                    self._require_handle()
+                )
+            )
+
     def _detach_tablebase_locked(self) -> None:
         release = self._tablebase_release
         if release is None:
@@ -1214,6 +1369,7 @@ class NativeSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         with self._lock:
             self._require_open()
@@ -1223,10 +1379,10 @@ class NativeSearch:
                 black,
                 kings,
                 state.turn,
-                state.reversible_plies,
+                native_clock,
                 depth,
                 time_ms or 0,
-                no_progress_plies,
+                native_no_progress,
                 repetition_limit or 0,
                 history_array if history_items else None,
                 len(history_items),
@@ -1285,6 +1441,7 @@ class NativeSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         with self._lock:
             self._require_open()
@@ -1294,11 +1451,11 @@ class NativeSearch:
                 black,
                 kings,
                 state.turn,
-                state.reversible_plies,
+                native_clock,
                 completed_depth,
                 depth,
                 time_ms or 0,
-                no_progress_plies,
+                native_no_progress,
                 repetition_limit or 0,
                 history_array if history_items else None,
                 len(history_items),
@@ -1362,6 +1519,7 @@ class NativeSearch:
         no_progress_plies: int,
         repetition_limit: int | None,
         history: Mapping[tuple[tuple[int, ...], int], int] | None = None,
+        soft_time_ms: int | None = None,
     ) -> NativeSearchResult:
         red, black, kings = _bitboards(state)
         history_items = [
@@ -1380,24 +1538,30 @@ class NativeSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         common_args = (
             red,
             black,
             kings,
             state.turn,
-            state.reversible_plies,
+            native_clock,
             depth,
             time_ms or 0,
-            no_progress_plies,
+            native_no_progress,
             repetition_limit or 0,
         )
         with self._lock:
             self._require_open()
             if self.persistent:
                 self._iterative_session_active = False
+                handle = self._require_handle()
+                if self.supports_smart_time:
+                    self._library.makhos_search_set_soft_time_ms(
+                        handle, int(soft_time_ms) if soft_time_ms else 0
+                    )
                 status = self._library.makhos_search_run(
-                    self._require_handle(),
+                    handle,
                     *common_args,
                     history_array if history_items else None,
                     len(history_items),
@@ -1470,6 +1634,7 @@ class NativeSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         with self._lock:
             self._require_open()
@@ -1479,10 +1644,10 @@ class NativeSearch:
                 black,
                 kings,
                 state.turn,
-                state.reversible_plies,
+                native_clock,
                 depth,
                 time_ms or 0,
-                no_progress_plies,
+                native_no_progress,
                 repetition_limit or 0,
                 history_array if history_items else None,
                 len(history_items),
@@ -1553,6 +1718,7 @@ class NativeSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         with self._lock:
             self._require_open()
@@ -1562,12 +1728,12 @@ class NativeSearch:
                 black,
                 kings,
                 state.turn,
-                state.reversible_plies,
+                native_clock,
                 depth,
                 alpha,
                 beta,
                 time_ms or 0,
-                no_progress_plies,
+                native_no_progress,
                 repetition_limit or 0,
                 history_array if history_items else None,
                 len(history_items),
@@ -1604,14 +1770,17 @@ class NativeSearch:
         )
 
 
-class NativeLazySmpSearch:
+class NativeLazySmpSearch(_NnueCandidateBinding):
     """Candidate-only native Lazy-SMP search handle.
 
     The returned result is always native worker zero's completed iteration.
-    Helper workers have private search state and share only the guarded native
-    TT, so this class must not be substituted for the accepted engine path
-    without the full multi-thread strength gate.
+    Helper workers have private search state and share only the native TT, so
+    this class must not be substituted for the accepted engine path without
+    the full multi-thread strength gate.  The TT persists between searches
+    until ``clear``.
     """
+
+    persistent = True
 
     def __init__(
         self,
@@ -1619,9 +1788,12 @@ class NativeLazySmpSearch:
         *,
         threads: int,
         hash_mb: int,
+        nnue_model: str | Path | None = None,
     ) -> None:
-        if not 1 <= threads <= _NATIVE_LAZY_SMP_MAX_THREADS:
-            raise ValueError("lazy SMP threads must be in 1..12")
+        if not 1 <= threads <= NATIVE_LAZY_SMP_MAX_THREADS:
+            raise ValueError(
+                f"lazy SMP threads must be in 1..{NATIVE_LAZY_SMP_MAX_THREADS}"
+            )
         self.path = Path(library)
         if not self.path.is_file():
             raise FileNotFoundError(f"native search library not found: {self.path}")
@@ -1631,6 +1803,21 @@ class NativeLazySmpSearch:
         self._lock = threading.RLock()
         self._handle: int | None = None
         self._closed = False
+        self.nnue_enabled = False
+        self.nnue_model_path: Path | None = None
+        self.nnue_model_sha256: str | None = None
+        self.nnue_source_model_sha256: str | None = None
+        self.nnue_feature_abi: str | None = None
+        self.supports_nnue_telemetry = False
+        self.supports_tablebase_draw = False
+        self.supports_tablebase_wdl = False
+        self.supports_tablebase_clockless = False
+        self.supports_clock_off = False
+        self.supports_smart_time = False
+        self.supports_smart_time_v2 = False
+        self._tablebase = None
+        self._tablebase_release = None
+        self._tablebase_errors_seen = 0
         required = (
             "makhos_lazy_smp_available",
             "makhos_lazy_smp_create",
@@ -1639,6 +1826,8 @@ class NativeLazySmpSearch:
             "makhos_lazy_smp_run",
             "makhos_lazy_smp_memory_bytes",
             "makhos_lazy_smp_stats",
+            # Marks the entry-count create and the per-worker stats ABI.
+            "makhos_lazy_smp_worker_stats",
         )
         if not all(hasattr(self._library, name) for name in required):
             raise RuntimeError("native Lazy-SMP is unavailable in this DLL")
@@ -1650,23 +1839,21 @@ class NativeLazySmpSearch:
                 "native search ABI mismatch: expected "
                 f"{MIN_SEARCH_ABI_VERSION}..{SEARCH_ABI_VERSION}, got {self.abi_version}"
             )
+        self._configure_nnue_candidate(nnue_model)
         self.tt_entry_bytes = native_tt_entry_bytes(self.path)
-        self.hash_power = hash_power_for_megabytes(
+        self.tt_entries = lazy_smp_tt_entries_for_megabytes(
             hash_mb,
-            partitions=1,
             entry_bytes=self.tt_entry_bytes,
         )
-        self.allocated_hash_mb = hash_megabytes_for_power(
-            self.hash_power,
-            partitions=1,
-            entry_bytes=self.tt_entry_bytes,
+        self.allocated_hash_mb = (
+            self.tt_entries * self.tt_entry_bytes / (1024.0 * 1024.0)
         )
         self._configure_signatures()
         if not self._library.makhos_lazy_smp_available():
             raise RuntimeError("native Lazy-SMP is unavailable in this DLL")
         handle = self._library.makhos_lazy_smp_create(
             self.threads,
-            self.hash_power,
+            self.tt_entries,
         )
         if not handle:
             raise RuntimeError("native Lazy-SMP allocation failed")
@@ -1676,7 +1863,7 @@ class NativeLazySmpSearch:
         library = self._library
         library.makhos_lazy_smp_available.argtypes = []
         library.makhos_lazy_smp_available.restype = ctypes.c_int
-        library.makhos_lazy_smp_create.argtypes = [ctypes.c_int, ctypes.c_int]
+        library.makhos_lazy_smp_create.argtypes = [ctypes.c_int, ctypes.c_uint64]
         library.makhos_lazy_smp_create.restype = ctypes.c_void_p
         library.makhos_lazy_smp_destroy.argtypes = [ctypes.c_void_p]
         library.makhos_lazy_smp_destroy.restype = None
@@ -1705,10 +1892,136 @@ class NativeLazySmpSearch:
             ctypes.POINTER(_LazySmpStats),
         ]
         library.makhos_lazy_smp_stats.restype = ctypes.c_int
+        library.makhos_lazy_smp_worker_stats.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint64),
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_uint32,
+        ]
+        library.makhos_lazy_smp_worker_stats.restype = ctypes.c_int
+        self.supports_clock_off = _clock_off_supported(library)
+        self.supports_smart_time = hasattr(
+            library, "makhos_lazy_smp_set_soft_time_ms"
+        )
+        self.supports_smart_time_v2 = hasattr(
+            library, "makhos_smart_time_v2_available"
+        )
+        if self.supports_smart_time:
+            library.makhos_lazy_smp_set_soft_time_ms.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int,
+            ]
+            library.makhos_lazy_smp_set_soft_time_ms.restype = ctypes.c_int
+        self.supports_tablebase_draw = hasattr(
+            library, "makhos_lazy_smp_attach_tablebase"
+        )
+        if self.supports_tablebase_draw:
+            library.makhos_lazy_smp_attach_tablebase.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+            ]
+            library.makhos_lazy_smp_attach_tablebase.restype = ctypes.c_int
+            library.makhos_lazy_smp_tablebase_counters.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint64),
+            ]
+            library.makhos_lazy_smp_tablebase_counters.restype = ctypes.c_int
+            if hasattr(library, "makhos_lazy_smp_tablebase_decisive_cutoffs"):
+                library.makhos_lazy_smp_tablebase_decisive_cutoffs.argtypes = [
+                    ctypes.c_void_p
+                ]
+                library.makhos_lazy_smp_tablebase_decisive_cutoffs.restype = (
+                    ctypes.c_uint64
+                )
+            self.supports_tablebase_wdl = _tablebase_wdl_enabled(library)
+            self.supports_tablebase_clockless = (
+                self.supports_tablebase_wdl and _tablebase_clockless_enabled(library)
+            )
 
     def _require_open(self) -> None:
         if self._closed or self._handle is None:
             raise RuntimeError("native Lazy-SMP search is closed")
+
+    def attach_tablebase(self, tablebase) -> None:
+        """Return exact tablebase draws at non-root nodes on every worker.
+
+        Needs a ``MAKHOS_SEARCH_TB_DRAW`` Lazy-SMP build.  The main context and
+        every helper probe the same native set, which stays retained until
+        detach or close; keep ``tablebase`` (a NativeEndgameTablebase) open.
+        """
+        with self._lock:
+            self._require_open()
+            if not self.supports_tablebase_draw:
+                raise RuntimeError("native search library lacks tablebase draw probes")
+            self._detach_tablebase_locked()
+            address, probe, release = tablebase.borrow_for_search()
+            status = self._library.makhos_lazy_smp_attach_tablebase(
+                self._require_handle(),
+                address,
+                probe,
+                tablebase.no_progress_plies,
+                tablebase.max_pieces,
+            )
+            if status != 0:
+                release()
+                raise RuntimeError(f"native tablebase attach failed ({status})")
+            self._tablebase = tablebase
+            self._tablebase_release = release
+            self._tablebase_errors_seen = self._tablebase_counters_locked()[2]
+
+    def detach_tablebase(self) -> None:
+        with self._lock:
+            self._detach_tablebase_locked()
+
+    def tablebase_counters(self) -> tuple[int, int, int]:
+        """Cumulative probes, exact-draw cutoffs and probe errors of all workers."""
+        with self._lock:
+            self._require_open()
+            return self._tablebase_counters_locked()
+
+    def tablebase_decisive_cutoffs(self) -> int:
+        """Cumulative exact WIN/LOSS cutoffs of all workers."""
+        with self._lock:
+            self._require_open()
+            if not self.supports_tablebase_wdl:
+                return 0
+            return int(
+                self._library.makhos_lazy_smp_tablebase_decisive_cutoffs(
+                    self._require_handle()
+                )
+            )
+
+    def _detach_tablebase_locked(self) -> None:
+        release = self._tablebase_release
+        if release is None:
+            return
+        if self._handle is not None:
+            self._library.makhos_lazy_smp_attach_tablebase(
+                self._handle, None, None, 0, 0
+            )
+        self._tablebase = None
+        self._tablebase_release = None
+        release()
+
+    def _tablebase_counters_locked(self) -> tuple[int, int, int]:
+        if not self.supports_tablebase_draw or self._handle is None:
+            return (0, 0, 0)
+        values = (ctypes.c_uint64 * 3)()
+        if self._library.makhos_lazy_smp_tablebase_counters(self._handle, values) != 0:
+            raise RuntimeError("native tablebase counters failed")
+        return (int(values[0]), int(values[1]), int(values[2]))
+
+    def _check_tablebase_errors_locked(self) -> None:
+        """Fail closed: a corrupt or invalid probe must not pass as a result."""
+        if self._tablebase_release is None:
+            return
+        errors = self._tablebase_counters_locked()[2]
+        if errors != self._tablebase_errors_seen:
+            self._tablebase_errors_seen = errors
+            raise RuntimeError("native tablebase probe failed during search")
 
     def _require_handle(self) -> int:
         self._require_open()
@@ -1727,14 +2040,24 @@ class NativeLazySmpSearch:
     @property
     def stats(self) -> NativeLazySmpStats:
         raw = _LazySmpStats()
+        worker_nodes = (ctypes.c_uint64 * self.threads)()
+        worker_depth = (ctypes.c_uint32 * self.threads)()
         with self._lock:
+            handle = self._require_handle()
             status = self._library.makhos_lazy_smp_stats(
-                self._require_handle(),
+                handle,
                 ctypes.byref(raw),
             )
+            if status == 0:
+                status = self._library.makhos_lazy_smp_worker_stats(
+                    handle,
+                    worker_nodes,
+                    worker_depth,
+                    self.threads,
+                )
         if status != 0:
             raise RuntimeError(f"native Lazy-SMP stats failed ({status})")
-        return _unpack_lazy_smp_stats(raw)
+        return _unpack_lazy_smp_stats(raw, worker_nodes, worker_depth)
 
     def clear(self) -> None:
         with self._lock:
@@ -1746,6 +2069,7 @@ class NativeLazySmpSearch:
         with self._lock:
             if self._closed:
                 return
+            self._detach_tablebase_locked()
             if self._handle is not None:
                 self._library.makhos_lazy_smp_destroy(self._handle)
                 self._handle = None
@@ -1772,6 +2096,7 @@ class NativeLazySmpSearch:
         no_progress_plies: int,
         repetition_limit: int | None,
         history: Mapping[tuple[tuple[int, ...], int], int] | None = None,
+        soft_time_ms: int | None = None,
     ) -> NativeSearchResult:
         red, black, kings = _bitboards(state)
         history_items = [
@@ -1790,23 +2115,31 @@ class NativeLazySmpSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         with self._lock:
+            handle = self._require_handle()
+            if self.supports_smart_time:
+                self._library.makhos_lazy_smp_set_soft_time_ms(
+                    handle, int(soft_time_ms) if soft_time_ms else 0
+                )
             status = self._library.makhos_lazy_smp_run(
-                self._require_handle(),
+                handle,
                 red,
                 black,
                 kings,
                 state.turn,
-                state.reversible_plies,
+                native_clock,
                 depth,
                 time_ms or 0,
-                no_progress_plies,
+                native_no_progress,
                 repetition_limit or 0,
                 history_array if history_items else None,
                 len(history_items),
                 ctypes.byref(result),
             )
+            if status == 0:
+                self._check_tablebase_errors_locked()
         if status != 0:
             messages = {
                 1: "invalid Lazy-SMP search arguments",
@@ -1816,7 +2149,12 @@ class NativeLazySmpSearch:
             raise RuntimeError(
                 messages.get(status, f"native Lazy-SMP search failed ({status})")
             )
-        return NativeSearch._decode_native_result(result, None)
+        # The leader returns its own nodes; like Stockfish, report every
+        # thread's nodes so nodes / time is the engine's real speed.
+        return replace(
+            NativeSearch._decode_native_result(result, None),
+            nodes=self.stats.aggregate_nodes,
+        )
 
 
 class NativeRootPvsShadowSearch:
@@ -1833,7 +2171,7 @@ class NativeRootPvsShadowSearch:
         threads: int,
         hash_mb: int,
     ) -> None:
-        if not 1 <= threads <= _NATIVE_LAZY_SMP_MAX_THREADS:
+        if not 1 <= threads <= _NATIVE_ROOT_PVS_MAX_THREADS:
             raise ValueError("root-PVS shadow threads must be in 1..12")
         if hash_mb < 1:
             raise ValueError("root-PVS shadow Hash must be positive")
@@ -1993,6 +2331,7 @@ class NativeRootPvsShadowSearch:
                 min(int(count), 255),
                 (ctypes.c_uint8 * 2)(0, 0),
             )
+        native_clock, native_no_progress = native_clock_arguments(state, no_progress_plies)
         result = _SearchResult()
         with self._lock:
             status = self._library.makhos_root_pvs_shadow_run(
@@ -2001,10 +2340,10 @@ class NativeRootPvsShadowSearch:
                 black,
                 kings,
                 state.turn,
-                state.reversible_plies,
+                native_clock,
                 depth,
                 time_ms or 0,
-                no_progress_plies,
+                native_no_progress,
                 repetition_limit or 0,
                 history_array if history_items else None,
                 len(history_items),

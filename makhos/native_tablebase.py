@@ -9,6 +9,7 @@ import threading
 
 from .core import BLACK_KING, BLACK_MAN, RED_KING, RED_MAN, State
 from .exact import Outcome
+from .native import native_library_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,12 +35,17 @@ class NativeTablebase:
 
     def __init__(
         self,
-        library: str | Path = "build/makhos_native.dll",
+        library: str | Path | None = None,
         *,
         no_progress_plies: int = 80,
         hash_power: int = 25,
     ) -> None:
-        self.path = Path(library).resolve()
+        resolved_library = (
+            Path("build") / native_library_name("makhos_native")
+            if library is None
+            else library
+        )
+        self.path = Path(resolved_library).resolve()
         if not self.path.is_file():
             raise FileNotFoundError(self.path)
         self.no_progress_plies = no_progress_plies

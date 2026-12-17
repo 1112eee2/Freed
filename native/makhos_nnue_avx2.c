@@ -1,16 +1,31 @@
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #if defined(_WIN32)
 #include <windows.h>
 #endif
-#include <immintrin.h>
 
 #include "makhos_nnue_incremental.c"
+#if MAKHOS_NNUE_ARCH_X86
+#include <immintrin.h>
+#endif
+#include "makhos_cpuid_inline.h"
 
 #ifndef MAKHOS_NNUE_FORCE_NO_AVX2
 #define MAKHOS_NNUE_FORCE_NO_AVX2 0
 #endif
 
-#if defined(__clang__) || defined(__GNUC__)
+#ifndef MAKHOS_NNUE_FAST_AVX2
+#define MAKHOS_NNUE_FAST_AVX2 0
+#endif
+
+#ifndef MAKHOS_NNUE_SPARSE_L1
+#define MAKHOS_NNUE_SPARSE_L1 0
+#endif
+
+#if MAKHOS_NNUE_EXTENDED_ISA && (defined(__AVX2__) || MAKHOS_NNUE_BACKEND_SCALAR || MAKHOS_NNUE_BACKEND_SSE41)
+#define MAKHOS_AVX2_TARGET
+#elif defined(__clang__) || defined(__GNUC__)
 #define MAKHOS_AVX2_TARGET __attribute__((target("avx2")))
 #else
 #define MAKHOS_AVX2_TARGET
@@ -22,8 +37,8 @@
 
 static atomic_int cached_avx2_support = 0;
 
-static int detect_avx2_support(void) {
-#if MAKHOS_NNUE_FORCE_NO_AVX2
+static MAKHOS_NO_AVX_TARGET int detect_avx2_support(void) {
+#if !MAKHOS_NNUE_ARCH_X86 || MAKHOS_NNUE_FORCE_NO_AVX2
     return 0;
 #elif defined(_WIN32)
     return IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) != 0;
@@ -35,7 +50,7 @@ static int detect_avx2_support(void) {
 #endif
 }
 
-static int avx2_supported_cached(void) {
+static MAKHOS_CPUID_NOINLINE MAKHOS_NO_AVX_TARGET int avx2_supported_cached(void) {
     int state = atomic_load_explicit(&cached_avx2_support, memory_order_relaxed);
     if (state == 0) {
         int detected = detect_avx2_support() ? 2 : 1;
@@ -53,6 +68,46 @@ static int avx2_supported_cached(void) {
     }
     return state == 2;
 }
+
+#if MAKHOS_NNUE_EXTENDED_ISA
+#if !MAKHOS_NNUE_ARCH_X86 || (defined(MAKHOS_ISA_TIER) && (MAKHOS_ISA_TIER == 0)) || MAKHOS_NNUE_FORCE_NO_AVX2
+static MAKHOS_CPUID_NOINLINE MAKHOS_NO_AVX_TARGET int native_nnue_isa_host_supported(void) {
+    return 1;
+}
+#elif defined(MAKHOS_ISA_TIER) && (MAKHOS_ISA_TIER >= 1)
+static MAKHOS_NO_AVX_TARGET int detect_compiled_isa_support(void) {
+    return makhos_cpuid_tier_id_supported(
+        makhos_cpuid_detect_features(), MAKHOS_ISA_TIER);
+}
+
+static atomic_int cached_isa_support = 0;
+
+static MAKHOS_CPUID_NOINLINE MAKHOS_NO_AVX_TARGET int native_nnue_isa_host_supported(void) {
+    int state = atomic_load_explicit(&cached_isa_support, memory_order_relaxed);
+    if (state == 0) {
+        int detected = detect_compiled_isa_support() ? 2 : 1;
+        int expected = 0;
+        if (!atomic_compare_exchange_strong_explicit(
+                &cached_isa_support,
+                &expected,
+                detected,
+                memory_order_relaxed,
+                memory_order_relaxed)) {
+            state = expected;
+        } else {
+            state = detected;
+        }
+    }
+    return state == 2;
+}
+#else
+static MAKHOS_CPUID_NOINLINE MAKHOS_NO_AVX_TARGET int native_nnue_isa_host_supported(void) {
+    return avx2_supported_cached();
+}
+#endif
+#endif /* MAKHOS_NNUE_EXTENDED_ISA */
+
+#if !MAKHOS_NNUE_EXTENDED_ISA
 
 static MAKHOS_AVX2_TARGET void activate_accumulator_avx2(
     const int16_t input[FEATURE_WIDTH],
@@ -104,6 +159,58 @@ static MAKHOS_AVX2_TARGET int32_t dot_u8_s8_avx2(
     return _mm_cvtsi128_si32(total);
 }
 
+#if MAKHOS_NNUE_U2
+static MAKHOS_AVX2_TARGET void activate_accumulator_u2_avx2(
+    const int16_t input[FEATURE_WIDTH],
+    int8_t output[PAIR_WIDTH]
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    const __m256i max_u = _mm256_set1_epi16(127);
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 32U) {
+        __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column));
+        __m256i b0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column));
+        __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column + 16U));
+        __m256i b1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column + 16U));
+        a0 = _mm256_min_epi16(_mm256_max_epi16(a0, zero), max_v);
+        b0 = _mm256_min_epi16(_mm256_max_epi16(b0, zero), max_v);
+        a1 = _mm256_min_epi16(_mm256_max_epi16(a1, zero), max_v);
+        b1 = _mm256_min_epi16(_mm256_max_epi16(b1, zero), max_v);
+        __m256i p0 = _mm256_min_epi16(_mm256_mulhrs_epi16(_mm256_slli_epi16(a0, 2), _mm256_slli_epi16(b0, 2)), max_u);
+        __m256i p1 = _mm256_min_epi16(_mm256_mulhrs_epi16(_mm256_slli_epi16(a1, 2), _mm256_slli_epi16(b1, 2)), max_u);
+        __m256i packed = _mm256_permute4x64_epi64(_mm256_packus_epi16(p0, p1), 0xD8);
+        _mm256_storeu_si256((__m256i *)(void *)(output + column), packed);
+    }
+}
+
+static MAKHOS_AVX2_TARGET int evaluate_accumulator_sums_avx2(
+    const MakhosNnueScalar *model,
+    const int16_t first[FEATURE_WIDTH],
+    const int16_t second[FEATURE_WIDTH],
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second,
+    int32_t *output_sum
+) {
+    int8_t features[HIDDEN_INPUT_WIDTH];
+    activate_accumulator_u2_avx2(first, features);
+    activate_accumulator_u2_avx2(second, features + PAIR_WIDTH);
+    int8_t hidden[HIDDEN_WIDTH];
+    for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
+        int32_t sum = model->hidden_bias[bucket][row] + dot_u8_s8_avx2(
+            features,
+            model->hidden_weights[bucket][row],
+            HIDDEN_INPUT_WIDTH
+        );
+        hidden[row] = u2_crelu_l1(sum);
+    }
+    int32_t l2 = model->output_bias[bucket] + dot_u8_s8_avx2(
+        hidden, model->output_weights[bucket], HIDDEN_WIDTH);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    *output_sum = l2 + psqt_term;
+    return 1;
+}
+#else
 static MAKHOS_AVX2_TARGET int evaluate_accumulator_sums_avx2(
     const MakhosNnueScalar *model,
     const int16_t first[FEATURE_WIDTH],
@@ -129,8 +236,1731 @@ static MAKHOS_AVX2_TARGET int evaluate_accumulator_sums_avx2(
         hidden, model->output_weights, HIDDEN_WIDTH);
     return 1;
 }
+#endif
 
-MAKHOS_API int makhos_nnue_avx2_supported(void) {
+#if MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_U2
+_Static_assert(FEATURE_WIDTH % 64 == 0, "MAKHOS_NNUE_U2 FAST_AVX2 requires FEATURE_WIDTH % 64 == 0");
+_Static_assert(HIDDEN_WIDTH == 32, "MAKHOS_NNUE_U2 FAST_AVX2 requires HIDDEN_WIDTH == 32");
+_Static_assert(FEATURE_SCALE == 512 && ACTIVATION_SCALE == 128 && HIDDEN_WEIGHT_SCALE == 128 && OUTPUT_WEIGHT_SCALE == 128,
+               "MAKHOS_NNUE_U2 FAST_AVX2 exact bit identities require u2 v2 scales");
+
+#if MAKHOS_NNUE_SPARSE_L1
+static MAKHOS_AVX2_TARGET uint32_t activate_accumulator_u2_avx2_sparse(
+    const int16_t input[FEATURE_WIDTH],
+    int8_t output[PAIR_WIDTH]
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    const __m256i max_u = _mm256_set1_epi16(127);
+    uint32_t nz_mask = 0U;
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 32U) {
+        __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column));
+        __m256i b0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column));
+        __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column + 16U));
+        __m256i b1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column + 16U));
+        a0 = _mm256_min_epi16(_mm256_max_epi16(a0, zero), max_v);
+        b0 = _mm256_min_epi16(_mm256_max_epi16(b0, zero), max_v);
+        a1 = _mm256_min_epi16(_mm256_max_epi16(a1, zero), max_v);
+        b1 = _mm256_min_epi16(_mm256_max_epi16(b1, zero), max_v);
+        __m256i p0 = _mm256_min_epi16(_mm256_mulhrs_epi16(_mm256_slli_epi16(a0, 2), _mm256_slli_epi16(b0, 2)), max_u);
+        __m256i p1 = _mm256_min_epi16(_mm256_mulhrs_epi16(_mm256_slli_epi16(a1, 2), _mm256_slli_epi16(b1, 2)), max_u);
+        __m256i packed = _mm256_permute4x64_epi64(_mm256_packus_epi16(p0, p1), 0xD8);
+        _mm256_storeu_si256((__m256i *)(void *)(output + column), packed);
+        uint32_t eq = (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(packed, zero)));
+        nz_mask |= ((~eq) & 0xFFU) << (column >> 2U);
+    }
+    return nz_mask;
+}
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_accumulator_sums_sparse_avx2(
+    const MakhosNnueIncrementalModel *inc_model,
+    const int16_t first[FEATURE_WIDTH],
+    const int16_t second[FEATURE_WIDTH],
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    _Static_assert(HIDDEN_INPUT_WIDTH == 256, "sparse L1 expects 256 hidden inputs (64 4-byte chunks)");
+    union {
+        int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    uint32_t lo_nz = activate_accumulator_u2_avx2_sparse(first, features.i8);
+    uint32_t hi_nz = activate_accumulator_u2_avx2_sparse(second, features.i8 + PAIR_WIDTH);
+    uint64_t nz_bits = (uint64_t)lo_nz | ((uint64_t)hi_nz << 32U);
+
+    const MakhosNnueScalar *model = &inc_model->scalar;
+    const int8_t (*hw_t)[HIDDEN_WIDTH][4U] = inc_model->hidden_weights_t[bucket];
+    const __m256i ones = _mm256_set1_epi16(1);
+    const int32_t *bias = model->hidden_bias[bucket];
+    __m256i acc0 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 0U));
+    __m256i acc1 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 8U));
+    __m256i acc2 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 16U));
+    __m256i acc3 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 24U));
+
+    while (nz_bits != 0U) {
+        uint32_t k = makhos_nnue_ctz64(nz_bits);
+        nz_bits &= nz_bits - UINT64_C(1);
+        __m256i x = _mm256_set1_epi32(features.i32[k]);
+        const int8_t *w = &hw_t[k][0][0];
+        acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(
+            _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U))), ones));
+        acc1 = _mm256_add_epi32(acc1, _mm256_madd_epi16(
+            _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U))), ones));
+        acc2 = _mm256_add_epi32(acc2, _mm256_madd_epi16(
+            _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U))), ones));
+        acc3 = _mm256_add_epi32(acc3, _mm256_madd_epi16(
+            _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U))), ones));
+    }
+
+    const __m256i zero256 = _mm256_setzero_si256();
+    const __m256i max_l1 = _mm256_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m256i rnd64 = _mm256_set1_epi32(64);
+    acc0 = _mm256_srli_epi32(_mm256_add_epi32(_mm256_min_epi32(_mm256_max_epi32(acc0, zero256), max_l1), rnd64), 7);
+    acc1 = _mm256_srli_epi32(_mm256_add_epi32(_mm256_min_epi32(_mm256_max_epi32(acc1, zero256), max_l1), rnd64), 7);
+    acc2 = _mm256_srli_epi32(_mm256_add_epi32(_mm256_min_epi32(_mm256_max_epi32(acc2, zero256), max_l1), rnd64), 7);
+    acc3 = _mm256_srli_epi32(_mm256_add_epi32(_mm256_min_epi32(_mm256_max_epi32(acc3, zero256), max_l1), rnd64), 7);
+
+    __m256i p01 = _mm256_permute4x64_epi64(_mm256_packs_epi32(acc0, acc1), 0xD8);
+    __m256i p23 = _mm256_permute4x64_epi64(_mm256_packs_epi32(acc2, acc3), 0xD8);
+    __m256i hidden_vec = _mm256_permute4x64_epi64(_mm256_packus_epi16(p01, p23), 0xD8);
+    __m256i out_w = _mm256_loadu_si256((const __m256i *)(const void *)model->output_weights[bucket]);
+    __m256i out_sum = _mm256_madd_epi16(_mm256_maddubs_epi16(hidden_vec, out_w), ones);
+    __m128i total = _mm_add_epi32(
+        _mm256_castsi256_si128(out_sum),
+        _mm256_extracti128_si256(out_sum, 1));
+    total = _mm_hadd_epi32(total, total);
+    total = _mm_hadd_epi32(total, total);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + _mm_cvtsi128_si32(total) + psqt_term;
+}
+#endif
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar *model,
+    const int16_t first[FEATURE_WIDTH],
+    const int16_t second[FEATURE_WIDTH],
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    int8_t features[HIDDEN_INPUT_WIDTH];
+    activate_accumulator_u2_avx2(first, features);
+    activate_accumulator_u2_avx2(second, features + PAIR_WIDTH);
+
+    const __m256i ones = _mm256_set1_epi16(1);
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m128i rnd64 = _mm_set1_epi32(64);
+
+    __m128i h_quads[8];
+    for (size_t g = 0U; g < 8U; ++g) {
+        const size_t r = g * 4U;
+        const int8_t *w0 = model->hidden_weights[bucket][r + 0U];
+        const int8_t *w1 = model->hidden_weights[bucket][r + 1U];
+        const int8_t *w2 = model->hidden_weights[bucket][r + 2U];
+        const int8_t *w3 = model->hidden_weights[bucket][r + 3U];
+        __m256i a0 = _mm256_setzero_si256();
+        __m256i a1 = _mm256_setzero_si256();
+        __m256i a2 = _mm256_setzero_si256();
+        __m256i a3 = _mm256_setzero_si256();
+        for (size_t col = 0U; col < HIDDEN_INPUT_WIDTH; col += 32U) {
+            __m256i x = _mm256_loadu_si256(
+                (const __m256i *)(const void *)(features + col));
+            a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + col))), ones));
+            a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + col))), ones));
+            a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w2 + col))), ones));
+            a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w3 + col))), ones));
+        }
+        __m256i s01 = _mm256_hadd_epi32(a0, a1);
+        __m256i s23 = _mm256_hadd_epi32(a2, a3);
+        __m256i s0123 = _mm256_hadd_epi32(s01, s23);
+        __m128i sum4 = _mm_add_epi32(
+            _mm256_castsi256_si128(s0123),
+            _mm256_extracti128_si256(s0123, 1));
+        sum4 = _mm_add_epi32(
+            sum4, _mm_loadu_si128((const __m128i *)(const void *)(model->hidden_bias[bucket] + r)));
+        sum4 = _mm_min_epi32(_mm_max_epi32(sum4, zero128), max_l1);
+        h_quads[g] = _mm_srli_epi32(_mm_add_epi32(sum4, rnd64), 7);
+    }
+
+    __m128i lo16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[0], h_quads[1]),
+        _mm_packs_epi32(h_quads[2], h_quads[3]));
+    __m128i hi16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[4], h_quads[5]),
+        _mm_packs_epi32(h_quads[6], h_quads[7]));
+    __m256i hidden_vec = _mm256_set_m128i(hi16, lo16);
+    __m256i out_w = _mm256_loadu_si256(
+        (const __m256i *)(const void *)model->output_weights[bucket]);
+    __m256i out_sum = _mm256_madd_epi16(
+        _mm256_maddubs_epi16(hidden_vec, out_w), ones);
+    __m128i total = _mm_add_epi32(
+        _mm256_castsi256_si128(out_sum),
+        _mm256_extracti128_si256(out_sum, 1));
+    total = _mm_hadd_epi32(total, total);
+    total = _mm_hadd_epi32(total, total);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + _mm_cvtsi128_si32(total) + psqt_term;
+}
+#else
+_Static_assert(FEATURE_WIDTH % 32 == 0, "MAKHOS_NNUE_FAST_AVX2 requires FEATURE_WIDTH % 32 == 0");
+_Static_assert(HIDDEN_WIDTH == 32, "MAKHOS_NNUE_FAST_AVX2 requires HIDDEN_WIDTH == 32");
+_Static_assert(FEATURE_SCALE == 2048 && ACTIVATION_SCALE == 127 && HIDDEN_WEIGHT_SCALE == 256,
+               "MAKHOS_NNUE_FAST_AVX2 exact bit identities require v1 scales");
+
+static MAKHOS_AVX2_TARGET void activate_accumulator_fast_avx2(
+    const int16_t input[FEATURE_WIDTH],
+    int8_t output[FEATURE_WIDTH]
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    const __m256i mult = _mm256_set1_epi16(ACTIVATION_SCALE);
+    for (size_t column = 0U; column < FEATURE_WIDTH; column += 32U) {
+        __m256i v0 = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(input + column));
+        __m256i v1 = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(input + column + 16U));
+        v0 = _mm256_min_epi16(_mm256_max_epi16(v0, zero), max_v);
+        v1 = _mm256_min_epi16(_mm256_max_epi16(v1, zero), max_v);
+        v0 = _mm256_mulhrs_epi16(_mm256_slli_epi16(v0, 4), mult);
+        v1 = _mm256_mulhrs_epi16(_mm256_slli_epi16(v1, 4), mult);
+        __m256i packed = _mm256_permute4x64_epi64(
+            _mm256_packus_epi16(v0, v1), 0xD8);
+        _mm256_storeu_si256((__m256i *)(void *)(output + column), packed);
+    }
+}
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar *model,
+    const int16_t first[FEATURE_WIDTH],
+    const int16_t second[FEATURE_WIDTH]
+) {
+    int8_t features[FEATURE_WIDTH * 2U];
+    activate_accumulator_fast_avx2(first, features);
+    activate_accumulator_fast_avx2(second, features + FEATURE_WIDTH);
+
+    const __m256i ones = _mm256_set1_epi16(1);
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE);
+    const __m128i round_l1 = _mm_set1_epi32(HIDDEN_WEIGHT_SCALE / 2);
+
+    __m128i h_quads[8];
+    for (size_t g = 0U; g < 8U; ++g) {
+        const size_t r = g * 4U;
+        const int8_t *w0 = model->hidden_weights[r + 0U];
+        const int8_t *w1 = model->hidden_weights[r + 1U];
+        const int8_t *w2 = model->hidden_weights[r + 2U];
+        const int8_t *w3 = model->hidden_weights[r + 3U];
+        __m256i a0 = _mm256_setzero_si256();
+        __m256i a1 = _mm256_setzero_si256();
+        __m256i a2 = _mm256_setzero_si256();
+        __m256i a3 = _mm256_setzero_si256();
+        for (size_t col = 0U; col < FEATURE_WIDTH * 2U; col += 32U) {
+            __m256i x = _mm256_loadu_si256(
+                (const __m256i *)(const void *)(features + col));
+            a0 = _mm256_add_epi32(a0, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + col))), ones));
+            a1 = _mm256_add_epi32(a1, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + col))), ones));
+            a2 = _mm256_add_epi32(a2, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w2 + col))), ones));
+            a3 = _mm256_add_epi32(a3, _mm256_madd_epi16(
+                _mm256_maddubs_epi16(x, _mm256_loadu_si256((const __m256i *)(const void *)(w3 + col))), ones));
+        }
+        __m256i s01 = _mm256_hadd_epi32(a0, a1);
+        __m256i s23 = _mm256_hadd_epi32(a2, a3);
+        __m256i s0123 = _mm256_hadd_epi32(s01, s23);
+        __m128i sum4 = _mm_add_epi32(
+            _mm256_castsi256_si128(s0123),
+            _mm256_extracti128_si256(s0123, 1));
+        sum4 = _mm_add_epi32(
+            sum4, _mm_loadu_si128((const __m128i *)(const void *)(model->hidden_bias + r)));
+        sum4 = _mm_min_epi32(_mm_max_epi32(sum4, zero128), max_l1);
+        h_quads[g] = _mm_srli_epi32(_mm_add_epi32(sum4, round_l1), 8);
+    }
+
+    __m128i lo16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[0], h_quads[1]),
+        _mm_packs_epi32(h_quads[2], h_quads[3]));
+    __m128i hi16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[4], h_quads[5]),
+        _mm_packs_epi32(h_quads[6], h_quads[7]));
+    __m256i hidden_vec = _mm256_set_m128i(hi16, lo16);
+    __m256i out_w = _mm256_loadu_si256(
+        (const __m256i *)(const void *)model->output_weights);
+    __m256i out_sum = _mm256_madd_epi16(
+        _mm256_maddubs_epi16(hidden_vec, out_w), ones);
+    __m128i total = _mm_add_epi32(
+        _mm256_castsi256_si128(out_sum),
+        _mm256_extracti128_si256(out_sum, 1));
+    total = _mm_hadd_epi32(total, total);
+    total = _mm_hadd_epi32(total, total);
+    return model->output_bias + _mm_cvtsi128_si32(total);
+}
+#endif
+#endif
+#else /* MAKHOS_NNUE_EXTENDED_ISA */
+
+#if MAKHOS_NNUE_BACKEND_SCALAR
+static int evaluate_accumulator_sums_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t first[FEATURE_WIDTH],
+    const int16_t second[FEATURE_WIDTH],
+#if MAKHOS_NNUE_U2
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second,
+#endif
+    int32_t *output_sum
+) {
+    return evaluate_accumulator_sums(
+        model,
+        first,
+        second,
+#if MAKHOS_NNUE_U2
+        bucket,
+        psqt_first,
+        psqt_second,
+#endif
+        output_sum
+    );
+}
+
+#if MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_U2
+#if MAKHOS_NNUE_SPARSE_L1
+static int32_t evaluate_accumulator_sums_sparse_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    _Static_assert(HIDDEN_INPUT_WIDTH == 256, "sparse L1 expects 256 hidden inputs (64 4-byte chunks)");
+    union {
+        int8_t i8[HIDDEN_INPUT_WIDTH];
+        uint32_t u32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    uint64_t nz_bits = 0U;
+    for (size_t k = 0U; k < PAIR_WIDTH / 4U; ++k) {
+        const size_t c = k * 4U;
+        features.i8[c + 0U] = u2_pairwise_act(first[c + 0U], first[PAIR_WIDTH + c + 0U]);
+        features.i8[c + 1U] = u2_pairwise_act(first[c + 1U], first[PAIR_WIDTH + c + 1U]);
+        features.i8[c + 2U] = u2_pairwise_act(first[c + 2U], first[PAIR_WIDTH + c + 2U]);
+        features.i8[c + 3U] = u2_pairwise_act(first[c + 3U], first[PAIR_WIDTH + c + 3U]);
+        if (features.u32[k] != 0U) nz_bits |= UINT64_C(1) << k;
+    }
+    for (size_t k = 0U; k < PAIR_WIDTH / 4U; ++k) {
+        const size_t c = k * 4U;
+        const size_t dst = PAIR_WIDTH + c;
+        features.i8[dst + 0U] = u2_pairwise_act(second[c + 0U], second[PAIR_WIDTH + c + 0U]);
+        features.i8[dst + 1U] = u2_pairwise_act(second[c + 1U], second[PAIR_WIDTH + c + 1U]);
+        features.i8[dst + 2U] = u2_pairwise_act(second[c + 2U], second[PAIR_WIDTH + c + 2U]);
+        features.i8[dst + 3U] = u2_pairwise_act(second[c + 3U], second[PAIR_WIDTH + c + 3U]);
+        if (features.u32[32U + k] != 0U) nz_bits |= UINT64_C(1) << (32U + k);
+    }
+
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    const int8_t (*hw_t)[HIDDEN_WIDTH][4U] = inc_model->hidden_weights_t[bucket];
+    int32_t acc[HIDDEN_WIDTH];
+    for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+        acc[r] = model->hidden_bias[bucket][r];
+    }
+    while (nz_bits != 0U) {
+        uint32_t k = makhos_nnue_ctz64(nz_bits);
+        nz_bits &= nz_bits - UINT64_C(1);
+        const int32_t x0 = features.i8[k * 4U + 0U];
+        const int32_t x1 = features.i8[k * 4U + 1U];
+        const int32_t x2 = features.i8[k * 4U + 2U];
+        const int32_t x3 = features.i8[k * 4U + 3U];
+        const int8_t (*w)[4U] = hw_t[k];
+        for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+            acc[r] += x0 * (int32_t)w[r][0] + x1 * (int32_t)w[r][1] +
+                      x2 * (int32_t)w[r][2] + x3 * (int32_t)w[r][3];
+        }
+    }
+    int32_t out = model->output_bias[bucket];
+    for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+        out += (int32_t)model->output_weights[bucket][r] * (int32_t)u2_crelu_l1(acc[r]);
+    }
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return out + psqt_term;
+}
+
+#if MAKHOS_SPEEDPACK_V3B
+#define MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL 1
+static int32_t evaluate_leaf_delta_fast_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_first,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_first,
+    uint32_t rc_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_first,
+    uint32_t ac_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_second,
+    uint32_t rc_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_second,
+    uint32_t ac_second,
+    size_t bucket,
+    int32_t parent_psqt_first,
+    int32_t parent_psqt_second
+) {
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    int16_t buf_first[FEATURE_WIDTH];
+    int16_t buf_second[FEATURE_WIDTH];
+    memcpy(buf_first, parent_first, sizeof(buf_first));
+    memcpy(buf_second, parent_second, sizeof(buf_second));
+    int32_t psqt_first = parent_psqt_first;
+    int32_t psqt_second = parent_psqt_second;
+    for (uint32_t i = 0U; i < rc_first; ++i) {
+        const uint16_t idx = rem_first[i];
+        const int16_t *w = model->feature_weights[idx];
+        for (size_t c = 0U; c < FEATURE_WIDTH; ++c) buf_first[c] = (int16_t)((uint16_t)buf_first[c] - (uint16_t)w[c]);
+        psqt_first -= model->psqt_weights[idx][bucket];
+    }
+    for (uint32_t i = 0U; i < ac_first; ++i) {
+        const uint16_t idx = add_first[i];
+        const int16_t *w = model->feature_weights[idx];
+        for (size_t c = 0U; c < FEATURE_WIDTH; ++c) buf_first[c] = (int16_t)((uint16_t)buf_first[c] + (uint16_t)w[c]);
+        psqt_first += model->psqt_weights[idx][bucket];
+    }
+    for (uint32_t i = 0U; i < rc_second; ++i) {
+        const uint16_t idx = rem_second[i];
+        const int16_t *w = model->feature_weights[idx];
+        for (size_t c = 0U; c < FEATURE_WIDTH; ++c) buf_second[c] = (int16_t)((uint16_t)buf_second[c] - (uint16_t)w[c]);
+        psqt_second -= model->psqt_weights[idx][bucket];
+    }
+    for (uint32_t i = 0U; i < ac_second; ++i) {
+        const uint16_t idx = add_second[i];
+        const int16_t *w = model->feature_weights[idx];
+        for (size_t c = 0U; c < FEATURE_WIDTH; ++c) buf_second[c] = (int16_t)((uint16_t)buf_second[c] + (uint16_t)w[c]);
+        psqt_second += model->psqt_weights[idx][bucket];
+    }
+    return evaluate_accumulator_sums_sparse_avx2(
+        inc_model, buf_first, buf_second, bucket, psqt_first, psqt_second);
+}
+#endif
+#endif
+
+static int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    int32_t output_sum = 0;
+    (void)evaluate_accumulator_sums(
+        model, first, second, bucket, psqt_first, psqt_second, &output_sum);
+    return output_sum;
+}
+#else
+static int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second
+) {
+    int32_t output_sum = 0;
+    (void)evaluate_accumulator_sums(model, first, second, &output_sum);
+    return output_sum;
+}
+#endif
+#endif
+
+#elif MAKHOS_NNUE_BACKEND_SSE41
+static inline int32_t hsum_epi32_sse41(__m128i v) {
+    __m128i hi = _mm_shuffle_epi32(v, 0x4E);
+    v = _mm_add_epi32(v, hi);
+    hi = _mm_shuffle_epi32(v, 0xB1);
+    v = _mm_add_epi32(v, hi);
+    return _mm_cvtsi128_si32(v);
+}
+
+static int32_t dot_u8_s8_sse41(
+    const int8_t * MAKHOS_NNUE_RESTRICT activations,
+    const int8_t * MAKHOS_NNUE_RESTRICT weights,
+    size_t count
+) {
+    const __m128i ones = _mm_set1_epi16(1);
+    __m128i sums = _mm_setzero_si128();
+    for (size_t column = 0U; column < count; column += 16U) {
+        __m128i input = _mm_loadu_si128((const __m128i *)(const void *)(activations + column));
+        __m128i weight = _mm_loadu_si128((const __m128i *)(const void *)(weights + column));
+        __m128i pair_sums = _mm_maddubs_epi16(input, weight);
+        sums = _mm_add_epi32(sums, _mm_madd_epi16(pair_sums, ones));
+    }
+    return hsum_epi32_sse41(sums);
+}
+
+#if MAKHOS_NNUE_U2
+static void activate_accumulator_u2_sse41(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i max_v = _mm_set1_epi16(FEATURE_SCALE - 1);
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 16U) {
+        __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)(input + column));
+        __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)(input + PAIR_WIDTH + column));
+        __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(input + column + 8U));
+        __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(input + PAIR_WIDTH + column + 8U));
+        a0 = _mm_min_epi16(_mm_max_epi16(a0, zero), max_v);
+        b0 = _mm_min_epi16(_mm_max_epi16(b0, zero), max_v);
+        a1 = _mm_min_epi16(_mm_max_epi16(a1, zero), max_v);
+        b1 = _mm_min_epi16(_mm_max_epi16(b1, zero), max_v);
+        __m128i p0 = _mm_mulhrs_epi16(_mm_slli_epi16(a0, 4), b0);
+        __m128i p1 = _mm_mulhrs_epi16(_mm_slli_epi16(a1, 4), b1);
+        _mm_storeu_si128((__m128i *)(void *)(output + column), _mm_packs_epi16(p0, p1));
+    }
+}
+
+static int evaluate_accumulator_sums_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second,
+    int32_t *output_sum
+) {
+    int8_t features[HIDDEN_INPUT_WIDTH];
+    activate_accumulator_u2_sse41(first, features);
+    activate_accumulator_u2_sse41(second, features + PAIR_WIDTH);
+    int8_t hidden[HIDDEN_WIDTH];
+    for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
+        int32_t sum = model->hidden_bias[bucket][row] + dot_u8_s8_sse41(
+            features, model->hidden_weights[bucket][row], HIDDEN_INPUT_WIDTH);
+        hidden[row] = u2_crelu_l1(sum);
+    }
+    int32_t l2 = model->output_bias[bucket] + dot_u8_s8_sse41(
+        hidden, model->output_weights[bucket], HIDDEN_WIDTH);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    *output_sum = l2 + psqt_term;
+    return 1;
+}
+#else
+static void activate_accumulator_sse41(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i maximum = _mm_set1_epi32(FEATURE_SCALE);
+    const __m128i multiplier = _mm_set1_epi32(ACTIVATION_SCALE);
+    const __m128i rounding = _mm_set1_epi32(FEATURE_SCALE / 2);
+    for (size_t column = 0U; column < FEATURE_WIDTH; column += 8U) {
+        __m128i encoded = _mm_loadu_si128((const __m128i *)(const void *)(input + column));
+        __m128i lo = _mm_cvtepi16_epi32(encoded);
+        __m128i hi = _mm_cvtepi16_epi32(_mm_srli_si128(encoded, 8));
+        lo = _mm_srli_epi32(_mm_add_epi32(_mm_mullo_epi32(_mm_min_epi32(_mm_max_epi32(lo, zero), maximum), multiplier), rounding), 11);
+        hi = _mm_srli_epi32(_mm_add_epi32(_mm_mullo_epi32(_mm_min_epi32(_mm_max_epi32(hi, zero), maximum), multiplier), rounding), 11);
+        __m128i packed8 = _mm_packus_epi16(_mm_packs_epi32(lo, hi), zero);
+        _mm_storel_epi64((__m128i *)(void *)(output + column), packed8);
+    }
+}
+
+static int evaluate_accumulator_sums_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    int32_t *output_sum
+) {
+    int8_t features[FEATURE_WIDTH * 2U];
+    activate_accumulator_sse41(first, features);
+    activate_accumulator_sse41(second, features + FEATURE_WIDTH);
+    int8_t hidden[HIDDEN_WIDTH];
+    for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
+        int32_t sum = model->hidden_bias[row] + dot_u8_s8_sse41(
+            features, model->hidden_weights[row], FEATURE_WIDTH * 2U);
+        hidden[row] = clipped_activation(sum, ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE);
+    }
+    *output_sum = model->output_bias + dot_u8_s8_sse41(
+        hidden, model->output_weights, HIDDEN_WIDTH);
+    return 1;
+}
+#endif
+
+#if MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_U2
+_Static_assert(FEATURE_WIDTH % 64 == 0, "MAKHOS_NNUE_U2 FAST requires FEATURE_WIDTH % 64 == 0");
+_Static_assert(HIDDEN_WIDTH == 32, "MAKHOS_NNUE_U2 FAST requires HIDDEN_WIDTH == 32");
+_Static_assert(FEATURE_SCALE == 512 && ACTIVATION_SCALE == 128 && HIDDEN_WEIGHT_SCALE == 128 && OUTPUT_WEIGHT_SCALE == 128,
+               "MAKHOS_NNUE_U2 FAST exact bit identities require u2 v2 scales");
+
+#if MAKHOS_NNUE_SPARSE_L1
+static uint32_t activate_accumulator_u2_sse41_sparse(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i max_v = _mm_set1_epi16(FEATURE_SCALE - 1);
+    uint32_t nz_mask = 0U;
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 16U) {
+        __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)(input + column));
+        __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)(input + PAIR_WIDTH + column));
+        __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(input + column + 8U));
+        __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(input + PAIR_WIDTH + column + 8U));
+        a0 = _mm_min_epi16(_mm_max_epi16(a0, zero), max_v);
+        b0 = _mm_min_epi16(_mm_max_epi16(b0, zero), max_v);
+        a1 = _mm_min_epi16(_mm_max_epi16(a1, zero), max_v);
+        b1 = _mm_min_epi16(_mm_max_epi16(b1, zero), max_v);
+        __m128i p0 = _mm_mulhrs_epi16(_mm_slli_epi16(a0, 4), b0);
+        __m128i p1 = _mm_mulhrs_epi16(_mm_slli_epi16(a1, 4), b1);
+        __m128i packed = _mm_packs_epi16(p0, p1);
+        _mm_storeu_si128((__m128i *)(void *)(output + column), packed);
+        uint32_t nz = (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(packed, zero)));
+        nz_mask |= nz << (column >> 2U);
+    }
+    return nz_mask;
+}
+
+static inline int32_t evaluate_sparse_l1_l2_sse41(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int32_t * MAKHOS_NNUE_RESTRICT features_i32,
+    uint32_t lo_nz,
+    uint32_t hi_nz,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    uint64_t nz_bits = (uint64_t)lo_nz | ((uint64_t)hi_nz << 32U);
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    const int8_t (*hw_t)[HIDDEN_WIDTH][4U] = inc_model->hidden_weights_t[bucket];
+    const __m128i ones = _mm_set1_epi16(1);
+    const int32_t *bias = model->hidden_bias[bucket];
+    __m128i acc0 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 0U));
+    __m128i acc1 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 4U));
+    __m128i acc2 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 8U));
+    __m128i acc3 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 12U));
+    __m128i acc4 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 16U));
+    __m128i acc5 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 20U));
+    __m128i acc6 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 24U));
+    __m128i acc7 = _mm_loadu_si128((const __m128i *)(const void *)(bias + 28U));
+
+    while (nz_bits != 0U) {
+        uint32_t k = makhos_nnue_ctz64(nz_bits);
+        nz_bits &= nz_bits - UINT64_C(1);
+        __m128i x = _mm_set1_epi32(features_i32[k]);
+        const int8_t *w = &hw_t[k][0][0];
+        acc0 = _mm_add_epi32(acc0, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 0U))), ones));
+        acc1 = _mm_add_epi32(acc1, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 16U))), ones));
+        acc2 = _mm_add_epi32(acc2, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 32U))), ones));
+        acc3 = _mm_add_epi32(acc3, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 48U))), ones));
+        acc4 = _mm_add_epi32(acc4, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 64U))), ones));
+        acc5 = _mm_add_epi32(acc5, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 80U))), ones));
+        acc6 = _mm_add_epi32(acc6, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 96U))), ones));
+        acc7 = _mm_add_epi32(acc7, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w + 112U))), ones));
+    }
+
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m128i rnd64 = _mm_set1_epi32(64);
+    acc0 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc0, max_l1), rnd64), 7);
+    acc1 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc1, max_l1), rnd64), 7);
+    acc2 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc2, max_l1), rnd64), 7);
+    acc3 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc3, max_l1), rnd64), 7);
+    acc4 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc4, max_l1), rnd64), 7);
+    acc5 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc5, max_l1), rnd64), 7);
+    acc6 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc6, max_l1), rnd64), 7);
+    acc7 = _mm_srai_epi32(_mm_add_epi32(_mm_min_epi32(acc7, max_l1), rnd64), 7);
+
+    __m128i h_lo = _mm_max_epi8(_mm_packs_epi16(_mm_packs_epi32(acc0, acc1), _mm_packs_epi32(acc2, acc3)), zero128);
+    __m128i h_hi = _mm_max_epi8(_mm_packs_epi16(_mm_packs_epi32(acc4, acc5), _mm_packs_epi32(acc6, acc7)), zero128);
+    const int8_t *out_w = model->output_weights[bucket];
+    __m128i out_sum = _mm_add_epi32(
+        _mm_madd_epi16(_mm_maddubs_epi16(h_lo, _mm_loadu_si128((const __m128i *)(const void *)(out_w + 0U))), ones),
+        _mm_madd_epi16(_mm_maddubs_epi16(h_hi, _mm_loadu_si128((const __m128i *)(const void *)(out_w + 16U))), ones));
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + hsum_epi32_sse41(out_sum) + psqt_term;
+}
+
+static int32_t evaluate_accumulator_sums_sparse_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    _Static_assert(HIDDEN_INPUT_WIDTH == 256, "sparse L1 expects 256 hidden inputs (64 4-byte chunks)");
+    union {
+        _Alignas(16) int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    uint32_t lo_nz = activate_accumulator_u2_sse41_sparse(first, features.i8);
+    uint32_t hi_nz = activate_accumulator_u2_sse41_sparse(second, features.i8 + PAIR_WIDTH);
+    return evaluate_sparse_l1_l2_sse41(
+        inc_model, features.i32, lo_nz, hi_nz, bucket, psqt_first, psqt_second);
+}
+
+#if MAKHOS_SPEEDPACK_V3B
+#define MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL 1
+static uint32_t activate_leaf_delta_u2_sse41_sparse(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent,
+    const uint16_t * MAKHOS_NNUE_RESTRICT removed,
+    uint32_t removed_count,
+    const uint16_t * MAKHOS_NNUE_RESTRICT added,
+    uint32_t added_count,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i max_v = _mm_set1_epi16(FEATURE_SCALE - 1);
+    uint32_t nz_mask = 0U;
+    for (size_t base = 0U; base < PAIR_WIDTH; base += 32U) {
+        __m128i a0 = _mm_loadu_si128((const __m128i *)(const void *)(parent + base + 0U));
+        __m128i a1 = _mm_loadu_si128((const __m128i *)(const void *)(parent + base + 8U));
+        __m128i a2 = _mm_loadu_si128((const __m128i *)(const void *)(parent + base + 16U));
+        __m128i a3 = _mm_loadu_si128((const __m128i *)(const void *)(parent + base + 24U));
+        __m128i b0 = _mm_loadu_si128((const __m128i *)(const void *)(parent + PAIR_WIDTH + base + 0U));
+        __m128i b1 = _mm_loadu_si128((const __m128i *)(const void *)(parent + PAIR_WIDTH + base + 8U));
+        __m128i b2 = _mm_loadu_si128((const __m128i *)(const void *)(parent + PAIR_WIDTH + base + 16U));
+        __m128i b3 = _mm_loadu_si128((const __m128i *)(const void *)(parent + PAIR_WIDTH + base + 24U));
+#if defined(__clang__)
+#pragma clang loop unroll(disable)
+#endif
+        for (uint32_t i = 0U; i < removed_count; ++i) {
+            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[i]];
+            a0 = _mm_sub_epi16(a0, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 0U)));
+            a1 = _mm_sub_epi16(a1, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 8U)));
+            a2 = _mm_sub_epi16(a2, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 16U)));
+            a3 = _mm_sub_epi16(a3, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 24U)));
+            b0 = _mm_sub_epi16(b0, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 0U)));
+            b1 = _mm_sub_epi16(b1, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 8U)));
+            b2 = _mm_sub_epi16(b2, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 16U)));
+            b3 = _mm_sub_epi16(b3, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 24U)));
+        }
+#if defined(__clang__)
+#pragma clang loop unroll(disable)
+#endif
+        for (uint32_t i = 0U; i < added_count; ++i) {
+            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[i]];
+            a0 = _mm_add_epi16(a0, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 0U)));
+            a1 = _mm_add_epi16(a1, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 8U)));
+            a2 = _mm_add_epi16(a2, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 16U)));
+            a3 = _mm_add_epi16(a3, _mm_loadu_si128((const __m128i *)(const void *)(w + base + 24U)));
+            b0 = _mm_add_epi16(b0, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 0U)));
+            b1 = _mm_add_epi16(b1, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 8U)));
+            b2 = _mm_add_epi16(b2, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 16U)));
+            b3 = _mm_add_epi16(b3, _mm_loadu_si128((const __m128i *)(const void *)(w + PAIR_WIDTH + base + 24U)));
+        }
+        a0 = _mm_min_epi16(_mm_max_epi16(a0, zero), max_v);
+        b0 = _mm_min_epi16(_mm_max_epi16(b0, zero), max_v);
+        a1 = _mm_min_epi16(_mm_max_epi16(a1, zero), max_v);
+        b1 = _mm_min_epi16(_mm_max_epi16(b1, zero), max_v);
+        __m128i pk0 = _mm_packs_epi16(
+            _mm_mulhrs_epi16(_mm_slli_epi16(a0, 4), b0),
+            _mm_mulhrs_epi16(_mm_slli_epi16(a1, 4), b1));
+        _mm_store_si128((__m128i *)(void *)(output + base + 0U), pk0);
+        nz_mask |= (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(pk0, zero))) << (base >> 2U);
+
+        a2 = _mm_min_epi16(_mm_max_epi16(a2, zero), max_v);
+        b2 = _mm_min_epi16(_mm_max_epi16(b2, zero), max_v);
+        a3 = _mm_min_epi16(_mm_max_epi16(a3, zero), max_v);
+        b3 = _mm_min_epi16(_mm_max_epi16(b3, zero), max_v);
+        __m128i pk1 = _mm_packs_epi16(
+            _mm_mulhrs_epi16(_mm_slli_epi16(a2, 4), b2),
+            _mm_mulhrs_epi16(_mm_slli_epi16(a3, 4), b3));
+        _mm_store_si128((__m128i *)(void *)(output + base + 16U), pk1);
+        nz_mask |= (uint32_t)_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpgt_epi32(pk1, zero))) << ((base + 16U) >> 2U);
+    }
+    return nz_mask;
+}
+
+static int32_t evaluate_leaf_delta_fast_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_first,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_first,
+    uint32_t rc_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_first,
+    uint32_t ac_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_second,
+    uint32_t rc_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_second,
+    uint32_t ac_second,
+    size_t bucket,
+    int32_t parent_psqt_first,
+    int32_t parent_psqt_second
+) {
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    union {
+        _Alignas(16) int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    uint32_t lo_nz = activate_leaf_delta_u2_sse41_sparse(
+        model, parent_first, rem_first, rc_first, add_first, ac_first, features.i8);
+    uint32_t hi_nz = activate_leaf_delta_u2_sse41_sparse(
+        model, parent_second, rem_second, rc_second, add_second, ac_second, features.i8 + PAIR_WIDTH);
+    int32_t psqt_first = parent_psqt_first;
+    int32_t psqt_second = parent_psqt_second;
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+    for (uint32_t i = 0U; i < rc_first; ++i) psqt_first -= model->psqt_weights[rem_first[i]][bucket];
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+    for (uint32_t i = 0U; i < ac_first; ++i) psqt_first += model->psqt_weights[add_first[i]][bucket];
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+    for (uint32_t i = 0U; i < rc_second; ++i) psqt_second -= model->psqt_weights[rem_second[i]][bucket];
+#if defined(__clang__)
+#pragma clang loop vectorize(disable) unroll(disable)
+#endif
+    for (uint32_t i = 0U; i < ac_second; ++i) psqt_second += model->psqt_weights[add_second[i]][bucket];
+    return evaluate_sparse_l1_l2_sse41(
+        inc_model, features.i32, lo_nz, hi_nz, bucket, psqt_first, psqt_second);
+}
+#endif
+#endif
+
+static int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    int8_t features[HIDDEN_INPUT_WIDTH];
+    activate_accumulator_u2_sse41(first, features);
+    activate_accumulator_u2_sse41(second, features + PAIR_WIDTH);
+
+    const __m128i ones = _mm_set1_epi16(1);
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m128i rnd64 = _mm_set1_epi32(64);
+    __m128i h_quads[8];
+    for (size_t g = 0U; g < 8U; ++g) {
+        const size_t r = g * 4U;
+        const int8_t *w0 = model->hidden_weights[bucket][r + 0U];
+        const int8_t *w1 = model->hidden_weights[bucket][r + 1U];
+        const int8_t *w2 = model->hidden_weights[bucket][r + 2U];
+        const int8_t *w3 = model->hidden_weights[bucket][r + 3U];
+        __m128i a0 = _mm_setzero_si128();
+        __m128i a1 = _mm_setzero_si128();
+        __m128i a2 = _mm_setzero_si128();
+        __m128i a3 = _mm_setzero_si128();
+        for (size_t col = 0U; col < HIDDEN_INPUT_WIDTH; col += 16U) {
+            __m128i x = _mm_loadu_si128((const __m128i *)(const void *)(features + col));
+            a0 = _mm_add_epi32(a0, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w0 + col))), ones));
+            a1 = _mm_add_epi32(a1, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w1 + col))), ones));
+            a2 = _mm_add_epi32(a2, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w2 + col))), ones));
+            a3 = _mm_add_epi32(a3, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w3 + col))), ones));
+        }
+        __m128i sum4 = _mm_hadd_epi32(_mm_hadd_epi32(a0, a1), _mm_hadd_epi32(a2, a3));
+        sum4 = _mm_add_epi32(sum4, _mm_loadu_si128((const __m128i *)(const void *)(model->hidden_bias[bucket] + r)));
+        sum4 = _mm_min_epi32(_mm_max_epi32(sum4, zero128), max_l1);
+        h_quads[g] = _mm_srli_epi32(_mm_add_epi32(sum4, rnd64), 7);
+    }
+    __m128i h_lo = _mm_packus_epi16(_mm_packs_epi32(h_quads[0], h_quads[1]), _mm_packs_epi32(h_quads[2], h_quads[3]));
+    __m128i h_hi = _mm_packus_epi16(_mm_packs_epi32(h_quads[4], h_quads[5]), _mm_packs_epi32(h_quads[6], h_quads[7]));
+    const int8_t *out_w = model->output_weights[bucket];
+    __m128i out_sum = _mm_add_epi32(
+        _mm_madd_epi16(_mm_maddubs_epi16(h_lo, _mm_loadu_si128((const __m128i *)(const void *)(out_w + 0U))), ones),
+        _mm_madd_epi16(_mm_maddubs_epi16(h_hi, _mm_loadu_si128((const __m128i *)(const void *)(out_w + 16U))), ones));
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + hsum_epi32_sse41(out_sum) + psqt_term;
+}
+#else
+_Static_assert(FEATURE_WIDTH % 32 == 0, "MAKHOS_NNUE_FAST requires FEATURE_WIDTH % 32 == 0");
+_Static_assert(HIDDEN_WIDTH == 32, "MAKHOS_NNUE_FAST requires HIDDEN_WIDTH == 32");
+_Static_assert(FEATURE_SCALE == 2048 && ACTIVATION_SCALE == 127 && HIDDEN_WEIGHT_SCALE == 256,
+               "MAKHOS_NNUE_FAST exact bit identities require v1 scales");
+
+static void activate_accumulator_fast_sse41(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i max_v = _mm_set1_epi16(FEATURE_SCALE - 1);
+    const __m128i mult = _mm_set1_epi16(ACTIVATION_SCALE);
+    for (size_t column = 0U; column < FEATURE_WIDTH; column += 16U) {
+        __m128i v0 = _mm_min_epi16(_mm_max_epi16(_mm_loadu_si128((const __m128i *)(const void *)(input + column)), zero), max_v);
+        __m128i v1 = _mm_min_epi16(_mm_max_epi16(_mm_loadu_si128((const __m128i *)(const void *)(input + column + 8U)), zero), max_v);
+        v0 = _mm_mulhrs_epi16(_mm_slli_epi16(v0, 4), mult);
+        v1 = _mm_mulhrs_epi16(_mm_slli_epi16(v1, 4), mult);
+        _mm_storeu_si128((__m128i *)(void *)(output + column), _mm_packus_epi16(v0, v1));
+    }
+}
+
+static int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second
+) {
+    int8_t features[FEATURE_WIDTH * 2U];
+    activate_accumulator_fast_sse41(first, features);
+    activate_accumulator_fast_sse41(second, features + FEATURE_WIDTH);
+    const __m128i ones = _mm_set1_epi16(1);
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE);
+    const __m128i round_l1 = _mm_set1_epi32(HIDDEN_WEIGHT_SCALE / 2);
+    __m128i h_quads[8];
+    for (size_t g = 0U; g < 8U; ++g) {
+        const size_t r = g * 4U;
+        const int8_t *w0 = model->hidden_weights[r + 0U];
+        const int8_t *w1 = model->hidden_weights[r + 1U];
+        const int8_t *w2 = model->hidden_weights[r + 2U];
+        const int8_t *w3 = model->hidden_weights[r + 3U];
+        __m128i a0 = _mm_setzero_si128();
+        __m128i a1 = _mm_setzero_si128();
+        __m128i a2 = _mm_setzero_si128();
+        __m128i a3 = _mm_setzero_si128();
+        for (size_t col = 0U; col < FEATURE_WIDTH * 2U; col += 16U) {
+            __m128i x = _mm_loadu_si128((const __m128i *)(const void *)(features + col));
+            a0 = _mm_add_epi32(a0, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w0 + col))), ones));
+            a1 = _mm_add_epi32(a1, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w1 + col))), ones));
+            a2 = _mm_add_epi32(a2, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w2 + col))), ones));
+            a3 = _mm_add_epi32(a3, _mm_madd_epi16(_mm_maddubs_epi16(x, _mm_loadu_si128((const __m128i *)(const void *)(w3 + col))), ones));
+        }
+        __m128i sum4 = _mm_hadd_epi32(_mm_hadd_epi32(a0, a1), _mm_hadd_epi32(a2, a3));
+        sum4 = _mm_add_epi32(sum4, _mm_loadu_si128((const __m128i *)(const void *)(model->hidden_bias + r)));
+        sum4 = _mm_min_epi32(_mm_max_epi32(sum4, zero128), max_l1);
+        h_quads[g] = _mm_srli_epi32(_mm_add_epi32(sum4, round_l1), 8);
+    }
+    __m128i h_lo = _mm_packus_epi16(_mm_packs_epi32(h_quads[0], h_quads[1]), _mm_packs_epi32(h_quads[2], h_quads[3]));
+    __m128i h_hi = _mm_packus_epi16(_mm_packs_epi32(h_quads[4], h_quads[5]), _mm_packs_epi32(h_quads[6], h_quads[7]));
+    const int8_t *out_w = model->output_weights;
+    __m128i out_sum = _mm_add_epi32(
+        _mm_madd_epi16(_mm_maddubs_epi16(h_lo, _mm_loadu_si128((const __m128i *)(const void *)(out_w + 0U))), ones),
+        _mm_madd_epi16(_mm_maddubs_epi16(h_hi, _mm_loadu_si128((const __m128i *)(const void *)(out_w + 16U))), ones));
+    return model->output_bias + hsum_epi32_sse41(out_sum);
+}
+#endif
+#endif
+
+#else /* AVX2 / AVXVNNI / AVX512VNNI */
+static MAKHOS_AVX2_TARGET inline int32_t hsum_epi32_avx2(__m256i sums) {
+    __m128i total = _mm_add_epi32(
+        _mm256_castsi256_si128(sums),
+        _mm256_extracti128_si256(sums, 1));
+    total = _mm_add_epi32(total, _mm_shuffle_epi32(total, 0x4E));
+    total = _mm_add_epi32(total, _mm_shuffle_epi32(total, 0xB1));
+    return _mm_cvtsi128_si32(total);
+}
+
+static MAKHOS_AVX2_TARGET inline __m256i dpbusd_avx2_tier(
+    __m256i acc,
+    __m256i u8_vec,
+    __m256i i8_vec,
+    __m256i ones
+) {
+#if MAKHOS_NNUE_BACKEND_AVXVNNI || MAKHOS_NNUE_BACKEND_AVX512VNNI
+    (void)ones;
+    return _mm256_dpbusd_epi32(acc, u8_vec, i8_vec);
+#else
+    return _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_maddubs_epi16(u8_vec, i8_vec), ones));
+#endif
+}
+
+static MAKHOS_AVX2_TARGET void activate_accumulator_avx2(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i maximum = _mm256_set1_epi32(FEATURE_SCALE);
+    const __m256i multiplier = _mm256_set1_epi32(ACTIVATION_SCALE);
+    const __m256i rounding = _mm256_set1_epi32(FEATURE_SCALE / 2);
+    const __m128i zero128 = _mm_setzero_si128();
+    for (size_t column = 0U; column < FEATURE_WIDTH; column += 8U) {
+        __m128i encoded = _mm_loadu_si128(
+            (const __m128i *)(const void *)(input + column));
+        __m256i values = _mm256_cvtepi16_epi32(encoded);
+        values = _mm256_max_epi32(values, zero);
+        values = _mm256_min_epi32(values, maximum);
+        values = _mm256_mullo_epi32(values, multiplier);
+        values = _mm256_add_epi32(values, rounding);
+        values = _mm256_srli_epi32(values, 11);
+        __m128i low = _mm256_castsi256_si128(values);
+        __m128i high = _mm256_extracti128_si256(values, 1);
+        __m128i packed16 = _mm_packs_epi32(low, high);
+        __m128i packed8 = _mm_packus_epi16(packed16, zero128);
+        _mm_storel_epi64((__m128i *)(void *)(output + column), packed8);
+    }
+}
+
+static MAKHOS_AVX2_TARGET int32_t dot_u8_s8_avx2(
+    const int8_t * MAKHOS_NNUE_RESTRICT activations,
+    const int8_t * MAKHOS_NNUE_RESTRICT weights,
+    size_t count
+) {
+    const __m256i ones = _mm256_set1_epi16(1);
+    __m256i sums = _mm256_setzero_si256();
+    for (size_t column = 0U; column < count; column += 32U) {
+        __m256i input = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(activations + column));
+        __m256i weight = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(weights + column));
+        sums = dpbusd_avx2_tier(sums, input, weight, ones);
+    }
+    return hsum_epi32_avx2(sums);
+}
+
+#if MAKHOS_NNUE_U2
+static MAKHOS_AVX2_TARGET void activate_accumulator_u2_avx2(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 32U) {
+        __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column));
+        __m256i b0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column));
+        __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column + 16U));
+        __m256i b1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column + 16U));
+        a0 = _mm256_min_epi16(_mm256_max_epi16(a0, zero), max_v);
+        b0 = _mm256_min_epi16(_mm256_max_epi16(b0, zero), max_v);
+        a1 = _mm256_min_epi16(_mm256_max_epi16(a1, zero), max_v);
+        b1 = _mm256_min_epi16(_mm256_max_epi16(b1, zero), max_v);
+        __m256i p0 = _mm256_mulhrs_epi16(_mm256_slli_epi16(a0, 4), b0);
+        __m256i p1 = _mm256_mulhrs_epi16(_mm256_slli_epi16(a1, 4), b1);
+        __m256i packed = _mm256_permute4x64_epi64(_mm256_packs_epi16(p0, p1), 0xD8);
+        _mm256_storeu_si256((__m256i *)(void *)(output + column), packed);
+    }
+}
+
+static MAKHOS_AVX2_TARGET int evaluate_accumulator_sums_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second,
+    int32_t *output_sum
+) {
+    int8_t features[HIDDEN_INPUT_WIDTH];
+    activate_accumulator_u2_avx2(first, features);
+    activate_accumulator_u2_avx2(second, features + PAIR_WIDTH);
+    int8_t hidden[HIDDEN_WIDTH];
+    for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
+        int32_t sum = model->hidden_bias[bucket][row] + dot_u8_s8_avx2(
+            features,
+            model->hidden_weights[bucket][row],
+            HIDDEN_INPUT_WIDTH
+        );
+        hidden[row] = u2_crelu_l1(sum);
+    }
+    int32_t l2 = model->output_bias[bucket] + dot_u8_s8_avx2(
+        hidden, model->output_weights[bucket], HIDDEN_WIDTH);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    *output_sum = l2 + psqt_term;
+    return 1;
+}
+#else
+static MAKHOS_AVX2_TARGET int evaluate_accumulator_sums_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    int32_t *output_sum
+) {
+    int8_t features[FEATURE_WIDTH * 2U];
+    activate_accumulator_avx2(first, features);
+    activate_accumulator_avx2(second, features + FEATURE_WIDTH);
+    int8_t hidden[HIDDEN_WIDTH];
+    for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
+        int32_t sum = model->hidden_bias[row] + dot_u8_s8_avx2(
+            features,
+            model->hidden_weights[row],
+            FEATURE_WIDTH * 2U
+        );
+        hidden[row] = clipped_activation(
+            sum,
+            ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE
+        );
+    }
+    *output_sum = model->output_bias + dot_u8_s8_avx2(
+        hidden, model->output_weights, HIDDEN_WIDTH);
+    return 1;
+}
+#endif
+
+#if MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_U2
+_Static_assert(FEATURE_WIDTH % 64 == 0, "MAKHOS_NNUE_U2 FAST_AVX2 requires FEATURE_WIDTH % 64 == 0");
+_Static_assert(HIDDEN_WIDTH == 32, "MAKHOS_NNUE_U2 FAST_AVX2 requires HIDDEN_WIDTH == 32");
+_Static_assert(FEATURE_SCALE == 512 && ACTIVATION_SCALE == 128 && HIDDEN_WEIGHT_SCALE == 128 && OUTPUT_WEIGHT_SCALE == 128,
+               "MAKHOS_NNUE_U2 FAST_AVX2 exact bit identities require u2 v2 scales");
+
+#if MAKHOS_NNUE_SPARSE_L1
+#if MAKHOS_NNUE_BACKEND_AVX512VNNI
+static uint32_t activate_accumulator_u2_avx512_sparse(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m512i zero = _mm512_setzero_si512();
+    const __m512i max_v = _mm512_set1_epi16(FEATURE_SCALE - 1);
+#if !MAKHOS_SPEEDPACK_V3B
+    const __m512i perm_idx = _mm512_setr_epi64(0, 2, 4, 6, 1, 3, 5, 7);
+#endif
+    uint32_t nz_mask = 0U;
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 64U) {
+        __m512i a0 = _mm512_loadu_si512((const void *)(input + column));
+        __m512i b0 = _mm512_loadu_si512((const void *)(input + PAIR_WIDTH + column));
+        __m512i a1 = _mm512_loadu_si512((const void *)(input + column + 32U));
+        __m512i b1 = _mm512_loadu_si512((const void *)(input + PAIR_WIDTH + column + 32U));
+        a0 = _mm512_min_epi16(_mm512_max_epi16(a0, zero), max_v);
+        b0 = _mm512_min_epi16(_mm512_max_epi16(b0, zero), max_v);
+        a1 = _mm512_min_epi16(_mm512_max_epi16(a1, zero), max_v);
+        b1 = _mm512_min_epi16(_mm512_max_epi16(b1, zero), max_v);
+        __m512i p0 = _mm512_mulhrs_epi16(_mm512_slli_epi16(a0, 4), b0);
+        __m512i p1 = _mm512_mulhrs_epi16(_mm512_slli_epi16(a1, 4), b1);
+#if MAKHOS_SPEEDPACK_V3B
+        __m512i packed = _mm512_packs_epi16(p0, p1);
+#else
+        __m512i packed = _mm512_permutexvar_epi64(perm_idx, _mm512_packs_epi16(p0, p1));
+#endif
+        _mm512_storeu_si512((void *)(output + column), packed);
+        uint32_t nz = (uint32_t)_mm512_cmpneq_epi32_mask(packed, zero);
+        nz_mask |= nz << (column >> 2U);
+    }
+    return nz_mask;
+}
+
+static inline int32_t evaluate_sparse_l1_l2_avx512(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int32_t * MAKHOS_NNUE_RESTRICT features_i32,
+    uint32_t lo_nz,
+    uint32_t hi_nz,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    const int8_t (*hw_t)[HIDDEN_WIDTH][4U] = inc_model->hidden_weights_t[bucket];
+    const int32_t *bias = model->hidden_bias[bucket];
+    __m512i acc0 = _mm512_loadu_si512((const void *)(bias + 0U));
+    __m512i acc1 = _mm512_loadu_si512((const void *)(bias + 16U));
+
+    while (lo_nz != 0U && hi_nz != 0U) {
+        uint32_t k0 = makhos_nnue_ctz32(lo_nz);
+        lo_nz &= lo_nz - 1U;
+        uint32_t k1 = 32U + makhos_nnue_ctz32(hi_nz);
+        hi_nz &= hi_nz - 1U;
+        __m512i x0 = _mm512_set1_epi32(features_i32[k0]);
+        __m512i x1 = _mm512_set1_epi32(features_i32[k1]);
+        const int8_t *w0 = &hw_t[k0][0][0];
+        const int8_t *w1 = &hw_t[k1][0][0];
+        acc0 = _mm512_dpbusd_epi32(acc0, x0, _mm512_loadu_si512((const void *)(w0 + 0U)));
+        acc1 = _mm512_dpbusd_epi32(acc1, x0, _mm512_loadu_si512((const void *)(w0 + 64U)));
+        acc0 = _mm512_dpbusd_epi32(acc0, x1, _mm512_loadu_si512((const void *)(w1 + 0U)));
+        acc1 = _mm512_dpbusd_epi32(acc1, x1, _mm512_loadu_si512((const void *)(w1 + 64U)));
+    }
+    uint64_t rem_nz = (uint64_t)lo_nz | ((uint64_t)hi_nz << 32U);
+    while (rem_nz != 0U) {
+        uint32_t k = makhos_nnue_ctz64(rem_nz);
+        rem_nz &= rem_nz - UINT64_C(1);
+        __m512i x = _mm512_set1_epi32(features_i32[k]);
+        const int8_t *w = &hw_t[k][0][0];
+        acc0 = _mm512_dpbusd_epi32(acc0, x, _mm512_loadu_si512((const void *)(w + 0U)));
+        acc1 = _mm512_dpbusd_epi32(acc1, x, _mm512_loadu_si512((const void *)(w + 64U)));
+    }
+
+    const __m512i zero512 = _mm512_setzero_si512();
+    const __m512i max_l1 = _mm512_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m512i rnd64 = _mm512_set1_epi32(64);
+    acc0 = _mm512_srli_epi32(_mm512_add_epi32(_mm512_min_epi32(_mm512_max_epi32(acc0, zero512), max_l1), rnd64), 7);
+    acc1 = _mm512_srli_epi32(_mm512_add_epi32(_mm512_min_epi32(_mm512_max_epi32(acc1, zero512), max_l1), rnd64), 7);
+    __m128i lo16 = _mm512_cvtepi32_epi8(acc0);
+    __m128i hi16 = _mm512_cvtepi32_epi8(acc1);
+    __m256i hidden_vec = _mm256_set_m128i(hi16, lo16);
+    __m256i out_w = _mm256_loadu_si256((const __m256i *)(const void *)model->output_weights[bucket]);
+    __m256i out_sum = _mm256_dpbusd_epi32(_mm256_setzero_si256(), hidden_vec, out_w);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + hsum_epi32_avx2(out_sum) + psqt_term;
+}
+
+static int32_t evaluate_accumulator_sums_sparse_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    _Static_assert(HIDDEN_INPUT_WIDTH == 256, "sparse L1 expects 256 hidden inputs (64 4-byte chunks)");
+    union {
+        _Alignas(64) int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    uint32_t lo_nz = activate_accumulator_u2_avx512_sparse(first, features.i8);
+    uint32_t hi_nz = activate_accumulator_u2_avx512_sparse(second, features.i8 + PAIR_WIDTH);
+    return evaluate_sparse_l1_l2_avx512(
+        inc_model, features.i32, lo_nz, hi_nz, bucket, psqt_first, psqt_second);
+}
+
+#if MAKHOS_SPEEDPACK_V3B
+#define MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL 1
+#if defined(__clang__) || defined(__GNUC__)
+static __attribute__((always_inline)) inline uint32_t activate_leaf_delta_u2_avx512_sparse(
+#else
+static inline uint32_t activate_leaf_delta_u2_avx512_sparse(
+#endif
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent,
+    const uint16_t * MAKHOS_NNUE_RESTRICT removed,
+    uint32_t removed_count,
+    const uint16_t * MAKHOS_NNUE_RESTRICT added,
+    uint32_t added_count,
+    size_t bucket,
+    int32_t * MAKHOS_NNUE_RESTRICT psqt_io,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    int32_t psqt_val = *psqt_io;
+    __m512i a0 = _mm512_loadu_si512((const void *)(parent + 0U));
+    __m512i a1 = _mm512_loadu_si512((const void *)(parent + 32U));
+    __m512i a2 = _mm512_loadu_si512((const void *)(parent + 64U));
+    __m512i a3 = _mm512_loadu_si512((const void *)(parent + 96U));
+    __m512i b0 = _mm512_loadu_si512((const void *)(parent + 128U));
+    __m512i b1 = _mm512_loadu_si512((const void *)(parent + 160U));
+    __m512i b2 = _mm512_loadu_si512((const void *)(parent + 192U));
+    __m512i b3 = _mm512_loadu_si512((const void *)(parent + 224U));
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable)
+#endif
+    for (uint32_t i = 0U; i < removed_count; ++i) {
+        const uint16_t f = removed[i];
+        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[f];
+        psqt_val -= model->psqt_weights[f][bucket];
+        a0 = _mm512_sub_epi16(a0, _mm512_loadu_si512((const void *)(w + 0U)));
+        a1 = _mm512_sub_epi16(a1, _mm512_loadu_si512((const void *)(w + 32U)));
+        a2 = _mm512_sub_epi16(a2, _mm512_loadu_si512((const void *)(w + 64U)));
+        a3 = _mm512_sub_epi16(a3, _mm512_loadu_si512((const void *)(w + 96U)));
+        b0 = _mm512_sub_epi16(b0, _mm512_loadu_si512((const void *)(w + 128U)));
+        b1 = _mm512_sub_epi16(b1, _mm512_loadu_si512((const void *)(w + 160U)));
+        b2 = _mm512_sub_epi16(b2, _mm512_loadu_si512((const void *)(w + 192U)));
+        b3 = _mm512_sub_epi16(b3, _mm512_loadu_si512((const void *)(w + 224U)));
+    }
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable)
+#endif
+    for (uint32_t i = 0U; i < added_count; ++i) {
+        const uint16_t f = added[i];
+        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[f];
+        psqt_val += model->psqt_weights[f][bucket];
+        a0 = _mm512_add_epi16(a0, _mm512_loadu_si512((const void *)(w + 0U)));
+        a1 = _mm512_add_epi16(a1, _mm512_loadu_si512((const void *)(w + 32U)));
+        a2 = _mm512_add_epi16(a2, _mm512_loadu_si512((const void *)(w + 64U)));
+        a3 = _mm512_add_epi16(a3, _mm512_loadu_si512((const void *)(w + 96U)));
+        b0 = _mm512_add_epi16(b0, _mm512_loadu_si512((const void *)(w + 128U)));
+        b1 = _mm512_add_epi16(b1, _mm512_loadu_si512((const void *)(w + 160U)));
+        b2 = _mm512_add_epi16(b2, _mm512_loadu_si512((const void *)(w + 192U)));
+        b3 = _mm512_add_epi16(b3, _mm512_loadu_si512((const void *)(w + 224U)));
+    }
+    *psqt_io = psqt_val;
+    const __m512i zero = _mm512_setzero_si512();
+    const __m512i max_v = _mm512_set1_epi16(FEATURE_SCALE - 1);
+    a0 = _mm512_min_epi16(_mm512_max_epi16(a0, zero), max_v);
+    b0 = _mm512_min_epi16(_mm512_max_epi16(b0, zero), max_v);
+    a1 = _mm512_min_epi16(_mm512_max_epi16(a1, zero), max_v);
+    b1 = _mm512_min_epi16(_mm512_max_epi16(b1, zero), max_v);
+    __m512i pk0 = _mm512_packs_epi16(
+        _mm512_mulhrs_epi16(_mm512_slli_epi16(a0, 4), b0),
+        _mm512_mulhrs_epi16(_mm512_slli_epi16(a1, 4), b1));
+    _mm512_store_si512((void *)(output + 0U), pk0);
+    uint32_t nz_mask = (uint32_t)_mm512_cmpneq_epi32_mask(pk0, zero);
+
+    a2 = _mm512_min_epi16(_mm512_max_epi16(a2, zero), max_v);
+    b2 = _mm512_min_epi16(_mm512_max_epi16(b2, zero), max_v);
+    a3 = _mm512_min_epi16(_mm512_max_epi16(a3, zero), max_v);
+    b3 = _mm512_min_epi16(_mm512_max_epi16(b3, zero), max_v);
+    __m512i pk1 = _mm512_packs_epi16(
+        _mm512_mulhrs_epi16(_mm512_slli_epi16(a2, 4), b2),
+        _mm512_mulhrs_epi16(_mm512_slli_epi16(a3, 4), b3));
+    _mm512_store_si512((void *)(output + 64U), pk1);
+    nz_mask |= (uint32_t)_mm512_cmpneq_epi32_mask(pk1, zero) << 16U;
+    return nz_mask;
+}
+
+static int32_t evaluate_leaf_delta_fast_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_first,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_first,
+    uint32_t rc_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_first,
+    uint32_t ac_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_second,
+    uint32_t rc_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_second,
+    uint32_t ac_second,
+    size_t bucket,
+    int32_t parent_psqt_first,
+    int32_t parent_psqt_second
+) {
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    union {
+        _Alignas(64) int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    int32_t psqt_first = parent_psqt_first;
+    int32_t psqt_second = parent_psqt_second;
+    uint32_t lo_nz = activate_leaf_delta_u2_avx512_sparse(
+        model, parent_first, rem_first, rc_first, add_first, ac_first, bucket, &psqt_first, features.i8);
+    uint32_t hi_nz = activate_leaf_delta_u2_avx512_sparse(
+        model, parent_second, rem_second, rc_second, add_second, ac_second, bucket, &psqt_second, features.i8 + PAIR_WIDTH);
+    return evaluate_sparse_l1_l2_avx512(
+        inc_model, features.i32, lo_nz, hi_nz, bucket, psqt_first, psqt_second);
+}
+#endif
+#else /* AVX2 / AVXVNNI */
+static MAKHOS_AVX2_TARGET uint32_t activate_accumulator_u2_avx2_sparse(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    uint32_t nz_mask = 0U;
+    for (size_t column = 0U; column < PAIR_WIDTH; column += 32U) {
+        __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column));
+        __m256i b0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column));
+        __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column + 16U));
+        __m256i b1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + PAIR_WIDTH + column + 16U));
+        a0 = _mm256_min_epi16(_mm256_max_epi16(a0, zero), max_v);
+        b0 = _mm256_min_epi16(_mm256_max_epi16(b0, zero), max_v);
+        a1 = _mm256_min_epi16(_mm256_max_epi16(a1, zero), max_v);
+        b1 = _mm256_min_epi16(_mm256_max_epi16(b1, zero), max_v);
+        __m256i p0 = _mm256_mulhrs_epi16(_mm256_slli_epi16(a0, 4), b0);
+        __m256i p1 = _mm256_mulhrs_epi16(_mm256_slli_epi16(a1, 4), b1);
+#if MAKHOS_SPEEDPACK_V3B
+        __m256i packed = _mm256_packs_epi16(p0, p1);
+#else
+        __m256i packed = _mm256_permute4x64_epi64(_mm256_packs_epi16(p0, p1), 0xD8);
+#endif
+        _mm256_storeu_si256((__m256i *)(void *)(output + column), packed);
+        uint32_t nz = (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(packed, zero)));
+        nz_mask |= nz << (column >> 2U);
+    }
+    return nz_mask;
+}
+
+static MAKHOS_AVX2_TARGET inline int32_t evaluate_sparse_l1_l2_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int32_t * MAKHOS_NNUE_RESTRICT features_i32,
+    uint32_t lo_nz,
+    uint32_t hi_nz,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    const int8_t (*hw_t)[HIDDEN_WIDTH][4U] = inc_model->hidden_weights_t[bucket];
+    const __m256i ones = _mm256_set1_epi16(1);
+    const int32_t *bias = model->hidden_bias[bucket];
+    __m256i acc0 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 0U));
+    __m256i acc1 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 8U));
+    __m256i acc2 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 16U));
+    __m256i acc3 = _mm256_loadu_si256((const __m256i *)(const void *)(bias + 24U));
+
+    while (lo_nz != 0U && hi_nz != 0U) {
+        uint32_t k0 = makhos_nnue_ctz32(lo_nz);
+        lo_nz &= lo_nz - 1U;
+        uint32_t k1 = 32U + makhos_nnue_ctz32(hi_nz);
+        hi_nz &= hi_nz - 1U;
+        __m256i x0 = _mm256_set1_epi32(features_i32[k0]);
+        __m256i x1 = _mm256_set1_epi32(features_i32[k1]);
+        const int8_t *w0 = &hw_t[k0][0][0];
+        const int8_t *w1 = &hw_t[k1][0][0];
+        acc0 = dpbusd_avx2_tier(acc0, x0, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + 0U)), ones);
+        acc1 = dpbusd_avx2_tier(acc1, x0, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + 32U)), ones);
+        acc2 = dpbusd_avx2_tier(acc2, x0, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + 64U)), ones);
+        acc3 = dpbusd_avx2_tier(acc3, x0, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + 96U)), ones);
+        acc0 = dpbusd_avx2_tier(acc0, x1, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + 0U)), ones);
+        acc1 = dpbusd_avx2_tier(acc1, x1, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + 32U)), ones);
+        acc2 = dpbusd_avx2_tier(acc2, x1, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + 64U)), ones);
+        acc3 = dpbusd_avx2_tier(acc3, x1, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + 96U)), ones);
+    }
+    uint64_t rem_nz = (uint64_t)lo_nz | ((uint64_t)hi_nz << 32U);
+    while (rem_nz != 0U) {
+        uint32_t k = makhos_nnue_ctz64(rem_nz);
+        rem_nz &= rem_nz - UINT64_C(1);
+        __m256i x = _mm256_set1_epi32(features_i32[k]);
+        const int8_t *w = &hw_t[k][0][0];
+        acc0 = dpbusd_avx2_tier(acc0, x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)), ones);
+        acc1 = dpbusd_avx2_tier(acc1, x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)), ones);
+        acc2 = dpbusd_avx2_tier(acc2, x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)), ones);
+        acc3 = dpbusd_avx2_tier(acc3, x, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)), ones);
+    }
+
+    const __m256i zero256 = _mm256_setzero_si256();
+    const __m256i max_l1 = _mm256_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m256i rnd64 = _mm256_set1_epi32(64);
+    acc0 = _mm256_srai_epi32(_mm256_add_epi32(_mm256_min_epi32(acc0, max_l1), rnd64), 7);
+    acc1 = _mm256_srai_epi32(_mm256_add_epi32(_mm256_min_epi32(acc1, max_l1), rnd64), 7);
+    acc2 = _mm256_srai_epi32(_mm256_add_epi32(_mm256_min_epi32(acc2, max_l1), rnd64), 7);
+    acc3 = _mm256_srai_epi32(_mm256_add_epi32(_mm256_min_epi32(acc3, max_l1), rnd64), 7);
+
+#if MAKHOS_SPEEDPACK_V3B
+    __m256i p01 = _mm256_packs_epi32(acc0, acc1);
+    __m256i p23 = _mm256_packs_epi32(acc2, acc3);
+    __m256i hidden_vec = _mm256_max_epi8(_mm256_packs_epi16(p01, p23), zero256);
+    __m256i out_w = _mm256_loadu_si256((const __m256i *)(const void *)inc_model->output_weights_perm[bucket]);
+#else
+    __m256i p01 = _mm256_permute4x64_epi64(_mm256_packs_epi32(acc0, acc1), 0xD8);
+    __m256i p23 = _mm256_permute4x64_epi64(_mm256_packs_epi32(acc2, acc3), 0xD8);
+    __m256i hidden_vec = _mm256_max_epi8(
+        _mm256_permute4x64_epi64(_mm256_packs_epi16(p01, p23), 0xD8), zero256);
+    __m256i out_w = _mm256_loadu_si256((const __m256i *)(const void *)model->output_weights[bucket]);
+#endif
+    __m256i out_sum = dpbusd_avx2_tier(zero256, hidden_vec, out_w, ones);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + hsum_epi32_avx2(out_sum) + psqt_term;
+}
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_accumulator_sums_sparse_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    _Static_assert(HIDDEN_INPUT_WIDTH == 256, "sparse L1 expects 256 hidden inputs (64 4-byte chunks)");
+    union {
+        _Alignas(32) int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    uint32_t lo_nz = activate_accumulator_u2_avx2_sparse(first, features.i8);
+    uint32_t hi_nz = activate_accumulator_u2_avx2_sparse(second, features.i8 + PAIR_WIDTH);
+    return evaluate_sparse_l1_l2_avx2(
+        inc_model, features.i32, lo_nz, hi_nz, bucket, psqt_first, psqt_second);
+}
+
+#if MAKHOS_SPEEDPACK_V3B
+#define MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL 1
+#if defined(__clang__) || defined(__GNUC__)
+static MAKHOS_AVX2_TARGET __attribute__((always_inline)) inline uint32_t activate_leaf_delta_u2_avx2_sparse(
+#else
+static MAKHOS_AVX2_TARGET inline uint32_t activate_leaf_delta_u2_avx2_sparse(
+#endif
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent,
+    const uint16_t * MAKHOS_NNUE_RESTRICT removed,
+    uint32_t removed_count,
+    const uint16_t * MAKHOS_NNUE_RESTRICT added,
+    uint32_t added_count,
+    size_t bucket,
+    int32_t * MAKHOS_NNUE_RESTRICT psqt_io,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    /* 2x 8-YMM paired halves (10 YMM live: a0..a3, b0..b3, zero, max_v):
+     * 0 YMM spills, minimal Win64 callee-save XMM pressure, and fused active-bucket PSQT delta. */
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    int32_t psqt_val = *psqt_io;
+
+    /* Half 0: cols 0..63 & 128..191 + PSQT */
+    __m256i a0 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 0U));
+    __m256i a1 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 16U));
+    __m256i a2 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 32U));
+    __m256i a3 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 48U));
+    __m256i b0 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 128U));
+    __m256i b1 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 144U));
+    __m256i b2 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 160U));
+    __m256i b3 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 176U));
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable)
+#endif
+    for (uint32_t i = 0U; i < removed_count; ++i) {
+        const uint16_t f = removed[i];
+        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[f];
+        psqt_val -= model->psqt_weights[f][bucket];
+        a0 = _mm256_sub_epi16(a0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
+        a1 = _mm256_sub_epi16(a1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
+        a2 = _mm256_sub_epi16(a2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
+        a3 = _mm256_sub_epi16(a3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 48U)));
+        b0 = _mm256_sub_epi16(b0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 128U)));
+        b1 = _mm256_sub_epi16(b1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 144U)));
+        b2 = _mm256_sub_epi16(b2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 160U)));
+        b3 = _mm256_sub_epi16(b3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 176U)));
+    }
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable)
+#endif
+    for (uint32_t i = 0U; i < added_count; ++i) {
+        const uint16_t f = added[i];
+        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[f];
+        psqt_val += model->psqt_weights[f][bucket];
+        a0 = _mm256_add_epi16(a0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
+        a1 = _mm256_add_epi16(a1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
+        a2 = _mm256_add_epi16(a2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
+        a3 = _mm256_add_epi16(a3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 48U)));
+        b0 = _mm256_add_epi16(b0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 128U)));
+        b1 = _mm256_add_epi16(b1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 144U)));
+        b2 = _mm256_add_epi16(b2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 160U)));
+        b3 = _mm256_add_epi16(b3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 176U)));
+    }
+    *psqt_io = psqt_val;
+
+    a0 = _mm256_min_epi16(_mm256_max_epi16(a0, zero), max_v);
+    b0 = _mm256_min_epi16(_mm256_max_epi16(b0, zero), max_v);
+    a1 = _mm256_min_epi16(_mm256_max_epi16(a1, zero), max_v);
+    b1 = _mm256_min_epi16(_mm256_max_epi16(b1, zero), max_v);
+    __m256i pk0 = _mm256_packs_epi16(
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a0, 4), b0),
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a1, 4), b1));
+    _mm256_store_si256((__m256i *)(void *)(output + 0U), pk0);
+    uint32_t nz_mask = (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(pk0, zero)));
+
+    a2 = _mm256_min_epi16(_mm256_max_epi16(a2, zero), max_v);
+    b2 = _mm256_min_epi16(_mm256_max_epi16(b2, zero), max_v);
+    a3 = _mm256_min_epi16(_mm256_max_epi16(a3, zero), max_v);
+    b3 = _mm256_min_epi16(_mm256_max_epi16(b3, zero), max_v);
+    __m256i pk1 = _mm256_packs_epi16(
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a2, 4), b2),
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a3, 4), b3));
+    _mm256_store_si256((__m256i *)(void *)(output + 32U), pk1);
+    nz_mask |= (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(pk1, zero))) << 8U;
+
+    /* Half 1: cols 64..127 & 192..255 */
+    a0 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 64U));
+    a1 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 80U));
+    a2 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 96U));
+    a3 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 112U));
+    b0 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 192U));
+    b1 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 208U));
+    b2 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 224U));
+    b3 = _mm256_loadu_si256((const __m256i *)(const void *)(parent + 240U));
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable)
+#endif
+    for (uint32_t i = 0U; i < removed_count; ++i) {
+        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[i]];
+        a0 = _mm256_sub_epi16(a0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
+        a1 = _mm256_sub_epi16(a1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
+        a2 = _mm256_sub_epi16(a2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
+        a3 = _mm256_sub_epi16(a3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+        b0 = _mm256_sub_epi16(b0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 192U)));
+        b1 = _mm256_sub_epi16(b1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 208U)));
+        b2 = _mm256_sub_epi16(b2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 224U)));
+        b3 = _mm256_sub_epi16(b3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 240U)));
+    }
+#if defined(__clang__)
+#pragma clang loop unroll(disable) vectorize(disable)
+#endif
+    for (uint32_t i = 0U; i < added_count; ++i) {
+        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[i]];
+        a0 = _mm256_add_epi16(a0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
+        a1 = _mm256_add_epi16(a1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
+        a2 = _mm256_add_epi16(a2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
+        a3 = _mm256_add_epi16(a3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+        b0 = _mm256_add_epi16(b0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 192U)));
+        b1 = _mm256_add_epi16(b1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 208U)));
+        b2 = _mm256_add_epi16(b2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 224U)));
+        b3 = _mm256_add_epi16(b3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 240U)));
+    }
+
+    a0 = _mm256_min_epi16(_mm256_max_epi16(a0, zero), max_v);
+    b0 = _mm256_min_epi16(_mm256_max_epi16(b0, zero), max_v);
+    a1 = _mm256_min_epi16(_mm256_max_epi16(a1, zero), max_v);
+    b1 = _mm256_min_epi16(_mm256_max_epi16(b1, zero), max_v);
+    __m256i pk2 = _mm256_packs_epi16(
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a0, 4), b0),
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a1, 4), b1));
+    _mm256_store_si256((__m256i *)(void *)(output + 64U), pk2);
+    nz_mask |= (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(pk2, zero))) << 16U;
+
+    a2 = _mm256_min_epi16(_mm256_max_epi16(a2, zero), max_v);
+    b2 = _mm256_min_epi16(_mm256_max_epi16(b2, zero), max_v);
+    a3 = _mm256_min_epi16(_mm256_max_epi16(a3, zero), max_v);
+    b3 = _mm256_min_epi16(_mm256_max_epi16(b3, zero), max_v);
+    __m256i pk3 = _mm256_packs_epi16(
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a2, 4), b2),
+        _mm256_mulhrs_epi16(_mm256_slli_epi16(a3, 4), b3));
+    _mm256_store_si256((__m256i *)(void *)(output + 96U), pk3);
+    nz_mask |= (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpgt_epi32(pk3, zero))) << 24U;
+    return nz_mask;
+}
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_leaf_delta_fast_avx2(
+    const MakhosNnueIncrementalModel * MAKHOS_NNUE_RESTRICT inc_model,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_first,
+    const int16_t * MAKHOS_NNUE_RESTRICT parent_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_first,
+    uint32_t rc_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_first,
+    uint32_t ac_first,
+    const uint16_t * MAKHOS_NNUE_RESTRICT rem_second,
+    uint32_t rc_second,
+    const uint16_t * MAKHOS_NNUE_RESTRICT add_second,
+    uint32_t ac_second,
+    size_t bucket,
+    int32_t parent_psqt_first,
+    int32_t parent_psqt_second
+) {
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model = &inc_model->scalar;
+    union {
+        _Alignas(32) int8_t i8[HIDDEN_INPUT_WIDTH];
+        int32_t i32[HIDDEN_INPUT_WIDTH / 4U];
+    } features;
+    int32_t psqt_first = parent_psqt_first;
+    int32_t psqt_second = parent_psqt_second;
+    uint32_t lo_nz = activate_leaf_delta_u2_avx2_sparse(
+        model, parent_first, rem_first, rc_first, add_first, ac_first, bucket, &psqt_first, features.i8);
+    uint32_t hi_nz = activate_leaf_delta_u2_avx2_sparse(
+        model, parent_second, rem_second, rc_second, add_second, ac_second, bucket, &psqt_second, features.i8 + PAIR_WIDTH);
+    return evaluate_sparse_l1_l2_avx2(
+        inc_model, features.i32, lo_nz, hi_nz, bucket, psqt_first, psqt_second);
+}
+#endif
+#endif
+#endif
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second,
+    size_t bucket,
+    int32_t psqt_first,
+    int32_t psqt_second
+) {
+    int8_t features[HIDDEN_INPUT_WIDTH];
+    activate_accumulator_u2_avx2(first, features);
+    activate_accumulator_u2_avx2(second, features + PAIR_WIDTH);
+
+    const __m256i ones = _mm256_set1_epi16(1);
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE - 65);
+    const __m128i rnd64 = _mm_set1_epi32(64);
+
+    __m128i h_quads[8];
+    for (size_t g = 0U; g < 8U; ++g) {
+        const size_t r = g * 4U;
+        const int8_t *w0 = model->hidden_weights[bucket][r + 0U];
+        const int8_t *w1 = model->hidden_weights[bucket][r + 1U];
+        const int8_t *w2 = model->hidden_weights[bucket][r + 2U];
+        const int8_t *w3 = model->hidden_weights[bucket][r + 3U];
+        __m256i a0 = _mm256_setzero_si256();
+        __m256i a1 = _mm256_setzero_si256();
+        __m256i a2 = _mm256_setzero_si256();
+        __m256i a3 = _mm256_setzero_si256();
+        for (size_t col = 0U; col < HIDDEN_INPUT_WIDTH; col += 32U) {
+            __m256i x = _mm256_loadu_si256((const __m256i *)(const void *)(features + col));
+            a0 = dpbusd_avx2_tier(a0, x, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + col)), ones);
+            a1 = dpbusd_avx2_tier(a1, x, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + col)), ones);
+            a2 = dpbusd_avx2_tier(a2, x, _mm256_loadu_si256((const __m256i *)(const void *)(w2 + col)), ones);
+            a3 = dpbusd_avx2_tier(a3, x, _mm256_loadu_si256((const __m256i *)(const void *)(w3 + col)), ones);
+        }
+        __m256i s01 = _mm256_hadd_epi32(a0, a1);
+        __m256i s23 = _mm256_hadd_epi32(a2, a3);
+        __m256i s0123 = _mm256_hadd_epi32(s01, s23);
+        __m128i sum4 = _mm_add_epi32(
+            _mm256_castsi256_si128(s0123),
+            _mm256_extracti128_si256(s0123, 1));
+        sum4 = _mm_add_epi32(
+            sum4, _mm_loadu_si128((const __m128i *)(const void *)(model->hidden_bias[bucket] + r)));
+        sum4 = _mm_min_epi32(_mm_max_epi32(sum4, zero128), max_l1);
+        h_quads[g] = _mm_srli_epi32(_mm_add_epi32(sum4, rnd64), 7);
+    }
+
+    __m128i lo16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[0], h_quads[1]),
+        _mm_packs_epi32(h_quads[2], h_quads[3]));
+    __m128i hi16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[4], h_quads[5]),
+        _mm_packs_epi32(h_quads[6], h_quads[7]));
+    __m256i hidden_vec = _mm256_set_m128i(hi16, lo16);
+    __m256i out_w = _mm256_loadu_si256(
+        (const __m256i *)(const void *)model->output_weights[bucket]);
+    __m256i out_sum = dpbusd_avx2_tier(_mm256_setzero_si256(), hidden_vec, out_w, ones);
+    int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
+    return model->output_bias[bucket] + hsum_epi32_avx2(out_sum) + psqt_term;
+}
+#else
+_Static_assert(FEATURE_WIDTH % 32 == 0, "MAKHOS_NNUE_FAST_AVX2 requires FEATURE_WIDTH % 32 == 0");
+_Static_assert(HIDDEN_WIDTH == 32, "MAKHOS_NNUE_FAST_AVX2 requires HIDDEN_WIDTH == 32");
+_Static_assert(FEATURE_SCALE == 2048 && ACTIVATION_SCALE == 127 && HIDDEN_WEIGHT_SCALE == 256,
+               "MAKHOS_NNUE_FAST_AVX2 exact bit identities require v1 scales");
+
+static MAKHOS_AVX2_TARGET void activate_accumulator_fast_avx2(
+    const int16_t * MAKHOS_NNUE_RESTRICT input,
+    int8_t * MAKHOS_NNUE_RESTRICT output
+) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i max_v = _mm256_set1_epi16(FEATURE_SCALE - 1);
+    const __m256i mult = _mm256_set1_epi16(ACTIVATION_SCALE);
+    for (size_t column = 0U; column < FEATURE_WIDTH; column += 32U) {
+        __m256i v0 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column));
+        __m256i v1 = _mm256_loadu_si256((const __m256i *)(const void *)(input + column + 16U));
+        v0 = _mm256_min_epi16(_mm256_max_epi16(v0, zero), max_v);
+        v1 = _mm256_min_epi16(_mm256_max_epi16(v1, zero), max_v);
+        v0 = _mm256_mulhrs_epi16(_mm256_slli_epi16(v0, 4), mult);
+        v1 = _mm256_mulhrs_epi16(_mm256_slli_epi16(v1, 4), mult);
+        __m256i packed = _mm256_permute4x64_epi64(_mm256_packus_epi16(v0, v1), 0xD8);
+        _mm256_storeu_si256((__m256i *)(void *)(output + column), packed);
+    }
+}
+
+static MAKHOS_AVX2_TARGET int32_t evaluate_accumulator_sums_fast_avx2(
+    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
+    const int16_t * MAKHOS_NNUE_RESTRICT first,
+    const int16_t * MAKHOS_NNUE_RESTRICT second
+) {
+    int8_t features[FEATURE_WIDTH * 2U];
+    activate_accumulator_fast_avx2(first, features);
+    activate_accumulator_fast_avx2(second, features + FEATURE_WIDTH);
+
+    const __m256i ones = _mm256_set1_epi16(1);
+    const __m128i zero128 = _mm_setzero_si128();
+    const __m128i max_l1 = _mm_set1_epi32(ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE);
+    const __m128i round_l1 = _mm_set1_epi32(HIDDEN_WEIGHT_SCALE / 2);
+
+    __m128i h_quads[8];
+    for (size_t g = 0U; g < 8U; ++g) {
+        const size_t r = g * 4U;
+        const int8_t *w0 = model->hidden_weights[r + 0U];
+        const int8_t *w1 = model->hidden_weights[r + 1U];
+        const int8_t *w2 = model->hidden_weights[r + 2U];
+        const int8_t *w3 = model->hidden_weights[r + 3U];
+        __m256i a0 = _mm256_setzero_si256();
+        __m256i a1 = _mm256_setzero_si256();
+        __m256i a2 = _mm256_setzero_si256();
+        __m256i a3 = _mm256_setzero_si256();
+        for (size_t col = 0U; col < FEATURE_WIDTH * 2U; col += 32U) {
+            __m256i x = _mm256_loadu_si256((const __m256i *)(const void *)(features + col));
+            a0 = dpbusd_avx2_tier(a0, x, _mm256_loadu_si256((const __m256i *)(const void *)(w0 + col)), ones);
+            a1 = dpbusd_avx2_tier(a1, x, _mm256_loadu_si256((const __m256i *)(const void *)(w1 + col)), ones);
+            a2 = dpbusd_avx2_tier(a2, x, _mm256_loadu_si256((const __m256i *)(const void *)(w2 + col)), ones);
+            a3 = dpbusd_avx2_tier(a3, x, _mm256_loadu_si256((const __m256i *)(const void *)(w3 + col)), ones);
+        }
+        __m256i s01 = _mm256_hadd_epi32(a0, a1);
+        __m256i s23 = _mm256_hadd_epi32(a2, a3);
+        __m256i s0123 = _mm256_hadd_epi32(s01, s23);
+        __m128i sum4 = _mm_add_epi32(
+            _mm256_castsi256_si128(s0123),
+            _mm256_extracti128_si256(s0123, 1));
+        sum4 = _mm_add_epi32(
+            sum4, _mm_loadu_si128((const __m128i *)(const void *)(model->hidden_bias + r)));
+        sum4 = _mm_min_epi32(_mm_max_epi32(sum4, zero128), max_l1);
+        h_quads[g] = _mm_srli_epi32(_mm_add_epi32(sum4, round_l1), 8);
+    }
+
+    __m128i lo16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[0], h_quads[1]),
+        _mm_packs_epi32(h_quads[2], h_quads[3]));
+    __m128i hi16 = _mm_packus_epi16(
+        _mm_packs_epi32(h_quads[4], h_quads[5]),
+        _mm_packs_epi32(h_quads[6], h_quads[7]));
+    __m256i hidden_vec = _mm256_set_m128i(hi16, lo16);
+    __m256i out_w = _mm256_loadu_si256(
+        (const __m256i *)(const void *)model->output_weights);
+    __m256i out_sum = dpbusd_avx2_tier(_mm256_setzero_si256(), hidden_vec, out_w, ones);
+    return model->output_bias + hsum_epi32_avx2(out_sum);
+}
+#endif
+#endif
+#endif /* backend select */
+#endif /* MAKHOS_NNUE_EXTENDED_ISA */
+MAKHOS_API MAKHOS_NO_AVX_TARGET int makhos_nnue_avx2_supported(void) {
     last_error[0] = '\0';
     return avx2_supported_cached();
 }
@@ -142,10 +1972,17 @@ MAKHOS_API int makhos_nnue_avx2_eval(
     int32_t *output_sum
 ) {
     last_error[0] = '\0';
+#if MAKHOS_NNUE_EXTENDED_ISA
+    if (!native_nnue_isa_host_supported()) {
+        set_error("NNUE compiled ISA evaluation is unavailable on this host");
+        return 0;
+    }
+#else
     if (!avx2_supported_cached()) {
         set_error("AVX2 dense evaluation is unavailable on this host");
         return 0;
     }
+#endif
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
     MakhosNnueAccumulator *accumulator = checked_accumulator(
         (void *)(uintptr_t)opaque_accumulator);
@@ -159,10 +1996,18 @@ MAKHOS_API int makhos_nnue_avx2_eval(
         return 0;
     }
     int second = first == 0 ? 1 : 0;
+#if MAKHOS_NNUE_U2
+    const size_t bucket = u2_piece_bucket(accumulator->piece_count[first]);
+#endif
     return evaluate_accumulator_sums_avx2(
         &model->scalar,
         accumulator->sums[first],
         accumulator->sums[second],
+#if MAKHOS_NNUE_U2
+        bucket,
+        accumulator->psqt[first][bucket],
+        accumulator->psqt[second][bucket],
+#endif
         output_sum
     );
 }

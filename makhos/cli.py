@@ -10,7 +10,11 @@ import argparse
 import sys
 
 from .core import BLACK, DEFAULT_RULES, RED
-from .native import project_native_library
+from .native import (
+    NATIVE_LAZY_SMP_MAX_THREADS,
+    native_library_name,
+    project_native_library,
+)
 from .provenance import DEFAULT_MANIFEST_PATH
 from .search import Mode
 
@@ -35,6 +39,7 @@ from .cli_handlers.play_handler import (
     command_arena,
     command_bestmove,
     command_gauntlet,
+    command_gui,
     command_play,
     command_solve,
     command_train_selfplay,
@@ -58,6 +63,17 @@ from .cli_handlers.analysis_handler import (
     command_profile_native,
     command_verify_native,
 )
+
+
+def _sprt_threads(text: str) -> int:
+    # Lazy SMP accepts server-class counts; the handler limits the other
+    # engines to their own 1..12.
+    value = int(text)
+    if not 1 <= value <= NATIVE_LAZY_SMP_MAX_THREADS:
+        raise argparse.ArgumentTypeError(
+            f"Threads must be in 1..{NATIVE_LAZY_SMP_MAX_THREADS}"
+        )
+    return value
 
 
 def _add_search_arguments(parser: argparse.ArgumentParser) -> None:
@@ -216,10 +232,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="compare two native-search DLLs on deterministic fixed-depth positions",
     )
     benchmark_parser.add_argument(
-        "--candidate-library", default="build/makhos_native.dll"
+        "--candidate-library", default=f"build/{native_library_name('makhos_native')}"
     )
     benchmark_parser.add_argument(
-        "--baseline-library", default="build/makhos_native_lmr_control.dll"
+        "--baseline-library",
+        default=f"build/{native_library_name('makhos_native_lmr_control')}",
     )
     benchmark_parser.add_argument("--cases", type=int, default=24)
     benchmark_parser.add_argument("--depth", type=int, default=14)
@@ -243,7 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="aggregate ABI-6 native-search telemetry on deterministic positions",
     )
     profile_parser.add_argument(
-        "--library", default="build/makhos_native_telemetry_candidate.dll"
+        "--library",
+        default=f"build/{native_library_name('makhos_native_telemetry_candidate')}",
     )
     profile_parser.add_argument("--cases", type=int, default=96)
     profile_parser.add_argument("--depth", type=int, default=15)
@@ -452,21 +470,68 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser.set_defaults(func=command_check_proof)
 
     uci_parser = subparsers.add_parser(
-        "uci", help="run engine in UCI/UGI protocol mode for GUI integration"
+        "uci", help="serve the release engine over the UCI-style text protocol"
     )
-    _add_search_arguments(uci_parser)
+    uci_parser.add_argument("--native-library", help="explicit native-search DLL instead of the release")
+    uci_parser.add_argument("--nnue-model", help="explicit NNUE model for the selected DLL")
+    uci_parser.add_argument("--release-pointer", help="GUI release selection JSON")
+    uci_parser.add_argument("--release-profile", choices=["nnue", "hce"])
+    uci_parser.add_argument("--own-book", help="path to .mkbook.gz opening book (enables OwnBook at startup)")
+    uci_parser.add_argument("--book-mode", choices=["safe", "sharp", "sharp-varied"], default="sharp-varied")
+    uci_parser.add_argument("--book-seed", type=int, default=0, help="RNG seed for sharp-varied (0 = nondeterministic)")
+    uci_parser.add_argument("--no-learned-losses", action="store_true", help="disable learned_losses.jsonl avoidance")
+    uci_parser.add_argument(
+        "--rules-profile",
+        choices=["project", "external-no-repetition", "invincible2"],
+        help="initial rules profile override",
+    )
+    uci_parser.add_argument(
+        "--isa",
+        default=None,
+        help="override automatic ISA tier selection (e.g. avx512vnni, avxvnni, bmi2, avx2, sse41-popcnt, x86-64)",
+    )
     uci_parser.set_defaults(func=command_uci)
+
+    gui_parser = subparsers.add_parser(
+        "gui", help="launch interactive web GUI server in browser"
+    )
+    gui_parser.add_argument("--port", type=int, default=8000, help="HTTP server port")
+    gui_parser.add_argument("--no-browser", action="store_true", help="do not open browser automatically")
+    gui_parser.add_argument("--native-library", help="explicit opt-in native-search DLL")
+    gui_parser.add_argument("--nnue-model", help="explicit NNUE model for the selected DLL")
+    gui_parser.add_argument("--release-pointer", help="GUI release selection JSON")
+    gui_parser.add_argument("--release-profile", choices=["nnue", "hce"])
+    gui_parser.add_argument(
+        "--isa",
+        default=None,
+        help="override automatic ISA tier selection (e.g. avx512vnni, avxvnni, bmi2, avx2, sse41-popcnt, x86-64)",
+    )
+    gui_parser.set_defaults(func=command_gui)
 
     sprt_parser = subparsers.add_parser(
         "sprt", help="run SPRT match (10s+0.1s) to test candidate evaluation tweak"
     )
     sprt_parser.add_argument("--pairs", type=int, default=10000, help="maximum game pairs to run")
+    sprt_parser.add_argument(
+        "--no-early-stop",
+        action="store_true",
+        help="play all --pairs even after the LLR crosses a bound (fixed-length gate)",
+    )
     sprt_parser.add_argument("--elo0", type=float, default=0.0, help="H0 Elo bound")
     sprt_parser.add_argument("--elo1", type=float, default=2.0, help="H1 Elo bound")
     sprt_parser.add_argument("--time", type=float, default=10.0, help="initial time per player in seconds")
     sprt_parser.add_argument("--inc", type=float, default=0.1, help="increment per move in seconds")
     sprt_parser.add_argument("--seed", type=int, default=1, help="random opening seed")
     sprt_parser.add_argument("--opening-plies", type=int, default=6)
+    sprt_parser.add_argument(
+        "--openings-file",
+        help="play pair i from line i of this file (space-separated moves from the start) instead of random openings",
+    )
+    sprt_parser.add_argument(
+        "--play-all-pairs",
+        action="store_true",
+        help="play every pair up to --pairs even after the LLR leaves its bounds",
+    )
     sprt_parser.add_argument(
         "--max-game-plies", type=int, default=300,
         help="fail closed if either paired game is unfinished after this many plies",
@@ -489,12 +554,12 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     sprt_parser.add_argument(
-        "--dev-library", default="build/makhos_native.dll",
-        help="candidate native-search DLL",
+        "--dev-library", default=f"build/{native_library_name('makhos_native')}",
+        help="candidate native-search shared library",
     )
     sprt_parser.add_argument(
-        "--master-library", default="build/makhos_native_baseline.dll",
-        help="accepted baseline native-search DLL",
+        "--master-library", default=f"build/{native_library_name('makhos_native_baseline')}",
+        help="accepted baseline native-search shared library",
     )
     sprt_parser.add_argument(
         "--dev-nnue-model",
@@ -523,22 +588,19 @@ def build_parser() -> argparse.ArgumentParser:
     sprt_parser.add_argument("--search-hash-power", type=int, default=20)
     sprt_parser.add_argument(
         "--threads",
-        type=int,
-        choices=range(1, 13),
+        type=_sprt_threads,
         default=1,
-        help="Threads per engine (1..12)",
+        help="Threads per engine (1..12; up to 1024 with --lazy-smp)",
     )
     sprt_parser.add_argument(
         "--dev-threads",
-        type=int,
-        choices=range(1, 13),
+        type=_sprt_threads,
         default=None,
         help="candidate Threads override; defaults to --threads",
     )
     sprt_parser.add_argument(
         "--master-threads",
-        type=int,
-        choices=range(1, 13),
+        type=_sprt_threads,
         default=None,
         help="baseline Threads override; defaults to --threads",
     )
@@ -561,6 +623,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--shared-tt",
         action="store_true",
         help="enable experimental shared TT for candidate Threads only",
+    )
+    sprt_parser.add_argument(
+        "--lazy-smp",
+        action="store_true",
+        help=(
+            "candidate-only native Lazy SMP: all Threads search from the root "
+            "and share one lockless TT (needs a MAKHOS_NATIVE_LAZY_SMP DLL)"
+        ),
     )
     sprt_parser.add_argument(
         "--root-alpha",
@@ -608,8 +678,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     sprt_parser.add_argument(
-        "--parallel-games", type=int, choices=(1, 2), default=1,
-        help="play both colours of each opening concurrently",
+        "--parallel-games", type=int, choices=(1, 2, 4, 6, 8, 10, 12), default=1,
+        help=(
+            "games played at once: 2 plays both colours of an opening together, "
+            "more plays several pairs at once (recorded in pair order)"
+        ),
     )
     sprt_parser.add_argument(
         "--output",
@@ -630,6 +703,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--native-endgame-library",
         default=None,
         help="isolated C2/C3/C4 endgame DLL",
+    )
+    sprt_parser.add_argument(
+        "--dev-native-endgame-library",
+        default=None,
+        help="separate endgame DLL for the candidate (e.g. one pinned to another NNUE model); "
+        "the baseline keeps --native-endgame-library",
     )
     sprt_parser.set_defaults(func=command_sprt)
 
