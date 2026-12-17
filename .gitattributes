@@ -1,5 +1,6 @@
-# Preserve exact LF line endings for hash-bound contracts, shell scripts, and generated headers
+# Preserve exact LF line endings for hash-bound contracts, shell scripts, Makefile, and generated headers
 RULESET.json text eol=lf
+Makefile text eol=lf
 *.sh text eol=lf
 native/*.h text eol=lf
 

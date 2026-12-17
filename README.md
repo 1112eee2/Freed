@@ -89,10 +89,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build\build_universa
     -OutputDirectory build\universal -SpeedPackV3B -PersistentSmpPool -Lto
 ```
 
-Or on Linux:
+Or on Linux / macOS:
 
 ```bash
-bash tools/build/build_universal.sh --output build/universal --cc clang --speedpack-v3b --persistent-smp-pool
+make build ARCH=avx2     # or ARCH=native, x86-64, sse41-popcnt, bmi2, avxvnni, avx512vnni
+make perft verify        # verify Perft(1..10) == 861842812 + differential movegen
+make universal           # build 6-tier Universal Linux bundle via tools/build/build_universal.sh
 ```
 
 Install the CLI as a package: `pip install .`, then run `freed --help`.
@@ -135,6 +137,7 @@ Full definition: [RULESET.json](RULESET.json).
 | Path | Contents |
 |---|---|
 | `native/` | C17 search, multi-ISA NNUE inference, CPUID detector, OS sync primitives, tablebase readers & builders |
+| `Makefile` | POSIX / Linux / macOS build, Perft, sanitizer, and Universal bundle entrypoints |
 | `makhos/` | Minimal Python UCI protocol, CLI, OpeningBook, hash-bound release/ISA loader, and reference rules |
 | `tests/` | Unit, parity, release, UCI, and native verification test suite |
 | `tools/build/` | Reproducible build orchestrator (`build_orchestrator.ps1`) & Universal bundlers (`.ps1` / `.sh`) |

@@ -37,17 +37,10 @@ jobs:
           bash -n tools/build/build_universal.sh
           bash tools/build/build_universal.sh --verify-only
 
-      - name: Build native HCE binary and verify Perft(1..10) + differential movegen
+      - name: Build native HCE binary and verify Perft(1..10) + differential movegen via Makefile
         run: |
-          mkdir -p build
-          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
-            native/makhos_native.c -o build/makhos_native -lpthread -ldl -lm
-          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -D_GNU_SOURCE \
-            -shared -fPIC -DMAKHOS_NO_MAIN=1 \
-            native/makhos_native.c -o build/makhos_native.so -lpthread -ldl -lm
-          ./build/makhos_native perft 10 | tee build/perft10.txt
-          grep -Fx "depth 10: 861842812" build/perft10.txt
-          python -B -m makhos verify-native --executable build/makhos_native
+          make help
+          make build perft verify ARCH=x86-64 CC=clang PYTHON=python
 
       - name: Build Universal Multi-ISA Linux bundle (6 tiers + CPUID + C4)
         run: |
