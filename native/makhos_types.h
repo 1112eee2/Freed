@@ -1,6 +1,14 @@
 #ifndef MAKHOS_TYPES_H
 #define MAKHOS_TYPES_H
 
+/* Permanent V2 core speed-pack flags (always enabled across native units). */
+#ifndef MAKHOS_SPEEDPACK_V3
+#define MAKHOS_SPEEDPACK_V3 1
+#endif
+#ifndef MAKHOS_SPEEDPACK_V3B
+#define MAKHOS_SPEEDPACK_V3B 1
+#endif
+
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -169,7 +177,6 @@ static inline int pop_lsb(uint32_t *bits) {
 #endif
 }
 
-#if defined(MAKHOS_SPEEDPACK_V3B) && MAKHOS_SPEEDPACK_V3B
 static inline int ctz_u32(uint32_t v) {
 #if defined(__BMI__)
     return (int)_tzcnt_u32(v);
@@ -200,6 +207,5 @@ static inline int pop_msb(uint32_t *bits) {
     *bits = v ^ (UINT32_C(1) << index);
     return index;
 }
-#endif
 
 #endif /* MAKHOS_TYPES_H */
