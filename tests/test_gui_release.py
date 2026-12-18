@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from makhos.gui_release import load_release
+from makhos.gui_release import load_release, resolve_default_release_location
 
 
 class GuiReleaseTests(unittest.TestCase):
@@ -104,6 +104,21 @@ class GuiReleaseTests(unittest.TestCase):
         self.bundle["profiles"]["nnue"]["native_endgame_library"] = "../outside.dll"
         self.publish()
         with self.assertRaisesRegex(ValueError, "escapes"): self.load()
+
+    def test_non_editable_install_resolves_share_freed_pointer(self):
+        site_packages = self.root / "site-packages"
+        site_packages.mkdir()
+        share_root = self.root / "share" / "freed"
+        (share_root / "config").mkdir(parents=True)
+        share_pointer = share_root / "config" / "gui_release.json"
+        share_pointer.write_text("{}", encoding="utf-8")
+
+        pointer, resolved_root = resolve_default_release_location(
+            root=site_packages,
+            data_root=share_root,
+        )
+        self.assertEqual(pointer, share_pointer)
+        self.assertEqual(resolved_root, share_root)
 
 
 if __name__ == "__main__": unittest.main()

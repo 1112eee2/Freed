@@ -38,10 +38,17 @@ jobs:
           bash -n tools/build/build_universal.sh
           bash tools/build/build_universal.sh --verify-only
 
-      - name: Build native HCE binary and verify Perft(1..10) + differential movegen via Makefile
+      - name: Build native V2 binary and verify Perft(1..10) + differential movegen via Makefile
         run: |
           make help
           make build perft verify ARCH=x86-64 CC=clang PYTHON=python
+
+      - name: GCC portability smoke (C17 -Wall -Wextra -Werror + Perft 8)
+        run: |
+          gcc --version | head -n 1
+          make build ARCH=x86-64 CC=gcc BUILD_DIR=build/ci_gcc
+          ./build/ci_gcc/makhos_native perft 8 | tee build/ci_gcc/perft8.txt
+          grep -Fx "depth 8: 14533014" build/ci_gcc/perft8.txt
 
       - name: Build Universal Multi-ISA Linux bundle (6 tiers + CPUID + C4)
         run: |

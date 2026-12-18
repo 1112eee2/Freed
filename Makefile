@@ -6,6 +6,7 @@ ifeq ($(origin CC),default)
 endif
 PYTHON          ?= python3
 ARCH            ?= native
+PROFILE         ?= v2
 BUILD_DIR       ?= build
 UNIVERSAL_TIERS ?= x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni
 EXTRA_CFLAGS    ?=
@@ -56,7 +57,7 @@ endif
 BASE_CFLAGS := $(strip -std=c17 -Wall -Wextra -Werror -Wno-unused-function $(OS_CFLAGS) $(EXTRA_CFLAGS))
 OPT_CFLAGS  := -O3 $(ARCH_FLAGS)
 SAN_CFLAGS  := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
-SAN_FLAGS   := -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSISTENT_SMP_POOL=1 \
+V2_CFLAGS   := -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSISTENT_SMP_POOL=1 \
                -DMAKHOS_NATIVE_LAZY_SMP=1 -DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1 \
                -DMAKHOS_SHARED_TT=1 -DMAKHOS_LOCKLESS_TT=1 -DMAKHOS_TT_CLUSTER16=1 \
                -DMAKHOS_BITBOARD_FAST_CAPTURE=1 -DMAKHOS_BITBOARD_FAST_QUIET=1 \
@@ -65,6 +66,14 @@ SAN_FLAGS   := -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1 -DMAKHOS_PERSIST
                -DMAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY=1 \
                -DMAKHOS_QSEARCH_FAST_SEE=1 -DMAKHOS_QSEARCH_SKIP_ROOT_TT=1 \
                -DMAKHOS_FAST_SEARCH_MOVEGEN=1
+
+ifeq ($(PROFILE),v2)
+  PROFILE_CFLAGS := $(V2_CFLAGS)
+else ifeq ($(PROFILE),baseline)
+  PROFILE_CFLAGS :=
+else
+  $(error Unsupported PROFILE='$(PROFILE)'. Use: v2, baseline)
+endif
 
 NATIVE_SRC  := native/makhos_native.c
 NATIVE_DEPS := $(NATIVE_SRC) native/makhos_types.h native/makhos_format.h \
@@ -86,8 +95,9 @@ all: build
 help:
 	@echo "Freed Thai Makhos Engine — Makefile targets:"
 	@echo ""
-	@echo "  make build [ARCH=...]     Build native CLI + shared library (default ARCH=native)"
+	@echo "  make build [ARCH=...]     Build native CLI + shared library (default ARCH=native, PROFILE=v2)"
 	@echo "                            ARCH: native | x86-64 | sse41-popcnt | avx2 | bmi2 | avxvnni | avx512vnni | znver3"
+	@echo "                            PROFILE: v2 (SpeedPackV3B + PersistentSmpPool + Lazy SMP) | baseline (plain HCE)"
 	@echo "  make perft                Build and verify Perft(1..10) == 861842812"
 	@echo "  make verify               Differential movegen verification against makhos/core.py"
 	@echo "  make sanitize             ASan + UBSan build and Perft(8) + NNUE scalar smoke"
@@ -96,15 +106,15 @@ help:
 	@echo "  make check-nnue           Verify generated NNUE SHA-256 header"
 	@echo "  make clean                Remove build/ artifacts created by this Makefile"
 	@echo ""
-	@echo "  Variables: CC=$(CC) PYTHON=$(PYTHON) ARCH=$(ARCH) BUILD_DIR=$(BUILD_DIR)"
+	@echo "  Variables: CC=$(CC) PYTHON=$(PYTHON) ARCH=$(ARCH) PROFILE=$(PROFILE) BUILD_DIR=$(BUILD_DIR)"
 
 $(NATIVE_BIN): $(NATIVE_DEPS)
 	@mkdir -p $(@D)
-	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
 $(NATIVE_LIB): $(NATIVE_DEPS)
 	@mkdir -p $(@D)
-	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
 build: $(NATIVE_BIN) $(NATIVE_LIB)
 
@@ -121,7 +131,7 @@ verify: $(NATIVE_BIN)
 
 sanitize: $(NATIVE_DEPS) $(NNUE_DEPS)
 	@mkdir -p $(BUILD_DIR)
-	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(SAN_FLAGS) $(NATIVE_SRC) -o $(SAN_BIN) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(V2_CFLAGS) $(NATIVE_SRC) -o $(SAN_BIN) $(LDFLAGS) $(EXTRA_LDFLAGS)
 	@rc=0; UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
 	  $(call RUN_BIN,$(SAN_BIN)) perft 8 > $(BUILD_DIR)/perft8_san.txt || rc=$$?; \
 	  cat $(BUILD_DIR)/perft8_san.txt; \

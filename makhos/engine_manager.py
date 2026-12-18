@@ -145,11 +145,11 @@ def configure_gui_native_search(
     native_endgame: bool = DEFAULT_NATIVE_ENDGAME_ENABLED,
     native_endgame_library: str | Path | None = None,
 ) -> None:
-    """Select explicit GUI candidates without changing the production default.
+    """Select explicit release/candidate native libraries without mutating defaults.
 
-    The endgame capability is deliberately default-off. Its DLL is a
-    separate artifact and is validated lazily after TB3 is warm, so startup
-    never maps multi-gigabyte TB4--TB6 files on the ordinary production path.
+    The native endgame capability defaults to ``DEFAULT_NATIVE_ENDGAME_ENABLED``
+    (``True``). Its library is a separate artifact and is validated lazily after
+    TB3 is warm, so startup never maps multi-gigabyte TB4--TB6 files eagerly.
     """
 
     global GUI_NATIVE_LIBRARY_OVERRIDE, GUI_NNUE_MODEL_OVERRIDE
