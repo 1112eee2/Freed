@@ -59,10 +59,17 @@ python -B tools/nnue2/gen_nnue_sha_header.py --check
 
 ## Quick Start & UCI Usage
 
-1. Download **`Freed-v2.0.0-win-x64-universal.zip`** from [Releases](https://github.com/1112eee2/Freed/releases) and extract into the repository root (`build\freed_v2_0_0\`).
-2. *(Optional)* Download the 4–6 piece 80-ply tablebases from [v1.0.0](https://github.com/1112eee2/Freed/releases/tag/v1.0.0) into `build\` (see [Tablebases](#tablebases)).
-3. *(Optional)* Download **`Freed-v2.0.0-doe-opening-book.mkbook.gz`** (6,000-position DOE opening book, default OFF) and pass `--own-book <path>` or set UCI `OwnBook`.
-4. Run over UCI, play in the terminal, or connect from [**MakhosArena**](https://github.com/1112eee2/MakhosArena):
+1. Download and verify the Universal bundle (and optional DOE Opening Book) automatically with `freed setup`:
+
+```bash
+python -m makhos setup --all             # downloads & verifies v2.0.0 Universal bundle + Opening Book (SHA-256)
+python -m makhos setup --verify          # offline SHA-256 audit of installed binaries, NNUE model, book, and TBs
+python -m makhos setup --join-tb6 build  # stream-join tb6_np80.compact.bin.part1..3 and verify SHA-256
+```
+
+   Or manually download **`Freed-v2.0.0-win-x64-universal.zip`** and **`Freed-v2.0.0-doe-opening-book.mkbook.gz`** from [Releases](https://github.com/1112eee2/Freed/releases).
+2. *(Optional)* Place the 4–6 piece 80-ply tablebases in `build\` (see [Tablebases](#tablebases)).
+3. Run over UCI, play in the terminal, or connect from [**MakhosArena**](https://github.com/1112eee2/MakhosArena):
 
 ```bash
 python -m makhos uci                     # UCI protocol (--isa, --own-book, --rules-profile; see docs/PROTOCOL.md)
@@ -71,7 +78,7 @@ python -m makhos bestmove --depth 8      # best move from startpos
 python -m makhos play                    # interactive terminal play
 ```
 
-Install the `freed` console script: `pip install .`, then run `freed --help`.
+Install the `freed` console script: `pip install .`, then run `freed --help` (or `freed setup --all`).
 
 ## Tablebases
 
@@ -81,10 +88,10 @@ Install the `freed` console script: `pip install .`, then run `freed --help`.
 | `tb5_np80.compact.bin` | 279 MB | `718763FB…F4CC` |
 | `tb6_np80.compact.bin` | 4.85 GB | `17A0196F…4A4F` |
 
-Because GitHub limits release assets to 2 GiB, TB6 is split into three parts. Join them in `build\`:
+Because GitHub limits release assets to 2 GiB, TB6 is split into three parts. Join and SHA-256 verify them automatically:
 
-```powershell
-cmd /c copy /b tb6_np80.compact.bin.part1+tb6_np80.compact.bin.part2+tb6_np80.compact.bin.part3 tb6_np80.compact.bin
+```bash
+python -m makhos setup --join-tb6 build
 ```
 
 Full hashes and generator bindings are recorded in [TABLEBASE_PROVENANCE.json](TABLEBASE_PROVENANCE.json). Tablebase results assume the 80-ply no-progress rule and ignore repetition.
