@@ -92,6 +92,7 @@ class UciSession:
                 if not self.handle(line):
                     break
         finally:
+            self._request_stop()
             self._finish_search()
             engine_manager.close_global_engine()
         return 0
