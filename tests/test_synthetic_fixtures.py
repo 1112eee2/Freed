@@ -233,6 +233,8 @@ def _compile_shared(compiler: str, src: Path, out: Path, extra_flags: list[str])
     link_flags = ["-lpthread", "-ldl", "-lm"] if sys.platform != "win32" else []
     if sys.platform != "win32":
         flags.insert(0, "-fPIC")
+    if sys.platform.startswith("linux"):
+        flags.insert(0, "-D_GNU_SOURCE")
     proc = subprocess.run(
         [compiler, *flags, str(src), *link_flags, "-o", str(out)],
         capture_output=True,
