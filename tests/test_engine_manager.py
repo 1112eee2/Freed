@@ -40,6 +40,21 @@ class EngineManagerTests(unittest.TestCase):
         self.assertIsNone(em.GLOBAL_ENGINE_CONFIG)
         self.assertIsNone(em.GLOBAL_ENGINE_PROVENANCE)
 
+    def test_engine_session_instances_are_isolated_from_globals_and_each_other(self) -> None:
+        em.close_global_engine()
+        with em.EngineSession(rules_profile="project") as s1, \
+             em.EngineSession(rules_profile="invincible2") as s2:
+            e1 = s1.get_engine(threads=1, hash_mb=16)
+            e2 = s2.get_engine(threads=1, hash_mb=32)
+            self.assertIsNot(e1, e2)
+            self.assertIsNot(s1.search_lock, s2.search_lock)
+            self.assertEqual(e1.rules, em.RULE_PROFILES["project"])
+            self.assertEqual(e2.rules, em.RULE_PROFILES["invincible2"])
+            self.assertIsNone(em.GLOBAL_ENGINE)
+        self.assertIsNone(s1.engine)
+        self.assertIsNone(s2.engine)
+        self.assertIsNone(s1.config)
+
 
 if __name__ == "__main__":
     unittest.main()
