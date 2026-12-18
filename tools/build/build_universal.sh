@@ -28,6 +28,7 @@ PERSISTENT_SMP_POOL=0
 SKIP_ENDGAME=0
 NNUE_BUCKETS=2
 FEATURE_WIDTH=256
+HIDDEN_WIDTH=32
 VERIFY_ONLY=0
 
 usage() {
@@ -55,6 +56,7 @@ Options:
   --skip-endgame           Skip endgame_c4 builds
   --nnue-buckets N         NNUE output bucket count (default: 2)
   --feature-width N        NNUE feature accumulator width (default: 256)
+  --hidden-width N         NNUE L1 hidden width: 32 or 64 (default: 32)
   --verify-only            Verify toolchain and prerequisites without compiling
   -h, --help               Show this help text
 EOF
@@ -128,6 +130,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --feature-width)
             FEATURE_WIDTH="$2"
+            shift 2
+            ;;
+        --hidden-width)
+            HIDDEN_WIDTH="$2"
             shift 2
             ;;
         --verify-only)
@@ -444,6 +450,7 @@ SEARCH_BASE_DEFINES=(
     "-DMAKHOS_NNUE_U3=1"
     "-DMAKHOS_NNUE_BUCKETS=${NNUE_BUCKETS}"
     "-DMAKHOS_NNUE_FEATURE_WIDTH=${FEATURE_WIDTH}"
+    "-DMAKHOS_NNUE_HIDDEN_WIDTH=${HIDDEN_WIDTH}"
     "-DMAKHOS_NATIVE_LAZY_SMP=1"
     "-DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1"
     "-DMAKHOS_SHARED_TT=1"
@@ -487,6 +494,7 @@ C4_BASE_DEFINES=(
     "-DMAKHOS_NNUE_U3=1"
     "-DMAKHOS_NNUE_BUCKETS=${NNUE_BUCKETS}"
     "-DMAKHOS_NNUE_FEATURE_WIDTH=${FEATURE_WIDTH}"
+    "-DMAKHOS_NNUE_HIDDEN_WIDTH=${HIDDEN_WIDTH}"
 )
 if [[ "${NO_SPEEDPACK_V3}" -eq 0 ]]; then
     C4_BASE_DEFINES+=("-DMAKHOS_SPEEDPACK_V3=1")

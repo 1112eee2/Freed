@@ -9,6 +9,8 @@ ARCH            ?= native
 PROFILE         ?= v2
 BUILD_DIR       ?= build
 UNIVERSAL_TIERS ?= x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni
+NNUE_FT         ?= 256
+NNUE_H          ?= 32
 EXTRA_CFLAGS    ?=
 EXTRA_LDFLAGS   ?=
 
@@ -101,7 +103,7 @@ help:
 	@echo "  make check-nnue           Verify generated NNUE SHA-256 header"
 	@echo "  make clean                Remove build/ artifacts created by this Makefile"
 	@echo ""
-	@echo "  Variables: CC=$(CC) PYTHON=$(PYTHON) ARCH=$(ARCH) PROFILE=$(PROFILE) BUILD_DIR=$(BUILD_DIR)"
+	@echo "  Variables: CC=$(CC) PYTHON=$(PYTHON) ARCH=$(ARCH) PROFILE=$(PROFILE) NNUE_FT=$(NNUE_FT) NNUE_H=$(NNUE_H) BUILD_DIR=$(BUILD_DIR)"
 
 $(NATIVE_BIN): $(NATIVE_DEPS)
 	@mkdir -p $(@D)
@@ -140,6 +142,8 @@ universal:
 	  --output $(BUILD_DIR)/universal \
 	  --cc $(CC) \
 	  --tiers $(UNIVERSAL_TIERS) \
+	  --feature-width $(NNUE_FT) \
+	  --hidden-width $(NNUE_H) \
 	  --speedpack-v3b \
 	  --persistent-smp-pool
 
