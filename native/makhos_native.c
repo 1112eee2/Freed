@@ -5674,7 +5674,9 @@ static void prepare_history_lookup(NativeSearchContext *context) {
     ) {
         return;
     }
+#if SIZE_MAX / 2 < UINT32_MAX
     if ((size_t)context->initial_history_count > SIZE_MAX / 2) return;
+#endif
     size_t wanted = 16;
     while (wanted < (size_t)context->initial_history_count * 2) {
         if (wanted > SIZE_MAX / 2) return;
@@ -5831,7 +5833,9 @@ static void prepare_history_lookup_from(
     if (context->repetition_limit == 0 || entries == NULL || entry_count < 32U) {
         return;
     }
+#if SIZE_MAX / 2 < UINT32_MAX
     if ((size_t)entry_count > SIZE_MAX / 2U) return;
+#endif
     size_t wanted = 16U;
     while (wanted < (size_t)entry_count * 2U) {
         if (wanted > SIZE_MAX / 2U) return;
@@ -5892,9 +5896,11 @@ static void prepare_root_history_filter(
         return;
     }
     if ((size_t)context->initial_history_count > context->filtered_history_capacity) {
+#if SIZE_MAX <= UINT32_MAX
         if ((size_t)context->initial_history_count > SIZE_MAX / sizeof(*context->filtered_history)) {
             return;
         }
+#endif
         MakhosHistoryEntry *resized = realloc(
             context->filtered_history,
             (size_t)context->initial_history_count * sizeof(*resized)
@@ -10627,7 +10633,7 @@ static int execute_native_search_impl(
 
         int alpha = -MAKHOS_SEARCH_INFINITY;
         int iteration_score = -MAKHOS_SEARCH_INFINITY;
-        Move iteration_move;
+        Move iteration_move = root_moves->moves[0];
         NativePVMove iteration_pv[MAKHOS_SEARCH_MAX_PLY];
         uint8_t iteration_pv_length = 0;
 #if MAKHOS_SMART_TIME
@@ -11113,7 +11119,7 @@ static int advance_native_search_session(
         );
         int alpha = -MAKHOS_SEARCH_INFINITY;
         int iteration_score = -MAKHOS_SEARCH_INFINITY;
-        Move iteration_move;
+        Move iteration_move = root_moves->moves[0];
         NativePVMove iteration_pv[MAKHOS_SEARCH_MAX_PLY];
         uint8_t iteration_pv_length = 0;
         for (uint32_t index = 0; index < root_moves->count; ++index) {

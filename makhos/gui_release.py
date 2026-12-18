@@ -9,7 +9,24 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+INSTALLED_DATA_ROOT = Path(sys.prefix) / "share/freed"
 DEFAULT_POINTER = ROOT / "config/gui_release.json"
+
+
+def resolve_default_release_location(
+    *,
+    root: Path = ROOT,
+    data_root: Path | None = None,
+) -> tuple[Path, Path]:
+    """Return ``(pointer, root)`` for a source checkout or non-editable install."""
+    checkout_pointer = root / "config/gui_release.json"
+    if checkout_pointer.is_file():
+        return checkout_pointer, root
+    installed_root = INSTALLED_DATA_ROOT if data_root is None else data_root
+    installed_pointer = installed_root / "config/gui_release.json"
+    if installed_pointer.is_file():
+        return installed_pointer, installed_root
+    return checkout_pointer, root
 
 # Universal x86-64 ISA tiers ordered from highest to lowest priority.
 ISA_TIERS: tuple[str, ...] = (
@@ -179,6 +196,8 @@ def load_release(
     profile: str | None = None,
     isa_tier: str | None = None,
 ) -> dict | None:
+    if pointer == DEFAULT_POINTER and root == ROOT and not pointer.is_file():
+        pointer, root = resolve_default_release_location(root=root)
     if not pointer.is_file():
         if pointer == DEFAULT_POINTER and profile is None:
             return None  # An unconfigured development checkout retains HCE.
