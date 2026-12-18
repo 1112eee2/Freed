@@ -70,7 +70,8 @@ else
 endif
 
 NATIVE_SRC  := native/makhos_native.c
-NATIVE_DEPS := $(NATIVE_SRC) native/makhos_types.h native/makhos_format.h \
+NATIVE_DEPS := $(NATIVE_SRC) $(wildcard native/core/*.h native/core/*.c) \
+               native/makhos_types.h native/makhos_format.h \
                native/makhos_os_sync.h native/makhos_endgame_tb.h native/makhos_tbc_probe.c
 NNUE_SRC    := native/makhos_nnue_scalar.c
 NNUE_DEPS   := $(NNUE_SRC) native/makhos_nnue_known_hashes.h

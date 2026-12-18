@@ -96,7 +96,8 @@ class NativeTunableTests(unittest.TestCase):
         return found
 
     def test_the_formula_reproduces_the_precomputed_table(self):
-        source = (ROOT / "native" / "makhos_native.c").read_text(encoding="utf-8")
+        search_types = ROOT / "native" / "core" / "search_types.h"
+        source = (search_types if search_types.is_file() else ROOT / "native" / "makhos_native.c").read_text(encoding="utf-8")
         body = source[source.index("static const uint8_t lmr_log_table[64][32] = {"):]
         body = body[: body.index("};")]
         rows = [[int(n) for n in re.findall(r"\d+", row)] for row in re.findall(r"\{([^{}]*)\}", body)]

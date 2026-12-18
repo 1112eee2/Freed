@@ -627,7 +627,23 @@ function Invoke-NnueReproducibleBuild {
             $Payload['align_functions'] = 32
         }
         if ($CandidateSwitches.Count -gt 0) {
-            $CandidateSources = @('native/makhos_native_nnue.c', 'native/makhos_native.c', 'native/makhos_types.h', 'native/makhos_format.h', 'native/makhos_nnue_scalar.c', 'native/makhos_nnue_incremental.c', 'native/makhos_nnue_avx2.c', 'native/makhos_nnue_avx2_update.c')
+            $CandidateSources = @(
+                'native/makhos_native_nnue.c',
+                'native/makhos_native.c',
+                'native/core/movegen_ref.c',
+                'native/core/search_types.h',
+                'native/core/movegen_fast.c',
+                'native/core/eval_hce.c',
+                'native/core/search.c',
+                'native/core/smp_and_driver.c',
+                'native/core/api.c',
+                'native/makhos_types.h',
+                'native/makhos_format.h',
+                'native/makhos_nnue_scalar.c',
+                'native/makhos_nnue_incremental.c',
+                'native/makhos_nnue_avx2.c',
+                'native/makhos_nnue_avx2_update.c'
+            )
             # Only the draw cutoff includes the tablebase header; the other
             # candidates keep the original source list.
             if ($TablebaseDrawCutoff) { $CandidateSources += 'native/makhos_endgame_tb.h' }
