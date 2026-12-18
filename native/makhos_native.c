@@ -27,30 +27,27 @@
  * same-volume replacement semantics without adding it to the small standalone
  * move-generator binary.
  */
-#if defined(MAKHOS_SPEEDPACK_V3B) && MAKHOS_SPEEDPACK_V3B
-#if !defined(MAKHOS_SPEEDPACK_V3) || !MAKHOS_SPEEDPACK_V3
-#undef MAKHOS_SPEEDPACK_V3
-#define MAKHOS_SPEEDPACK_V3 1
-#endif
-#endif
 #if defined(_WIN32)
-#if (defined(MAKHOS_TT_CLUSTER16) && MAKHOS_TT_CLUSTER16) || (defined(MAKHOS_SPEEDPACK_V3) && MAKHOS_SPEEDPACK_V3) || (defined(MAKHOS_PERSISTENT_SMP_POOL) && MAKHOS_PERSISTENT_SMP_POOL)
 #include <malloc.h>
-#endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #else
-#if defined(MAKHOS_SPEEDPACK_V3) && MAKHOS_SPEEDPACK_V3
 #include <sys/mman.h>
-#endif
 #if defined(MAKHOS_NO_MAIN)
 #include <fcntl.h>
 #include <unistd.h>
 #endif
 #endif
 
+/* Permanent V2 core speed-pack flags (kept defined for included headers/NNUE modules). */
+#ifndef MAKHOS_SPEEDPACK_V3
+#define MAKHOS_SPEEDPACK_V3 1
+#endif
+#ifndef MAKHOS_SPEEDPACK_V3B
+#define MAKHOS_SPEEDPACK_V3B 1
+#endif
 #include "makhos_types.h"
 #include "makhos_format.h"
 #include "makhos_os_sync.h"
@@ -266,7 +263,6 @@ static bool append_move(MoveList *list, const Move *move, Position terminal_posi
     return true;
 }
 
-#if MAKHOS_QSEARCH_CAPTURE_ONLY
 /* Experimental fast geometry for qsearch only. The normal generator uses
  * reference_capture_recursive below. */
 static void qsearch_capture_recursive(
@@ -277,7 +273,6 @@ static void qsearch_capture_recursive(
     MoveList *output,
     bool *overflow
 ) {
-#if MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
     static const int8_t captured_steps[4][32] = {
         {-1, -1, -1, -1, -1, 0, 1, 2, 4, 5, 6, 7, -1, 8, 9, 10, 12, 13, 14, 15, -1, 16, 17, 18, 20, 21, 22, 23, -1, 24, 25, 26},
         {-1, -1, -1, -1, 0, 1, 2, 3, 5, 6, 7, -1, 8, 9, 10, 11, 13, 14, 15, -1, 16, 17, 18, 19, 21, 22, 23, -1, 24, 25, 26, 27},
@@ -290,8 +285,6 @@ static void qsearch_capture_recursive(
         {-1, 8, 9, 10, -1, 12, 13, 14, -1, 16, 17, 18, -1, 20, 21, 22, -1, 24, 25, 26, -1, 28, 29, 30, -1, -1, -1, -1, -1, -1, -1, -1},
         {9, 10, 11, -1, 13, 14, 15, -1, 17, 18, 19, -1, 21, 22, 23, -1, 25, 26, 27, -1, 29, 30, 31, -1, -1, -1, -1, -1, -1, -1, -1, -1}
     };
-#endif
-#if MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY
     static const int8_t king_rays[4][32][7] = {
         {
             {-1, -1, -1, -1, -1, -1, -1},
@@ -430,20 +423,9 @@ static void qsearch_capture_recursive(
             {-1, -1, -1, -1, -1, -1, -1}
         }
     };
-#endif
-#if !MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY || !MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
-    static const int directions[4][2] = {
-        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
-    };
-#endif
     bool continued = false;
     uint8_t player = position.turn;
     uint32_t enemy = pieces_for(position, other(player));
-#if !MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY || !MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
-    int row;
-    int col;
-    index_to_coord(square, &row, &col);
-#endif
 
     int begin = 0;
     int end = 4;
@@ -453,21 +435,12 @@ static void qsearch_capture_recursive(
     }
 
     for (int direction_index = begin; direction_index < end; ++direction_index) {
-#if !MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY || !MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
-        int dr = directions[direction_index][0];
-        int dc = directions[direction_index][1];
-#endif
         int captured = -1;
         int landing = -1;
 
         if (!king) {
-#if MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
             captured = captured_steps[direction_index][square];
             landing = landing_steps[direction_index][square];
-#else
-            captured = coord_to_index(row + dr, col + dc);
-            landing = coord_to_index(row + 2 * dr, col + 2 * dc);
-#endif
             if (
                 captured < 0 || landing < 0 ||
                 (enemy & bit_at(captured)) == 0 ||
@@ -476,7 +449,6 @@ static void qsearch_capture_recursive(
                 continue;
             }
         } else {
-#if MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY
             for (int ray_step = 0; ray_step < 7; ++ray_step) {
                 int target = king_rays[direction_index][square][ray_step];
                 if (target < 0) {
@@ -497,31 +469,6 @@ static void qsearch_capture_recursive(
                 }
                 break;
             }
-#endif
-#if !MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY
-            int scan_row = row + dr;
-            int scan_col = col + dc;
-            while (true) {
-                int target = coord_to_index(scan_row, scan_col);
-                if (target < 0) {
-                    break;
-                }
-                uint32_t target_bit = bit_at(target);
-                if ((occupied(position) & target_bit) == 0) {
-                    scan_row += dr;
-                    scan_col += dc;
-                    continue;
-                }
-                if ((enemy & target_bit) != 0) {
-                    int immediate = coord_to_index(scan_row + dr, scan_col + dc);
-                    if (immediate >= 0 && (occupied(position) & bit_at(immediate)) == 0) {
-                        captured = target;
-                        landing = immediate; /* Thai king-halt rule. */
-                    }
-                }
-                break;
-            }
-#endif
             if (captured < 0) {
                 continue;
             }
@@ -585,7 +532,6 @@ static bool generate_capture_moves(Position position, MoveList *output) {
     }
     return true;
 }
-#endif
 
 /* The authoritative full generator deliberately retains the coordinate-based
  * capture recursion. Experimental qsearch geometry stays in
@@ -1079,19 +1025,10 @@ static void exact_context_destroy(ExactContext *context) {
 
 
 static int count_bits(uint32_t bits) {
-#if defined(MAKHOS_SPEEDPACK_V3) && MAKHOS_SPEEDPACK_V3
 #if defined(__clang__) || defined(__GNUC__)
     return __builtin_popcount(bits);
 #elif defined(_MSC_VER)
     return (int)__popcnt(bits);
-#else
-    int count = 0;
-    while (bits != 0) {
-        bits &= bits - 1;
-        ++count;
-    }
-    return count;
-#endif
 #else
     int count = 0;
     while (bits != 0) {
@@ -1355,29 +1292,8 @@ static int tune_history_bonus = 32;     /* quiet history bonus per depth squared
 #define NULL_DEEP_DEPTH 6
 #define HISTORY_BONUS_SCALE 32
 #endif
-#ifndef MAKHOS_COMPACT_TT
-#define MAKHOS_COMPACT_TT 1
-#endif
-#ifndef MAKHOS_PRECOMPUTED_ORDERING
-#define MAKHOS_PRECOMPUTED_ORDERING 1
-#endif
-#ifndef MAKHOS_EARLY_TT_CUTOFF
-#define MAKHOS_EARLY_TT_CUTOFF 1
-#endif
-#ifndef MAKHOS_COMPACT_PV
-#define MAKHOS_COMPACT_PV 1
-#endif
-#ifndef MAKHOS_COMPACT_KILLERS
-#define MAKHOS_COMPACT_KILLERS 1
-#endif
 #ifndef MAKHOS_SEARCH_TELEMETRY
 #define MAKHOS_SEARCH_TELEMETRY 0
-#endif
-#ifndef MAKHOS_SMART_TIME
-#define MAKHOS_SMART_TIME 0
-#endif
-#ifndef MAKHOS_SMART_TIME_V2
-#define MAKHOS_SMART_TIME_V2 0
 #endif
 #ifndef MAKHOS_SMP_FRONTIER_VOTE
 #define MAKHOS_SMP_FRONTIER_VOTE 0
@@ -1413,22 +1329,9 @@ static int tune_history_bonus = 32;     /* quiet history bonus per depth squared
 #define MAKHOS_NMP_TAINT_COOLDOWN 4
 #endif
 #define MAKHOS_ROOT_VERIFY_SLOTS 32U
-#ifndef MAKHOS_FAST_SEARCH_MOVEGEN
-#define MAKHOS_FAST_SEARCH_MOVEGEN 0
-#endif
-#ifndef MAKHOS_TT_PREFETCH
-#define MAKHOS_TT_PREFETCH 0
-#endif
-#ifndef MAKHOS_SPEEDPACK_V3
-#define MAKHOS_SPEEDPACK_V3 0
-#endif
-#ifndef MAKHOS_SPEEDPACK_V3B
-#define MAKHOS_SPEEDPACK_V3B 0
-#endif
 #ifndef MAKHOS_PERSISTENT_SMP_POOL
 #define MAKHOS_PERSISTENT_SMP_POOL 0
 #endif
-#if MAKHOS_SPEEDPACK_V3B
 #ifndef MAKHOS_USE_PEXT
 #if defined(__BMI2__)
 #define MAKHOS_USE_PEXT 1
@@ -1439,14 +1342,13 @@ static int tune_history_bonus = 32;     /* quiet history bonus per depth squared
 #if MAKHOS_USE_PEXT && !defined(__BMI2__)
 #error "MAKHOS_USE_PEXT=1 requires a BMI2 target (-mbmi2)"
 #endif
-#endif
 #if MAKHOS_PERSISTENT_SMP_POOL && !MAKHOS_NATIVE_LAZY_SMP
 #error "MAKHOS_PERSISTENT_SMP_POOL requires MAKHOS_NATIVE_LAZY_SMP"
 #endif
 #ifndef MAKHOS_NNUE_ALLOW_NON_AVX2
 #define MAKHOS_NNUE_ALLOW_NON_AVX2 0
 #endif
-#if MAKHOS_SPEEDPACK_V3 && (defined(__clang__) || defined(__GNUC__))
+#if (defined(__clang__) || defined(__GNUC__))
 #define MAKHOS_LIKELY(x)   __builtin_expect(!!(x), 1)
 #define MAKHOS_UNLIKELY(x) __builtin_expect(!!(x), 0)
 #define MAKHOS_COLD        __attribute__((cold))
@@ -1459,7 +1361,6 @@ static int tune_history_bonus = 32;     /* quiet history bonus per depth squared
 #define MAKHOS_NOINLINE
 #define MAKHOS_RESTRICT
 #endif
-#if MAKHOS_SPEEDPACK_V3 || MAKHOS_PERSISTENT_SMP_POOL
 static void *makhos_aligned_calloc64(size_t count, size_t elem_size) {
     if (elem_size != 0U && count > SIZE_MAX / elem_size) return NULL;
     size_t bytes = count * elem_size;
@@ -1485,18 +1386,11 @@ static void makhos_aligned_free64(void *ptr) {
     free(ptr);
 #endif
 }
-#endif
-#if MAKHOS_FAST_SEARCH_MOVEGEN && (!MAKHOS_QSEARCH_CAPTURE_ONLY || !MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY || !MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY)
-#error "MAKHOS_FAST_SEARCH_MOVEGEN requires QsearchFast geometry flags"
-#endif
 #ifndef MAKHOS_IIR_CENSUS
 #define MAKHOS_IIR_CENSUS 0
 #endif
 #ifndef MAKHOS_REPETITION_CENSUS
 #define MAKHOS_REPETITION_CENSUS 0
-#endif
-#ifndef MAKHOS_LMR_SECOND_REDUCTION
-#define MAKHOS_LMR_SECOND_REDUCTION 1
 #endif
 #ifndef MAKHOS_LMR_LOG
 #define MAKHOS_LMR_LOG 0
@@ -1531,9 +1425,6 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_TT_CLUSTER16
 #define MAKHOS_TT_CLUSTER16 0
 #endif
-#ifndef MAKHOS_NULL_MOVE
-#define MAKHOS_NULL_MOVE 1
-#endif
 #ifndef MAKHOS_NULL_EVAL_GUARD
 #define MAKHOS_NULL_EVAL_GUARD 0
 #endif
@@ -1546,7 +1437,7 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_LOCKLESS_TT
 #define MAKHOS_LOCKLESS_TT 0
 #endif
-#if MAKHOS_LOCKLESS_TT && (!MAKHOS_SHARED_TT || !MAKHOS_COMPACT_TT)
+#if MAKHOS_LOCKLESS_TT && !MAKHOS_SHARED_TT
 #error "MAKHOS_LOCKLESS_TT publishes the shared compact/cluster TT entry"
 #endif
 #ifndef MAKHOS_ENDGAME_KING_VALUE
@@ -1554,27 +1445,6 @@ static void makhos_aligned_free64(void *ptr) {
 #endif
 #ifndef MAKHOS_ENDGAME_KING_EDGE
 #define MAKHOS_ENDGAME_KING_EDGE -12
-#endif
-#ifndef MAKHOS_QSEARCH_CAPTURE_ONLY
-#define MAKHOS_QSEARCH_CAPTURE_ONLY 0
-#endif
-#ifndef MAKHOS_FAST_QUIET_MOBILITY
-#define MAKHOS_FAST_QUIET_MOBILITY 0
-#endif
-#ifndef MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
-#define MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY 0
-#endif
-#ifndef MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY
-#define MAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY 0
-#endif
-#ifndef MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS
-#define MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS 0
-#endif
-#ifndef MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY
-#define MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY 0
-#endif
-#ifndef MAKHOS_QSEARCH_SINGLE_MOVE_FASTPATH
-#define MAKHOS_QSEARCH_SINGLE_MOVE_FASTPATH 1
 #endif
 #ifndef MAKHOS_STRICT_SEARCH_POSITION_KEY
 #define MAKHOS_STRICT_SEARCH_POSITION_KEY 0
@@ -1631,9 +1501,6 @@ static void makhos_aligned_free64(void *ptr) {
 #define MAKHOS_RFP_NO_PROGRESS_MARGIN 16
 #endif
 #endif
-#ifndef MAKHOS_EXPERIMENTAL_SEARCH_APIS
-#define MAKHOS_EXPERIMENTAL_SEARCH_APIS 1
-#endif
 #ifndef MAKHOS_ITERATIVE_SESSION
 #define MAKHOS_ITERATIVE_SESSION 0
 #endif
@@ -1667,9 +1534,6 @@ typedef int32_t (*NativeSearchTBProbe)(
 #endif
 #if MAKHOS_REVERSE_FUTILITY && MAKHOS_RFP_CENSUS
 #error "MAKHOS_RFP_CENSUS measures the unpruned search"
-#endif
-#if (MAKHOS_REVERSE_FUTILITY || MAKHOS_RFP_CENSUS) && !MAKHOS_EARLY_TT_CUTOFF
-#error "reverse futility guards use native_has_capture()"
 #endif
 
 #if MAKHOS_LMR_LOG
@@ -1776,7 +1640,7 @@ typedef union {
     _Atomic uint64_t atomic_words[NATIVE_TT_WORDS];
 #endif
 } NativeTTEntry;
-#elif MAKHOS_COMPACT_TT
+#else
 #define NATIVE_TT_WORDS 5
 typedef union {
     struct {
@@ -1792,22 +1656,13 @@ typedef union {
     _Atomic uint64_t atomic_words[NATIVE_TT_WORDS];
 #endif
 } NativeTTEntry;
-#else
-typedef struct {
-    uint64_t key;
-    int32_t score;
-    int16_t depth;
-    uint8_t flag;
-    uint8_t generation;
-    Move best_move;
-} NativeTTEntry;
 #endif
 
 /* The striped-lock shared TT; the lockless one has no locks and keeps the
  * generation in each search context, exactly like a private TT. */
 
 #if MAKHOS_SHARED_TT
-#if MAKHOS_SPEEDPACK_V3 && MAKHOS_NMP_TAINT_VERIFY
+#if MAKHOS_NMP_TAINT_VERIFY
 typedef struct {
     _Alignas(64) _Atomic uint64_t key;
     _Atomic uint64_t val;
@@ -1815,23 +1670,12 @@ typedef struct {
 } NativeRootVerifySlot;
 #endif
 typedef struct {
-#if MAKHOS_SPEEDPACK_V3
     _Alignas(64) NativeTTEntry *entries;
     size_t count;
     atomic_uint references;
     bool large_pages;
 #if MAKHOS_NMP_TAINT_VERIFY
     _Alignas(64) NativeRootVerifySlot root_verify[MAKHOS_ROOT_VERIFY_SLOTS];
-#endif
-#else
-    NativeTTEntry *entries;
-    size_t count;
-    atomic_uint references;
-#if MAKHOS_NMP_TAINT_VERIFY
-    _Atomic uint64_t root_verify_key[MAKHOS_ROOT_VERIFY_SLOTS];
-    _Atomic uint64_t root_verify_val[MAKHOS_ROOT_VERIFY_SLOTS];
-    _Atomic uint64_t root_verify_claim[MAKHOS_ROOT_VERIFY_SLOTS];
-#endif
 #endif
 } NativeSharedTT;
 #endif
@@ -1930,20 +1774,16 @@ typedef struct {
 #endif
 
 
-#if MAKHOS_COMPACT_PV
 /*
  * PV lines never need Move.next.  MakhosPackedMove keeps the path bytes in a
  * directly copyable form, avoiding the bit-packing cost that is worthwhile in
  * the much larger TT but repeatably slowed the hot PV update path.
  */
 typedef MakhosPackedMove NativePVMove;
-#else
-typedef Move NativePVMove;
-#endif
 
 #if MAKHOS_TT_CLUSTER16
 _Static_assert(sizeof(NativeTTEntry) == 16, "TT16 cluster entry must be 16 bytes");
-#elif MAKHOS_COMPACT_TT
+#else
 _Static_assert(sizeof(NativeTTEntry) == 40, "TT entry layout drifted");
 #endif
 
@@ -1952,13 +1792,9 @@ typedef struct NativeLazySmpControl NativeLazySmpControl;
 #endif
 
 typedef struct {
-#if MAKHOS_SPEEDPACK_V3
     _Alignas(64) NativeTTEntry *tt;
-#else
-    NativeTTEntry *tt;
-#endif
     size_t tt_count;
-#if MAKHOS_SPEEDPACK_V3 && !MAKHOS_SHARED_TT
+#if !MAKHOS_SHARED_TT
     bool tt_is_large_pages;
 #endif
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -1970,11 +1806,9 @@ typedef struct {
 #endif
     MoveList *workspace[MAKHOS_SEARCH_MAX_PLY];
     size_t workspace_count;
-#if MAKHOS_SPEEDPACK_V3B
     Move *move_arena;
     uint32_t move_arena_top;
     uint64_t *order_keys_overflow;
-#endif
     uint64_t nodes;
 #if MAKHOS_SEARCH_TELEMETRY
     MakhosSearchTelemetry telemetry;
@@ -1990,14 +1824,10 @@ typedef struct {
 #endif
     double start;
     double deadline;
-#if MAKHOS_SPEEDPACK_V3B
     int64_t deadline_ticks;
-#endif
     bool has_deadline;
-#if MAKHOS_SMART_TIME
     int pending_soft_time_ms;
     double soft_time_sec;
-#endif
     bool stopped;
     bool allocation_failed;
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -2020,19 +1850,13 @@ typedef struct {
     NativeHistoryLookupEntry *history_lookup;
     size_t history_lookup_capacity;
     bool history_lookup_ready;
-#if MAKHOS_SPEEDPACK_V3B
     MakhosHistoryEntry *filtered_history;
     uint32_t filtered_history_count;
     size_t filtered_history_capacity;
     bool filtered_history_ready;
     bool has_sub_root_history;
-#endif
     Position line[MAKHOS_SEARCH_MAX_PLY + 1];
-#if MAKHOS_COMPACT_KILLERS
     MakhosPackedMove killers[MAKHOS_SEARCH_MAX_PLY][2];
-#else
-    Move killers[MAKHOS_SEARCH_MAX_PLY][2];
-#endif
     uint8_t killer_count[MAKHOS_SEARCH_MAX_PLY];
     int32_t history[3][32][32];
     uint64_t cached_root_key;
@@ -2053,7 +1877,6 @@ typedef struct {
     uint32_t session_history_count;
     size_t session_history_capacity;
 #endif
-#if MAKHOS_SPEEDPACK_V3
     uint8_t pv_length[MAKHOS_SEARCH_MAX_PLY];
     uint8_t repetition_dependent[MAKHOS_SEARCH_MAX_PLY];
 #if MAKHOS_SEARCH_TB_DRAW
@@ -2068,7 +1891,7 @@ typedef struct {
 #endif
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
     uint8_t nnue_valid[MAKHOS_SEARCH_MAX_PLY + 1];
-#if MAKHOS_SPEEDPACK_V3B && MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_FAST_AVX2
     uint8_t nnue_slot[MAKHOS_SEARCH_MAX_PLY + 1];
 #endif
     uint64_t nnue_refreshes;
@@ -2086,34 +1909,7 @@ typedef struct {
 #endif
     /* Cold bulk arrays placed after hot search + NNUE state. */
     NativePVMove pv[MAKHOS_SEARCH_MAX_PLY][MAKHOS_SEARCH_MAX_PLY];
-#if MAKHOS_PRECOMPUTED_ORDERING
     int32_t order_scores[MAX_MOVES];
-#endif
-#else
-    NativePVMove pv[MAKHOS_SEARCH_MAX_PLY][MAKHOS_SEARCH_MAX_PLY];
-    uint8_t pv_length[MAKHOS_SEARCH_MAX_PLY];
-    uint8_t repetition_dependent[MAKHOS_SEARCH_MAX_PLY];
-#if MAKHOS_PRECOMPUTED_ORDERING
-    int32_t order_scores[MAX_MOVES];
-#endif
-#if MAKHOS_NNUE_SEARCH_CANDIDATE
-    MakhosNnueAccumulator nnue_stack[MAKHOS_SEARCH_MAX_PLY + 1];
-    uint8_t nnue_valid[MAKHOS_SEARCH_MAX_PLY + 1];
-    uint64_t nnue_refreshes;
-    uint64_t nnue_updates;
-    uint64_t nnue_evaluations;
-#endif
-#if MAKHOS_SEARCH_TB_DRAW
-    const MakhosTBSet *tb_set;
-    NativeSearchTBProbe tb_probe;
-    uint32_t tb_no_progress_plies;
-    uint32_t tb_max_pieces;
-    uint64_t tb_probes;
-    uint64_t tb_draw_cutoffs;
-    uint64_t tb_errors;
-    uint64_t tb_decisive_cutoffs;
-#endif
-#endif
 } NativeSearchContext;
 
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
@@ -2169,7 +1965,6 @@ static inline uint16_t u3_black_cat(Position position, int square) {
     return (uint16_t)(is_red | is_king);
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static const uint8_t U3_CLK_BUCKET[80] = {
     0U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U,
     2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U,
@@ -2333,7 +2128,6 @@ static inline void u3_compute_dual_delta(
     *rc_out = rc;
     *ac_out = ac;
 }
-#endif
 
 static inline uint32_t u3_pop_lsb64(uint64_t *mask) {
     uint32_t bit = (uint32_t)__builtin_ctzll(*mask);
@@ -2450,14 +2244,10 @@ static bool native_nnue_features(
     return true;
 }
 
-#if MAKHOS_SPEEDPACK_V3 || MAKHOS_NNUE_ALLOW_NON_AVX2 || defined(MAKHOS_ISA_TIER) || defined(__AVX2__)
 #define MAKHOS_NNUE_HOST_READY() native_nnue_isa_host_supported()
-#else
-#define MAKHOS_NNUE_HOST_READY() avx2_supported_cached()
-#endif
 
 static void native_nnue_initialize_stack(NativeSearchContext *context) {
-#if MAKHOS_SPEEDPACK_V3 && MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_FAST_AVX2
     (void)context;
 #else
     for (size_t ply = 0U; ply <= MAKHOS_SEARCH_MAX_PLY; ++ply) {
@@ -2474,7 +2264,7 @@ static bool native_nnue_refresh_root(
     uint16_t black[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
-#if MAKHOS_SPEEDPACK_V3 && MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_FAST_AVX2
     MakhosNnueAccumulator root_acc;
     memset(&root_acc, 0, sizeof(root_acc));
     root_acc.magic = INCREMENTAL_ACCUMULATOR_MAGIC;
@@ -2524,7 +2314,7 @@ static bool native_nnue_refresh_root(
 #endif
     memset(context->nnue_valid, 0, sizeof(context->nnue_valid));
     context->nnue_valid[0] = 1U;
-#if MAKHOS_SPEEDPACK_V3B && MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_FAST_AVX2
     context->nnue_slot[0] = 0U;
 #endif
     ++context->nnue_refreshes;
@@ -2633,10 +2423,8 @@ static bool native_nnue_materialize_child(
         return false;
     }
     if (MAKHOS_UNLIKELY(child.reversible_plies >= 80)) {
-#if MAKHOS_SPEEDPACK_V3 && MAKHOS_NNUE_FAST_AVX2
-#if MAKHOS_SPEEDPACK_V3B
+#if MAKHOS_NNUE_FAST_AVX2
         context->nnue_slot[child_ply] = (uint8_t)child_ply;
-#endif
         memset(context->nnue_sums[child_ply], 0, sizeof(context->nnue_sums[child_ply]));
 #if MAKHOS_NNUE_U2
         memset(context->nnue_psqt[child_ply], 0, sizeof(context->nnue_psqt[child_ply]));
@@ -2650,31 +2438,16 @@ static bool native_nnue_materialize_child(
         return true;
     }
 #if MAKHOS_NNUE_FAST_AVX2
-#if MAKHOS_SPEEDPACK_V3
-#if MAKHOS_SPEEDPACK_V3B
     const uint8_t parent_slot = context->nnue_slot[child_ply - 1];
     const int16_t *parent_sums_r = context->nnue_sums[parent_slot][0];
     const int16_t *parent_sums_b = context->nnue_sums[parent_slot][1];
-#else
-    const int16_t *parent_sums_r = context->nnue_sums[child_ply - 1][0];
-    const int16_t *parent_sums_b = context->nnue_sums[child_ply - 1][1];
-#endif
     int16_t *child_sums_r = context->nnue_sums[child_ply][0];
     int16_t *child_sums_b = context->nnue_sums[child_ply][1];
 #if MAKHOS_NNUE_U2
-#if MAKHOS_SPEEDPACK_V3B
     const int32_t *parent_psqt_r = context->nnue_psqt[parent_slot][0];
     const int32_t *parent_psqt_b = context->nnue_psqt[parent_slot][1];
-#else
-    const int32_t *parent_psqt_r = context->nnue_psqt[child_ply - 1][0];
-    const int32_t *parent_psqt_b = context->nnue_psqt[child_ply - 1][1];
-#endif
     int32_t *child_psqt_r = context->nnue_psqt[child_ply][0];
     int32_t *child_psqt_b = context->nnue_psqt[child_ply][1];
-#endif
-#else
-    const MakhosNnueAccumulator *parent_acc = &context->nnue_stack[child_ply - 1];
-    MakhosNnueAccumulator *child_acc = &context->nnue_stack[child_ply];
 #endif
     Position parent = context->line[child_ply - 1];
 #if MAKHOS_NNUE_U3
@@ -2690,7 +2463,6 @@ static bool native_nnue_materialize_child(
     uint16_t add_b[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t rc = 0U;
     uint32_t ac = 0U;
-#if MAKHOS_SPEEDPACK_V3B
     uint32_t child_occ = 0U;
     u3_compute_dual_delta(
         &context->line[child_ply - 1],
@@ -2705,80 +2477,6 @@ static bool native_nnue_materialize_child(
         ++context->nnue_updates;
         return true;
     }
-#else
-    uint32_t parent_occ = parent.red | parent.black;
-    uint32_t child_occ = child.red | child.black;
-    uint32_t changed =
-        (parent.red ^ child.red) |
-        (parent.black ^ child.black) |
-        (parent.kings ^ child.kings);
-    uint64_t touched_edges = 0U;
-    while (changed != 0U) {
-        int sq = pop_lsb(&changed);
-        uint32_t bit = UINT32_C(1) << sq;
-        touched_edges |= U3_SQ_EDGE_MASK[sq];
-        if ((parent_occ & bit) != 0U) {
-            uint16_t bc = u3_black_cat(parent, sq);
-            rem_b[rc] = (uint16_t)(bc * 32U + (uint16_t)sq);
-            rem_r[rc] = (uint16_t)((bc ^ 2U) * 32U + (uint16_t)(31 - sq));
-            ++rc;
-        }
-        if ((child_occ & bit) != 0U) {
-            uint16_t bc = u3_black_cat(child, sq);
-            add_b[ac] = (uint16_t)(bc * 32U + (uint16_t)sq);
-            add_r[ac] = (uint16_t)((bc ^ 2U) * 32U + (uint16_t)(31 - sq));
-            ++ac;
-        }
-    }
-    uint16_t parent_bucket = parent.reversible_plies == 0
-        ? 0U
-        : (uint16_t)(1U + parent.reversible_plies / 10U);
-    uint16_t child_bucket = child.reversible_plies == 0
-        ? 0U
-        : (uint16_t)(1U + child.reversible_plies / 10U);
-    if (parent_bucket != child_bucket) {
-        uint16_t rclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
-        uint16_t aclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
-        rem_b[rc] = rclk;
-        rem_r[rc] = rclk;
-        ++rc;
-        add_b[ac] = aclk;
-        add_r[ac] = aclk;
-        ++ac;
-    }
-    while (touched_edges != 0U) {
-        uint32_t e = u3_pop_lsb64(&touched_edges);
-        int pa = (int)U3_PAIR_A[e];
-        int pb = (int)U3_PAIR_B[e];
-        uint32_t ba = UINT32_C(1) << pa;
-        uint32_t bb = UINT32_C(1) << pb;
-        bool had_old = ((parent_occ & ba) != 0U) && ((parent_occ & bb) != 0U);
-        bool has_new = ((child_occ & ba) != 0U) && ((child_occ & bb) != 0U);
-        uint16_t oca = 0U, ocb = 0U, nca = 0U, ncb = 0U;
-        if (had_old) {
-            oca = u3_black_cat(parent, pa);
-            ocb = u3_black_cat(parent, pb);
-        }
-        if (has_new) {
-            nca = u3_black_cat(child, pa);
-            ncb = u3_black_cat(child, pb);
-        }
-        if (had_old && has_new && oca == nca && ocb == ncb) continue;
-        uint32_t b_base = MAKHOS_NNUE_PAIR_OFFSET + e * 16U;
-        uint32_t r_base = MAKHOS_NNUE_PAIR_OFFSET + (48U - e) * 16U;
-        if (had_old) {
-            rem_b[rc] = (uint16_t)(b_base + oca * 4U + ocb);
-            rem_r[rc] = (uint16_t)(r_base + (ocb ^ 2U) * 4U + (oca ^ 2U));
-            ++rc;
-        }
-        if (has_new) {
-            add_b[ac] = (uint16_t)(b_base + nca * 4U + ncb);
-            add_r[ac] = (uint16_t)(r_base + (ncb ^ 2U) * 4U + (nca ^ 2U));
-            ++ac;
-        }
-    }
-#endif
-#if MAKHOS_SPEEDPACK_V3
 #if defined(MAKHOS_HAS_NNUE_DUAL_UPDATE) && MAKHOS_HAS_NNUE_DUAL_UPDATE
     update_accumulator_dual_fast_avx2(
         &native_nnue_model->scalar,
@@ -2816,35 +2514,6 @@ static bool native_nnue_materialize_child(
     context->nnue_pc[child_ply][0] = child_pc;
     context->nnue_pc[child_ply][1] = child_pc;
 #else
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_acc->sums[0],
-        child_acc->sums[0],
-        rem_r, rc, add_r, ac);
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_acc->sums[1],
-        child_acc->sums[1],
-        rem_b, rc, add_b, ac);
-    for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-        int32_t psqt0 = parent_acc->psqt[0][b];
-        int32_t psqt1 = parent_acc->psqt[1][b];
-        for (uint32_t i = 0U; i < rc; ++i) {
-            psqt0 -= native_nnue_model->scalar.psqt_weights[rem_r[i]][b];
-            psqt1 -= native_nnue_model->scalar.psqt_weights[rem_b[i]][b];
-        }
-        for (uint32_t i = 0U; i < ac; ++i) {
-            psqt0 += native_nnue_model->scalar.psqt_weights[add_r[i]][b];
-            psqt1 += native_nnue_model->scalar.psqt_weights[add_b[i]][b];
-        }
-        child_acc->psqt[0][b] = psqt0;
-        child_acc->psqt[1][b] = psqt1;
-    }
-    uint8_t child_pc = (uint8_t)count_bits(child_occ);
-    child_acc->piece_count[0] = child_pc;
-    child_acc->piece_count[1] = child_pc;
-#endif
-#else
     uint16_t removed[MAKHOS_NNUE_MAX_ACTIVE];
     uint16_t added[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t removed_count;
@@ -2864,7 +2533,6 @@ static bool native_nnue_materialize_child(
         context->stopped = true;
         return false;
     }
-#if MAKHOS_SPEEDPACK_V3
     update_accumulator_sums_fast_avx2(
         &native_nnue_model->scalar,
         parent_sums_r,
@@ -2882,34 +2550,8 @@ static bool native_nnue_materialize_child(
             for (uint32_t i = 0U; i < added_count; ++i) psqt0 += native_nnue_model->scalar.psqt_weights[added[i]][b];
             child_psqt_r[b] = psqt0;
         }
-#if MAKHOS_SPEEDPACK_V3B
         context->nnue_pc[child_ply][0] = (uint8_t)((int)context->nnue_pc[parent_slot][0] + (int)added_count - (int)removed_count);
-#else
-        context->nnue_pc[child_ply][0] = (uint8_t)((int)context->nnue_pc[child_ply - 1][0] + (int)added_count - (int)removed_count);
-#endif
     }
-#endif
-#else
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_acc->sums[0],
-        child_acc->sums[0],
-        removed,
-        removed_count,
-        added,
-        added_count
-    );
-#if MAKHOS_NNUE_U2
-    {
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            int32_t psqt0 = parent_acc->psqt[0][b];
-            for (uint32_t i = 0U; i < removed_count; ++i) psqt0 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
-            for (uint32_t i = 0U; i < added_count; ++i) psqt0 += native_nnue_model->scalar.psqt_weights[added[i]][b];
-            child_acc->psqt[0][b] = psqt0;
-        }
-        child_acc->piece_count[0] = (uint8_t)((int)parent_acc->piece_count[0] + (int)added_count - (int)removed_count);
-    }
-#endif
 #endif
     if (
         !native_nnue_perspective_delta(
@@ -2926,7 +2568,6 @@ static bool native_nnue_materialize_child(
         context->stopped = true;
         return false;
     }
-#if MAKHOS_SPEEDPACK_V3
     update_accumulator_sums_fast_avx2(
         &native_nnue_model->scalar,
         parent_sums_b,
@@ -2944,43 +2585,11 @@ static bool native_nnue_materialize_child(
             for (uint32_t i = 0U; i < added_count; ++i) psqt1 += native_nnue_model->scalar.psqt_weights[added[i]][b];
             child_psqt_b[b] = psqt1;
         }
-#if MAKHOS_SPEEDPACK_V3B
         context->nnue_pc[child_ply][1] = (uint8_t)((int)context->nnue_pc[parent_slot][1] + (int)added_count - (int)removed_count);
-#else
-        context->nnue_pc[child_ply][1] = (uint8_t)((int)context->nnue_pc[child_ply - 1][1] + (int)added_count - (int)removed_count);
-#endif
-    }
-#endif
-#else
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_acc->sums[1],
-        child_acc->sums[1],
-        removed,
-        removed_count,
-        added,
-        added_count
-    );
-#if MAKHOS_NNUE_U2
-    {
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            int32_t psqt1 = parent_acc->psqt[1][b];
-            for (uint32_t i = 0U; i < removed_count; ++i) psqt1 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
-            for (uint32_t i = 0U; i < added_count; ++i) psqt1 += native_nnue_model->scalar.psqt_weights[added[i]][b];
-            child_acc->psqt[1][b] = psqt1;
-        }
-        child_acc->piece_count[1] = (uint8_t)((int)parent_acc->piece_count[1] + (int)added_count - (int)removed_count);
     }
 #endif
 #endif
-#endif
-#if !MAKHOS_SPEEDPACK_V3
-    child_acc->model_instance = parent_acc->model_instance;
-    child_acc->valid = 1U;
-#endif
-#if MAKHOS_SPEEDPACK_V3B
     context->nnue_slot[child_ply] = (uint8_t)child_ply;
-#endif
     context->nnue_valid[child_ply] = 1U;
     ++context->nnue_updates;
     return true;
@@ -3040,7 +2649,6 @@ static bool native_nnue_materialize_child(
 #endif
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static MAKHOS_NOINLINE bool native_nnue_ensure_accumulator_slow(
     NativeSearchContext *context,
     int ply
@@ -3079,30 +2687,6 @@ static inline bool native_nnue_ensure_accumulator(
     }
     return native_nnue_ensure_accumulator_slow(context, ply);
 }
-#else
-static bool native_nnue_ensure_accumulator(
-    NativeSearchContext *context,
-    int ply
-) {
-    if (ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY) {
-        set_error("NNUE accumulator ply is invalid");
-        context->allocation_failed = true;
-        context->stopped = true;
-        return false;
-    }
-    if (context->nnue_valid[ply]) return true;
-    if (
-        ply == 0 ||
-        !native_nnue_ensure_accumulator(context, ply - 1) ||
-        !native_nnue_materialize_child(context, context->line[ply], ply)
-    ) {
-        context->allocation_failed = true;
-        context->stopped = true;
-        return false;
-    }
-    return true;
-}
-#endif
 
 static bool native_nnue_prepare_child(
     NativeSearchContext *context,
@@ -3186,12 +2770,7 @@ static int native_nnue_evaluate(
     }
     const int first = perspective == RED ? 0 : 1;
     const int second = first ^ 1;
-#if MAKHOS_SPEEDPACK_V3
-#if MAKHOS_SPEEDPACK_V3B
     const uint8_t eval_slot = context->nnue_slot[ply];
-#else
-    const int eval_slot = ply;
-#endif
 #if MAKHOS_NNUE_U2
     const size_t bucket = u2_piece_bucket(context->nnue_pc[eval_slot][first]);
 #endif
@@ -3216,33 +2795,6 @@ static int native_nnue_evaluate(
         context->nnue_psqt[eval_slot][second][bucket]
 #endif
     );
-#endif
-#else
-#if MAKHOS_NNUE_U2
-    const size_t bucket = u2_piece_bucket(context->nnue_stack[ply].piece_count[first]);
-#endif
-#if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
-    output_sum = evaluate_accumulator_sums_sparse_avx2(
-        native_nnue_model,
-        context->nnue_stack[ply].sums[first],
-        context->nnue_stack[ply].sums[second],
-        bucket,
-        context->nnue_stack[ply].psqt[first][bucket],
-        context->nnue_stack[ply].psqt[second][bucket]
-    );
-#else
-    output_sum = evaluate_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        context->nnue_stack[ply].sums[first],
-        context->nnue_stack[ply].sums[second]
-#if MAKHOS_NNUE_U2
-        ,
-        bucket,
-        context->nnue_stack[ply].psqt[first][bucket],
-        context->nnue_stack[ply].psqt[second][bucket]
-#endif
-    );
-#endif
 #endif
 #else
     if (
@@ -3292,7 +2844,6 @@ static int native_nnue_evaluate(
     return native_nnue_score_from_sum(output_sum);
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static int native_nnue_evaluate_leaf_ptr(
     NativeSearchContext *context,
     const Position *position,
@@ -3416,7 +2967,6 @@ static int native_nnue_evaluate_leaf_ptr(
 #endif
 }
 #endif
-#endif
 
 
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -3427,9 +2977,7 @@ struct NativeLazySmpControl {
     atomic_bool stop;
 #endif
     double deadline;
-#if MAKHOS_SPEEDPACK_V3B
     int64_t deadline_ticks;
-#endif
     bool has_deadline;
 };
 #endif
@@ -3583,7 +3131,6 @@ static inline uint16_t encode_tt16_move(const Move *move) {
 }
 #endif
 
-#if MAKHOS_SPEEDPACK_V3
 #if defined(_WIN32)
 static INIT_ONCE makhos_lp_once = INIT_ONCE_STATIC_INIT;
 static size_t makhos_lp_min_bytes = 0U;
@@ -3716,7 +3263,6 @@ static void free_tt_large_or_aligned64(void *ptr, bool used_large_pages) {
     free(ptr);
 }
 #endif
-#endif
 
 #if MAKHOS_TT_CLUSTER16
 static void *alloc_tt_aligned64(size_t count, size_t elem_size) {
@@ -3844,7 +3390,7 @@ static void load_native_tt_entry(
 #endif
 
 static int native_count_bits(uint32_t bits) {
-#if MAKHOS_SPEEDPACK_V3 && (defined(__clang__) || defined(__GNUC__))
+#if (defined(__clang__) || defined(__GNUC__))
     return __builtin_popcount(bits);
 #elif defined(_MSC_VER)
     return (int)__popcnt(bits);
@@ -3861,7 +3407,6 @@ static bool same_search_position(Position left, Position right) {
         left.turn == right.turn;
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static inline bool same_search_position_ptr(const Position *left, const Position *right) {
     return
         left->red == right->red &&
@@ -3880,7 +3425,6 @@ static inline bool same_history_entry_ptr(
         entry->kings == position->kings &&
         entry->turn == position->turn;
 }
-#endif
 
 /* The clock rule is off for this search (MAKHOS_NO_PROGRESS_OFF). */
 static inline bool search_clock_off(const NativeSearchContext *context) {
@@ -3908,7 +3452,6 @@ static inline bool search_clock_horizon(
         position.reversible_plies >= MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON;
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static inline bool search_rules_draw_ptr(
     const NativeSearchContext *context,
     const Position *position
@@ -3924,7 +3467,6 @@ static inline bool search_clock_horizon_ptr(
         search_clock_off(context) &&
         position->reversible_plies >= MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON;
 }
-#endif
 
 static bool same_move(const Move *left, const Move *right) {
     return
@@ -3935,7 +3477,6 @@ static bool same_move(const Move *left, const Move *right) {
         memcmp(left->captured, right->captured, left->capture_count) == 0;
 }
 
-#if MAKHOS_COMPACT_KILLERS
 static bool same_packed_killer(
     const Move *move,
     const MakhosPackedMove *packed
@@ -3947,7 +3488,6 @@ static bool same_packed_killer(
         memcmp(move->path, packed->path, move->path_len) == 0 &&
         memcmp(move->captured, packed->captured, move->capture_count) == 0;
 }
-#endif
 
 static void compact_tt_move(NativeCompactMove *output, const Move *move) {
     memset(output, 0, sizeof(*output));
@@ -4041,7 +3581,6 @@ static void expand_compact_tt_move(
     }
 }
 
-#if MAKHOS_FAST_SEARCH_MOVEGEN || MAKHOS_SPEEDPACK_V3
 static const int8_t fast_search_king_rays[4][32][7] = {
     {
         {-1,-1,-1,-1,-1,-1,-1}, {-1,-1,-1,-1,-1,-1,-1}, {-1,-1,-1,-1,-1,-1,-1}, {-1,-1,-1,-1,-1,-1,-1},
@@ -4085,7 +3624,6 @@ static const int8_t fast_search_king_rays[4][32][7] = {
     }
 };
 
-#if MAKHOS_SPEEDPACK_V3B
 static const int8_t v3b_king_step1[4][32] = {
     {-1, -1, -1, -1, -1,  0,  1,  2,  4,  5,  6,  7, -1,  8,  9, 10, 12, 13, 14, 15, -1, 16, 17, 18, 20, 21, 22, 23, -1, 24, 25, 26},
     {-1, -1, -1, -1,  0,  1,  2,  3,  5,  6,  7, -1,  8,  9, 10, 11, 13, 14, 15, -1, 16, 17, 18, 19, 21, 22, 23, -1, 24, 25, 26, 27},
@@ -4813,127 +4351,14 @@ static bool v3b_generate_moves_arena(
     *out_count = count;
     return true;
 }
-#else
-static inline bool fast_has_capture_bitboard(Position position) {
-    uint32_t own = pieces_for(position, position.turn);
-    uint32_t enemy = pieces_for(position, other(position.turn));
-    uint32_t occ = position.red | position.black;
-    uint32_t empty = ~occ;
-    uint32_t men = own & ~position.kings;
-    if (men != 0U) {
-        if (position.turn == RED) {
-            uint32_t dl = (((men & UINT32_C(0x0f0f0f0f)) << 4) | ((men & UINT32_C(0x00e0e0e0)) << 3)) & enemy;
-            if (((((dl & UINT32_C(0x0f0f0f0f)) << 4) | ((dl & UINT32_C(0x00e0e0e0)) << 3)) & empty) != 0U) return true;
-            uint32_t dr = (((men & UINT32_C(0x07070707)) << 5) | ((men & UINT32_C(0x00f0f0f0)) << 4)) & enemy;
-            if (((((dr & UINT32_C(0x07070707)) << 5) | ((dr & UINT32_C(0x00f0f0f0)) << 4)) & empty) != 0U) return true;
-        } else {
-            uint32_t ul = (((men & UINT32_C(0x0f0f0f00)) >> 4) | ((men & UINT32_C(0xe0e0e0e0)) >> 5)) & enemy;
-            if (((((ul & UINT32_C(0x0f0f0f00)) >> 4) | ((ul & UINT32_C(0xe0e0e0e0)) >> 5)) & empty) != 0U) return true;
-            uint32_t ur = (((men & UINT32_C(0x07070700)) >> 3) | ((men & UINT32_C(0xf0f0f0f0)) >> 4)) & enemy;
-            if (((((ur & UINT32_C(0x07070700)) >> 3) | ((ur & UINT32_C(0xf0f0f0f0)) >> 4)) & empty) != 0U) return true;
-        }
-    }
-    uint32_t kings = own & position.kings;
-    while (kings != 0U) {
-        int square = pop_lsb(&kings);
-        for (int d = 0; d < 4; ++d) {
-            for (int step = 0; step < 7; ++step) {
-                int target = fast_search_king_rays[d][square][step];
-                if (target < 0) break;
-                uint32_t tbit = bit_at(target);
-                if ((occ & tbit) == 0U) continue;
-                if ((enemy & tbit) != 0U && step < 6) {
-                    int landing = fast_search_king_rays[d][square][step + 1];
-                    if (landing >= 0 && (occ & bit_at(landing)) == 0U) return true;
-                }
-                break;
-            }
-        }
-    }
-    return false;
-}
 
-static inline bool fast_has_quiet_move_bitboard(Position position) {
-    uint32_t own = pieces_for(position, position.turn);
-    uint32_t empty = ~(position.red | position.black);
-    uint32_t kings = own & position.kings;
-    uint32_t red_movers = position.turn == RED ? own : kings;
-    uint32_t black_movers = position.turn == BLACK ? own : kings;
-    uint32_t targets = 0U;
-    if (red_movers != 0U) {
-        targets |= ((red_movers & UINT32_C(0x0f0f0f0f)) << 4) |
-                   ((red_movers & UINT32_C(0x00e0e0e0)) << 3) |
-                   ((red_movers & UINT32_C(0x07070707)) << 5) |
-                   ((red_movers & UINT32_C(0x00f0f0f0)) << 4);
-    }
-    if (black_movers != 0U) {
-        targets |= ((black_movers & UINT32_C(0x0f0f0f00)) >> 4) |
-                   ((black_movers & UINT32_C(0xe0e0e0e0)) >> 5) |
-                   ((black_movers & UINT32_C(0x07070700)) >> 3) |
-                   ((black_movers & UINT32_C(0xf0f0f0f0)) >> 4);
-    }
-    return (targets & empty) != 0U;
-}
-#endif
-#endif
-
-#if MAKHOS_FAST_SEARCH_MOVEGEN
 static bool generate_moves_fast(Position position, MoveList *MAKHOS_RESTRICT output) {
-#if MAKHOS_SPEEDPACK_V3B
     if (fast_has_capture_bitboard_ptr(&position)) {
         return v3b_generate_captures_buf(&position, output->moves, &output->count, MAX_MOVES);
     }
     output->count = 0;
     return v3b_generate_quiet_buf(&position, output->moves, &output->count, MAX_MOVES, UINT32_MAX);
-#else
-    if (fast_has_capture_bitboard(position)) {
-        return generate_capture_moves(position, output);
-    }
-    output->count = 0;
-    uint32_t occ = position.red | position.black;
-    uint32_t remaining = pieces_for(position, position.turn);
-    uint8_t player = position.turn;
-    while (remaining != 0U) {
-        int square = pop_lsb(&remaining);
-        bool king = (position.kings & bit_at(square)) != 0U;
-        int begin = king ? 0 : (player == RED ? 2 : 0);
-        int end = king ? 4 : (player == RED ? 4 : 2);
-        for (int d = begin; d < end; ++d) {
-            if (!king) {
-                int landing = fast_search_king_rays[d][square][0];
-                if (landing < 0 || (occ & bit_at(landing)) != 0U) continue;
-                bool promotes = player == RED ? landing >= 28 : landing < 4;
-                if (MAKHOS_UNLIKELY(output->count >= MAX_MOVES)) {
-                    return false;
-                }
-                Move *m = &output->moves[output->count++];
-                memset(m, 0, sizeof(*m));
-                m->path[0] = (uint8_t)square;
-                m->path[1] = (uint8_t)landing;
-                m->path_len = 2;
-                m->promotes = promotes ? 1 : 0;
-                m->next = quiet_move(position, player, square, landing, false, promotes);
-            } else {
-                for (int step = 0; step < 7; ++step) {
-                    int landing = fast_search_king_rays[d][square][step];
-                    if (landing < 0 || (occ & bit_at(landing)) != 0U) break;
-                    if (MAKHOS_UNLIKELY(output->count >= MAX_MOVES)) {
-                        return false;
-                    }
-                    Move *m = &output->moves[output->count++];
-                    memset(m, 0, sizeof(*m));
-                    m->path[0] = (uint8_t)square;
-                    m->path[1] = (uint8_t)landing;
-                    m->path_len = 2;
-                    m->next = quiet_move(position, player, square, landing, true, false);
-                }
-            }
-        }
-    }
-    return true;
-#endif
 }
-#endif
 
 static bool generate_search_moves(
     NativeSearchContext *context,
@@ -4950,11 +4375,7 @@ static bool generate_search_moves(
         }
         ++context->workspace_count;
     }
-#if MAKHOS_FAST_SEARCH_MOVEGEN
     bool generated_ok = generate_moves_fast(position, context->workspace[ply]);
-#else
-    bool generated_ok = generate_moves_checked(position, context->workspace[ply]);
-#endif
     if (MAKHOS_UNLIKELY(!generated_ok)) {
         context->allocation_failed = true;
         context->stopped = true;
@@ -4968,7 +4389,6 @@ static bool generate_search_moves(
     return true;
 }
 
-#if MAKHOS_EARLY_TT_CUTOFF
 /*
  * Determine terminality without materializing every legal move.  A first
  * capture is enough: every capture removes a piece, so its mandatory sequence
@@ -5039,7 +4459,6 @@ static bool native_has_capture(Position position) {
     return false;
 }
 
-#if MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY && MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
 /* Qsearch calls capture existence at every captureless leaf.  Preserve the
  * coordinate reference helper above for normal-search terminality; this
  * scoped version replaces only the man coordinate conversion with the same
@@ -5120,41 +4539,9 @@ static bool qsearch_has_capture_fast_man_geometry(Position position) {
 
     return false;
 }
-#endif
 
 static bool native_has_legal_move(Position position) {
-#if MAKHOS_FAST_SEARCH_MOVEGEN
     return fast_has_quiet_move_bitboard(position) || fast_has_capture_bitboard(position);
-#else
-    if (native_has_capture(position)) return true;
-    static const int directions[4][2] = {
-        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
-    };
-    uint32_t own = pieces_for(position, position.turn);
-    uint32_t occupancy = occupied(position);
-    uint32_t remaining = own;
-
-    remaining = own;
-    while (remaining != 0) {
-        int square = pop_lsb(&remaining);
-        bool king = (position.kings & bit_at(square)) != 0;
-        int row;
-        int col;
-        index_to_coord(square, &row, &col);
-        int begin = king ? 0 : (position.turn == RED ? 2 : 0);
-        int end = king ? 4 : (position.turn == RED ? 4 : 2);
-        for (int direction_index = begin; direction_index < end; ++direction_index) {
-            int landing = coord_to_index(
-                row + directions[direction_index][0],
-                col + directions[direction_index][1]
-            );
-            if (landing >= 0 && (occupancy & bit_at(landing)) == 0) {
-                return true;
-            }
-        }
-    }
-    return false;
-#endif
 }
 
 /* Qsearch's capture-only path has already proved that no capture exists.
@@ -5163,85 +4550,8 @@ static bool native_has_legal_move(Position position) {
  * generator.  This helper is intentionally search-only and does not replace
  * the authoritative full move generator. */
 static bool native_has_quiet_move(Position position) {
-#if MAKHOS_FAST_SEARCH_MOVEGEN
     return fast_has_quiet_move_bitboard(position);
-#elif MAKHOS_FAST_QUIET_MOBILITY
-    static const uint32_t red_targets[32] = {
-        UINT32_C(0x00000030), UINT32_C(0x00000060), UINT32_C(0x000000c0), UINT32_C(0x00000080),
-        UINT32_C(0x00000100), UINT32_C(0x00000300), UINT32_C(0x00000600), UINT32_C(0x00000c00),
-        UINT32_C(0x00003000), UINT32_C(0x00006000), UINT32_C(0x0000c000), UINT32_C(0x00008000),
-        UINT32_C(0x00010000), UINT32_C(0x00030000), UINT32_C(0x00060000), UINT32_C(0x000c0000),
-        UINT32_C(0x00300000), UINT32_C(0x00600000), UINT32_C(0x00c00000), UINT32_C(0x00800000),
-        UINT32_C(0x01000000), UINT32_C(0x03000000), UINT32_C(0x06000000), UINT32_C(0x0c000000),
-        UINT32_C(0x30000000), UINT32_C(0x60000000), UINT32_C(0xc0000000), UINT32_C(0x80000000),
-        UINT32_C(0x00000000), UINT32_C(0x00000000), UINT32_C(0x00000000), UINT32_C(0x00000000)
-    };
-    static const uint32_t black_targets[32] = {
-        UINT32_C(0x00000000), UINT32_C(0x00000000), UINT32_C(0x00000000), UINT32_C(0x00000000),
-        UINT32_C(0x00000001), UINT32_C(0x00000003), UINT32_C(0x00000006), UINT32_C(0x0000000c),
-        UINT32_C(0x00000030), UINT32_C(0x00000060), UINT32_C(0x000000c0), UINT32_C(0x00000080),
-        UINT32_C(0x00000100), UINT32_C(0x00000300), UINT32_C(0x00000600), UINT32_C(0x00000c00),
-        UINT32_C(0x00003000), UINT32_C(0x00006000), UINT32_C(0x0000c000), UINT32_C(0x00008000),
-        UINT32_C(0x00010000), UINT32_C(0x00030000), UINT32_C(0x00060000), UINT32_C(0x000c0000),
-        UINT32_C(0x00300000), UINT32_C(0x00600000), UINT32_C(0x00c00000), UINT32_C(0x00800000),
-        UINT32_C(0x01000000), UINT32_C(0x03000000), UINT32_C(0x06000000), UINT32_C(0x0c000000)
-    };
-    static const uint32_t king_targets[32] = {
-        UINT32_C(0x00000030), UINT32_C(0x00000060), UINT32_C(0x000000c0), UINT32_C(0x00000080),
-        UINT32_C(0x00000101), UINT32_C(0x00000303), UINT32_C(0x00000606), UINT32_C(0x00000c0c),
-        UINT32_C(0x00003030), UINT32_C(0x00006060), UINT32_C(0x0000c0c0), UINT32_C(0x00008080),
-        UINT32_C(0x00010100), UINT32_C(0x00030300), UINT32_C(0x00060600), UINT32_C(0x000c0c00),
-        UINT32_C(0x00303000), UINT32_C(0x00606000), UINT32_C(0x00c0c000), UINT32_C(0x00808000),
-        UINT32_C(0x01010000), UINT32_C(0x03030000), UINT32_C(0x06060000), UINT32_C(0x0c0c0000),
-        UINT32_C(0x30300000), UINT32_C(0x60600000), UINT32_C(0xc0c00000), UINT32_C(0x80800000),
-        UINT32_C(0x01000000), UINT32_C(0x03000000), UINT32_C(0x06000000), UINT32_C(0x0c000000)
-    };
-    uint32_t own = pieces_for(position, position.turn);
-    uint32_t occupancy = occupied(position);
-    uint32_t remaining = own & ~position.kings;
-    const uint32_t *man_targets = position.turn == RED
-        ? red_targets
-        : black_targets;
-    while (remaining != 0) {
-        int square = pop_lsb(&remaining);
-        if ((man_targets[square] & ~occupancy) != 0) return true;
-    }
-    remaining = own & position.kings;
-    while (remaining != 0) {
-        int square = pop_lsb(&remaining);
-        if ((king_targets[square] & ~occupancy) != 0) return true;
-    }
-    return false;
-#else
-    static const int directions[4][2] = {
-        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
-    };
-    uint32_t own = pieces_for(position, position.turn);
-    uint32_t occupancy = occupied(position);
-    uint32_t remaining = own;
-
-    while (remaining != 0) {
-        int square = pop_lsb(&remaining);
-        bool king = (position.kings & bit_at(square)) != 0;
-        int row;
-        int col;
-        index_to_coord(square, &row, &col);
-        int begin = king ? 0 : (position.turn == RED ? 2 : 0);
-        int end = king ? 4 : (position.turn == RED ? 4 : 2);
-        for (int direction_index = begin; direction_index < end; ++direction_index) {
-            int landing = coord_to_index(
-                row + directions[direction_index][0],
-                col + directions[direction_index][1]
-            );
-            if (landing >= 0 && (occupancy & bit_at(landing)) == 0) {
-                return true;
-            }
-        }
-    }
-    return false;
-#endif
 }
-#endif
 
 static void pack_move(MakhosPackedMove *output, const Move *move) {
     memset(output, 0, sizeof(*output));
@@ -5253,26 +4563,14 @@ static void pack_move(MakhosPackedMove *output, const Move *move) {
 }
 
 static void store_native_pv_move(NativePVMove *output, const Move *move) {
-#if MAKHOS_COMPACT_PV
-#if MAKHOS_SPEEDPACK_V3B
     pack_move(output, move);
-#else
-    memcpy(output, &move->path[0], sizeof(*output));
-#endif
-#else
-    *output = *move;
-#endif
 }
 
 static void pack_native_pv_move(
     MakhosPackedMove *output,
     const NativePVMove *move
 ) {
-#if MAKHOS_COMPACT_PV
     *output = *move;
-#else
-    pack_move(output, move);
-#endif
 }
 
 static uint64_t search_mix64(uint64_t value) {
@@ -5547,7 +4845,6 @@ static int search_repetition_count(
     return count;
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static void prepare_history_lookup_from(
     NativeSearchContext *context,
     const MakhosHistoryEntry *entries,
@@ -5730,9 +5027,7 @@ static inline int search_repetition_count_ptr(
     return search_repetition_count(context, *position, ply);
 #endif
 }
-#endif
 
-#if MAKHOS_SPEEDPACK_V3B
 static inline void makhos_ensure_qpc_freq(void) {
     makhos_os_monotonic_init();
 }
@@ -5744,22 +5039,17 @@ static inline int64_t search_now_ticks(void) {
 static inline int64_t search_deadline_ticks_from_now(int64_t now_ticks, int time_ms) {
     return makhos_os_deadline_ticks(now_ticks, time_ms);
 }
-#endif
 
 static double search_now_seconds(void) {
     return makhos_os_monotonic_seconds();
 }
 
-#if MAKHOS_SPEEDPACK_V3B || MAKHOS_PERSISTENT_SMP_POOL
 static inline bool search_deadline_reached(const NativeSearchContext *context) {
-#if MAKHOS_SPEEDPACK_V3B
     if (MAKHOS_LIKELY(makhos_os_monotonic_freq() > 0)) {
         return search_now_ticks() >= context->deadline_ticks;
     }
-#endif
     return search_now_seconds() >= context->deadline;
 }
-#endif
 
 static bool search_time_expired(NativeSearchContext *context) {
 #if MAKHOS_PERSISTENT_SMP_POOL
@@ -5813,11 +5103,7 @@ static bool search_time_expired(NativeSearchContext *context) {
     if (
         context->has_deadline &&
         (context->nodes & UINT64_C(1023)) == 0 &&
-#if MAKHOS_SPEEDPACK_V3B
         search_deadline_reached(context)
-#else
-        search_now_seconds() >= context->deadline
-#endif
     ) {
         context->stopped = true;
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -6040,7 +5326,6 @@ static int native_search_evaluate(
 #endif
 }
 
-#if MAKHOS_SPEEDPACK_V3B
 static inline int native_search_evaluate_ptr(
     NativeSearchContext *context,
     const Position *position,
@@ -6065,7 +5350,6 @@ static inline int native_search_evaluate_leaf_ptr(
     return native_evaluate(*position, perspective);
 #endif
 }
-#endif
 
 static bool native_search_prepare_child(
     NativeSearchContext *context,
@@ -6115,11 +5399,7 @@ static int move_order_weight(
     if (move->promotes) return 500000;
     if (ply < MAKHOS_SEARCH_MAX_PLY) {
         for (uint8_t index = 0; index < context->killer_count[ply]; ++index) {
-#if MAKHOS_COMPACT_KILLERS
             if (same_packed_killer(move, &context->killers[ply][index])) {
-#else
-            if (same_move(move, &context->killers[ply][index])) {
-#endif
                 return index == 0 ? 100000 : 50000;
             }
         }
@@ -6138,7 +5418,6 @@ static void order_search_moves(
 ) {
     SEARCH_TELEMETRY_INC(context, ordering_calls);
     SEARCH_TELEMETRY_ADD(context, moves_ordered, move_count);
-#if MAKHOS_PRECOMPUTED_ORDERING
     for (uint32_t index = 0; index < move_count; ++index) {
         context->order_scores[index] = move_order_weight(
             context, position, &moves[index], tt_move, ply
@@ -6160,24 +5439,6 @@ static void order_search_moves(
         moves[cursor] = candidate;
         context->order_scores[cursor] = candidate_weight;
     }
-#else
-    for (uint32_t index = 1; index < move_count; ++index) {
-        Move candidate = moves[index];
-        int candidate_weight = move_order_weight(
-            context, position, &candidate, tt_move, ply
-        );
-        uint32_t cursor = index;
-        while (cursor > 0) {
-            int previous_weight = move_order_weight(
-                context, position, &moves[cursor - 1], tt_move, ply
-            );
-            if (previous_weight >= candidate_weight) break;
-            moves[cursor] = moves[cursor - 1];
-            --cursor;
-        }
-        moves[cursor] = candidate;
-    }
-#endif
 }
 
 static void record_search_cutoff(
@@ -6190,20 +5451,12 @@ static void record_search_cutoff(
     if (move->capture_count > 0 || ply >= MAKHOS_SEARCH_MAX_PLY) return;
     if (
         context->killer_count[ply] == 0 ||
-#if MAKHOS_COMPACT_KILLERS
         !same_packed_killer(move, &context->killers[ply][0])
-#else
-        !same_move(move, &context->killers[ply][0])
-#endif
     ) {
         if (context->killer_count[ply] > 0) {
             context->killers[ply][1] = context->killers[ply][0];
         }
-#if MAKHOS_COMPACT_KILLERS
         pack_move(&context->killers[ply][0], move);
-#else
-        context->killers[ply][0] = *move;
-#endif
         if (context->killer_count[ply] < 2) ++context->killer_count[ply];
     }
     int32_t *history = &context->history[
@@ -6249,7 +5502,6 @@ static void apply_history_malus(
 }
 #endif
 
-#if MAKHOS_SPEEDPACK_V3B
 static inline uint64_t v3b_pack_order_key(int32_t weight, uint32_t orig_idx) {
     /* Catch #3a: bias weight into unsigned range before left shift (zero UB). */
     return (((uint64_t)(uint32_t)(weight + 0x40000000)) << 12) |
@@ -6278,11 +5530,7 @@ static inline int32_t move_order_weight_no_tt_ptr(
     if (move->promotes) return 500000;
     if (ply < MAKHOS_SEARCH_MAX_PLY) {
         for (uint8_t index = 0; index < context->killer_count[ply]; ++index) {
-#if MAKHOS_COMPACT_KILLERS
             if (same_packed_killer(move, &context->killers[ply][index])) {
-#else
-            if (same_move(move, &context->killers[ply][index])) {
-#endif
                 return index == 0 ? 100000 : 50000;
             }
         }
@@ -6339,20 +5587,12 @@ static inline void record_search_cutoff_ptr(
     if (move->capture_count > 0 || ply >= MAKHOS_SEARCH_MAX_PLY) return;
     if (
         context->killer_count[ply] == 0 ||
-#if MAKHOS_COMPACT_KILLERS
         !same_packed_killer(move, &context->killers[ply][0])
-#else
-        !same_move(move, &context->killers[ply][0])
-#endif
     ) {
         if (context->killer_count[ply] > 0) {
             context->killers[ply][1] = context->killers[ply][0];
         }
-#if MAKHOS_COMPACT_KILLERS
         pack_move(&context->killers[ply][0], move);
-#else
-        context->killers[ply][0] = *move;
-#endif
         if (context->killer_count[ply] < 2) ++context->killer_count[ply];
     }
     int32_t *history = &context->history[
@@ -6392,7 +5632,6 @@ static inline void apply_history_malus_keys_ptr(
         *history += -bonus - (*history * bonus) / MAKHOS_HISTORY_GRAVITY_MAX;
     }
 }
-#endif
 #endif
 
 /* Clockless tablebase scores count plies from the root (see
@@ -6458,7 +5697,7 @@ static int store_native_tt_entry(
 #else
     uint8_t cur_gen = context->generation & 63U;
 #endif
-#if MAKHOS_SPEEDPACK_V3 && !MAKHOS_SEARCH_TELEMETRY
+#if !MAKHOS_SEARCH_TELEMETRY
     int clamped_depth = depth < -128 ? -128 : (depth > 127 ? 127 : depth);
     int32_t out_score = score_to_tt(score, ply);
 #if MAKHOS_NMP_TAINT_VERIFY
@@ -6501,7 +5740,7 @@ static int store_native_tt_entry(
             }
 #endif
             if (sig == 0U) sig = slot.move_sig;
-#if MAKHOS_SPEEDPACK_V3 && !MAKHOS_SEARCH_TELEMETRY
+#if !MAKHOS_SEARCH_TELEMETRY
             /* Skip byte-identical overwrites to avoid MESI RFO cache-line ping-pong on 12T. */
             if (
                 slot.score == out_score &&
@@ -6528,12 +5767,12 @@ static int store_native_tt_entry(
             collision = true;
         }
     }
-#if !(MAKHOS_SPEEDPACK_V3 && !MAKHOS_SEARCH_TELEMETRY)
+#if !!MAKHOS_SEARCH_TELEMETRY
     int clamped_depth = depth < -128 ? -128 : (depth > 127 ? 127 : depth);
 #endif
     NativeTTEntry out;
     out.key = key;
-#if MAKHOS_SPEEDPACK_V3 && !MAKHOS_SEARCH_TELEMETRY
+#if !MAKHOS_SEARCH_TELEMETRY
     out.score = out_score;
     out.move_sig = sig;
     out.depth = (int8_t)clamped_depth;
@@ -6607,11 +5846,7 @@ static int store_native_tt_entry(
     entry->depth = (int16_t)depth;
     entry->flag = flag;
     entry->generation = context->generation;
-#if MAKHOS_COMPACT_TT
     compact_tt_move(&entry->best_move, best_move);
-#else
-    entry->best_move = *best_move;
-#endif
     unlock_native_tt(context, index);
     return collision ? 2 : 1;
 }
@@ -6624,7 +5859,6 @@ static int native_quiescence(
     int beta,
     int ply
 );
-#if MAKHOS_SPEEDPACK_V3B
 static int native_quiescence_ptr(
     NativeSearchContext *context,
     const Position *position,
@@ -6632,7 +5866,6 @@ static int native_quiescence_ptr(
     int beta,
     int ply
 );
-#endif
 
 #if MAKHOS_SEARCH_TB_DRAW
 /*
@@ -6641,7 +5874,6 @@ static int native_quiescence_ptr(
  * repetition applies, so they keep the ordinary search.  The root is never
  * probed because it must still return a move.
  */
-#if MAKHOS_SPEEDPACK_V3B
 static MAKHOS_NOINLINE bool search_tablebase_draw_slow(
     NativeSearchContext *context,
     const Position *position,
@@ -6710,7 +5942,6 @@ static inline bool search_tablebase_draw_fast(
     }
     return search_tablebase_draw_slow(context, position, ply, score);
 }
-#endif
 
 static bool search_tablebase_draw(
     NativeSearchContext *context,
@@ -6898,7 +6129,7 @@ static void record_rfp_census_outcome(
 }
 #endif
 
-#if MAKHOS_SPEEDPACK_V3B && MAKHOS_EARLY_TT_CUTOFF && !MAKHOS_SEARCH_TELEMETRY && !MAKHOS_IIR_CENSUS && !MAKHOS_RFP_CENSUS && !MAKHOS_REVERSE_FUTILITY
+#if !MAKHOS_SEARCH_TELEMETRY && !MAKHOS_IIR_CENSUS && !MAKHOS_RFP_CENSUS && !MAKHOS_REVERSE_FUTILITY
 static inline void v3b_prefetch_child_tt(
     const NativeSearchContext *context,
     const Position *child,
@@ -6907,7 +6138,6 @@ static inline void v3b_prefetch_child_tt(
     size_t *out_tt_index,
     bool *out_has_key
 ) {
-#if MAKHOS_TT_PREFETCH
     if (child_depth > 0) {
         uint64_t k = SEARCH_KEY_FOR(search_clock_off(context), *child);
         size_t idx = native_tt_index(context, k);
@@ -6917,11 +6147,6 @@ static inline void v3b_prefetch_child_tt(
         *out_has_key = true;
         return;
     }
-#else
-    (void)context;
-    (void)child;
-    (void)child_depth;
-#endif
     *out_key = 0U;
     *out_tt_index = 0U;
     *out_has_key = false;
@@ -6957,7 +6182,6 @@ static int native_negamax_ptr(
     }
     uint64_t key;
     size_t tt_index;
-#if MAKHOS_TT_PREFETCH
     if (MAKHOS_LIKELY(has_pre_key)) {
         key = pre_key;
         tt_index = pre_tt_index;
@@ -6966,13 +6190,6 @@ static int native_negamax_ptr(
         tt_index = native_tt_index(context, key);
         __builtin_prefetch(&context->tt[tt_index], 0, 3);
     }
-#else
-    (void)pre_key;
-    (void)pre_tt_index;
-    (void)has_pre_key;
-    key = SEARCH_KEY_FOR(search_clock_off(context), *position);
-    tt_index = native_tt_index(context, key);
-#endif
     context->pv_length[ply] = 0;
     ++context->nodes;
     if (MAKHOS_UNLIKELY(search_time_expired(context))) return 0;
@@ -7082,11 +6299,9 @@ static int native_negamax_ptr(
     NativeTTEntry *entry = &context->tt[tt_index];
 #endif
     Move *tt_move = NULL;
-#if MAKHOS_COMPACT_TT
     Move tt_move_storage;
     NativeCompactMove tt_compact_snapshot;
     bool has_tt_compact_snapshot = false;
-#endif
 #if MAKHOS_SINGULAR
     int singular_tt_score = 0;
     int singular_tt_depth = -1;
@@ -7098,14 +6313,10 @@ static int native_negamax_ptr(
         singular_tt_depth = entry->depth;
         singular_tt_flag = entry->flag;
 #endif
-#if MAKHOS_COMPACT_TT
         tt_compact_snapshot = entry->best_move;
         has_tt_compact_snapshot = true;
         expand_compact_tt_move(&tt_move_storage, &tt_compact_snapshot);
         tt_move = &tt_move_storage;
-#else
-        tt_move = &entry->best_move;
-#endif
         if (tt_move != NULL) {
             store_native_pv_move(&context->pv[ply][0], tt_move);
             context->pv_length[ply] = 1;
@@ -7142,7 +6353,7 @@ static int native_negamax_ptr(
     }
 
     if (
-        MAKHOS_NULL_MOVE && allow_null && depth >= 3 && ply > 0 &&
+        allow_null && depth >= 3 && ply > 0 &&
 #if MAKHOS_NMP_TAINT_VERIFY
         (ply >= context->verify_nmp_min_ply || position->turn != context->verify_nmp_side) &&
         !(context->verify_nmp_draw && beta >= -MAKHOS_TAINT_DRAW_BAND && beta <= MAKHOS_TAINT_DRAW_BAND) &&
@@ -7433,7 +6644,6 @@ static int native_negamax_ptr(
         }
 #endif
 #else
-#if MAKHOS_COMPACT_TT
         NativeCompactMove current_tt_move;
 #if MAKHOS_SHARED_TT
         NativeTTEntry refreshed_entry;
@@ -7454,7 +6664,6 @@ static int native_negamax_ptr(
             expand_compact_tt_move(&tt_move_storage, &tt_compact_snapshot);
             tt_move = &tt_move_storage;
         }
-#endif
         int32_t tt_move_idx = -1;
         for (uint32_t i = 0U; i < move_count; ++i) {
             int32_t w;
@@ -7553,7 +6762,7 @@ static int native_negamax_ptr(
             }
 #else
             int reduction = quiet && index >= 3U && depth >= 3
-                ? 1 + (MAKHOS_LMR_SECOND_REDUCTION && index >= 6U ? 1 : 0)
+                ? 1 + (index >= 6U ? 1 : 0)
                 : 0;
 #endif
             int child_depth = depth - 1 - reduction;
@@ -7588,11 +6797,9 @@ static int native_negamax_ptr(
                         &child_key, &child_tt_index, &child_has_key
                     );
                 }
-#if MAKHOS_TT_PREFETCH
                 else if (depth - 1 > 0) {
                     __builtin_prefetch(&context->tt[child_tt_index], 0, 3);
                 }
-#endif
                 score = -native_negamax_ptr(
                     context,
                     &move->next,
@@ -7694,11 +6901,7 @@ v3b_store_tt:
                 entry->depth = (int16_t)depth;
                 entry->flag = flag;
                 entry->generation = context->generation;
-#if MAKHOS_COMPACT_TT
                 compact_tt_move(&entry->best_move, &best_move);
-#else
-                entry->best_move = best_move;
-#endif
             }
 #endif
         }
@@ -7750,11 +6953,9 @@ static int native_negamax(
     if (depth <= 0) {
         return native_quiescence(context, position, alpha, beta, ply);
     }
-#if MAKHOS_TT_PREFETCH
     uint64_t key = SEARCH_KEY_FOR(search_clock_off(context), position);
     size_t tt_index = native_tt_index(context, key);
     __builtin_prefetch(&context->tt[tt_index], 0, 3);
-#endif
     context->pv_length[ply] = 0;
     ++context->nodes;
     if (search_time_expired(context)) return 0;
@@ -7792,21 +6993,7 @@ static int native_negamax(
 #endif
 
     MoveList *moves;
-#if !MAKHOS_EARLY_TT_CUTOFF
-    if (!generate_search_moves(context, position, ply, &moves)) {
-        return 0;
-    }
-    if (moves->count == 0) {
-        context->pv_length[ply] = 0;
-        return -MAKHOS_SEARCH_MATE + ply;
-    }
-#endif
 
-#if !MAKHOS_TT_PREFETCH
-    uint64_t key;
-    key = SEARCH_KEY_FOR(search_clock_off(context), position);
-    size_t tt_index = native_tt_index(context, key);
-#endif
 #if MAKHOS_TT_CLUSTER16
     NativeTTEntry entry_snapshot;
     bool tt_found = false;
@@ -7860,12 +7047,10 @@ static int native_negamax(
             }
 #endif
             if (tt_cutoff) {
-#if MAKHOS_EARLY_TT_CUTOFF
                 if (!native_has_legal_move(position)) {
                     context->pv_length[ply] = 0;
                     return -MAKHOS_SEARCH_MATE + ply;
                 }
-#endif
 #if MAKHOS_NMP_TAINT_VERIFY
                 context->nmp_tainted[ply] = draw_tainted ? 1 : 0;
 #endif
@@ -7888,11 +7073,9 @@ static int native_negamax(
         SEARCH_TELEMETRY_INC(context, tt_collisions);
     }
     Move *tt_move = NULL;
-#if MAKHOS_COMPACT_TT
     Move tt_move_storage;
     NativeCompactMove tt_compact_snapshot;
     bool has_tt_compact_snapshot = false;
-#endif
 #if MAKHOS_SINGULAR
     int singular_tt_score = 0;
     int singular_tt_depth = -1;
@@ -7905,14 +7088,10 @@ static int native_negamax(
         singular_tt_depth = entry->depth;
         singular_tt_flag = entry->flag;
 #endif
-#if MAKHOS_COMPACT_TT
         tt_compact_snapshot = entry->best_move;
         has_tt_compact_snapshot = true;
         expand_compact_tt_move(&tt_move_storage, &tt_compact_snapshot);
         tt_move = &tt_move_storage;
-#else
-        tt_move = &entry->best_move;
-#endif
         if (tt_move != NULL) {
             store_native_pv_move(&context->pv[ply][0], tt_move);
             context->pv_length[ply] = 1;
@@ -7928,7 +7107,6 @@ static int native_negamax(
                 (entry->flag == SEARCH_TT_LOWER && tt_score >= beta) ||
                 (entry->flag == SEARCH_TT_UPPER && tt_score <= alpha);
             if (tt_cutoff) {
-#if MAKHOS_EARLY_TT_CUTOFF
                 /*
                  * The accepted ordering checks terminality before trusting a
                  * 64-bit TT key.  Preserve that collision-safe precedence,
@@ -7938,7 +7116,6 @@ static int native_negamax(
                     context->pv_length[ply] = 0;
                     return -MAKHOS_SEARCH_MATE + ply;
                 }
-#endif
                 SEARCH_TELEMETRY_INC(context, tt_cutoffs);
                 return tt_score;
             }
@@ -7946,7 +7123,6 @@ static int native_negamax(
     }
 #endif
 
-#if MAKHOS_EARLY_TT_CUTOFF
     if (!generate_search_moves(context, position, ply, &moves)) {
         return 0;
     }
@@ -7955,7 +7131,6 @@ static int native_negamax(
         context->pv_length[ply] = 0;
         return -MAKHOS_SEARCH_MATE + ply;
     }
-#endif
 
 #if MAKHOS_IIR_CENSUS
     record_iir_census(
@@ -8005,7 +7180,7 @@ static int native_negamax(
 #endif
 
     if (
-        MAKHOS_NULL_MOVE && allow_null && depth >= 3 && ply > 0 &&
+        allow_null && depth >= 3 && ply > 0 &&
 #if MAKHOS_NMP_TAINT_VERIFY
         (ply >= context->verify_nmp_min_ply || position.turn != context->verify_nmp_side) &&
         !(context->verify_nmp_draw && beta >= -MAKHOS_TAINT_DRAW_BAND && beta <= MAKHOS_TAINT_DRAW_BAND) &&
@@ -8102,7 +7277,7 @@ static int native_negamax(
             }
         }
     }
-#elif MAKHOS_COMPACT_TT
+#else
     /*
      * The accepted full-Move TT keeps tt_move as a pointer into the direct-map
      * entry. A null search can replace that entry before ordering, so refresh
@@ -8223,7 +7398,7 @@ static int native_negamax(
             }
 #else
             int reduction = quiet && index >= 3 && depth >= 3
-                ? 1 + (MAKHOS_LMR_SECOND_REDUCTION && index >= 6 ? 1 : 0)
+                ? 1 + (index >= 6 ? 1 : 0)
                 : 0;
 #endif
             score = -native_negamax(
@@ -8353,11 +7528,7 @@ static int native_negamax(
         entry->depth = (int16_t)depth;
         entry->flag = flag;
         entry->generation = context->generation;
-#if MAKHOS_COMPACT_TT
         compact_tt_move(&entry->best_move, &best_move);
-#else
-        entry->best_move = best_move;
-#endif
         }
 #endif
     }
@@ -8365,7 +7536,7 @@ static int native_negamax(
 }
 #endif
 
-#if MAKHOS_SPEEDPACK_V3B && MAKHOS_EARLY_TT_CUTOFF && !MAKHOS_SEARCH_TELEMETRY
+#if !MAKHOS_SEARCH_TELEMETRY
 static int native_quiescence_ptr(
     NativeSearchContext *context,
     const Position *position,
@@ -8523,7 +7694,6 @@ static int native_quiescence(
     return native_quiescence_ptr(context, &position, alpha, beta, ply);
 }
 #else
-#if MAKHOS_SPEEDPACK_V3B
 static int native_quiescence_ptr(
     NativeSearchContext *context,
     const Position *position,
@@ -8533,7 +7703,6 @@ static int native_quiescence_ptr(
 ) {
     return native_quiescence(context, *position, alpha, beta, ply);
 }
-#endif
 static int native_quiescence(
     NativeSearchContext *context,
     Position position,
@@ -8586,19 +7755,10 @@ static int native_quiescence(
         }
     }
 #endif
-#if MAKHOS_QSEARCH_CAPTURE_ONLY && MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS && MAKHOS_EARLY_TT_CUTOFF
     /* Most qnodes have no mandatory capture.  Prove that cheaply before
      * allocating or filling a full MoveList; if a capture exists, keep the
      * authoritative qsearch generator and ordering path unchanged. */
-#if MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY && MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
-#if MAKHOS_FAST_SEARCH_MOVEGEN
     if (!fast_has_capture_bitboard(position)) {
-#else
-    if (!qsearch_has_capture_fast_man_geometry(position)) {
-#endif
-#else
-    if (!native_has_capture(position)) {
-#endif
         if (!native_has_quiet_move(position)) {
             context->pv_length[ply] = 0;
             return -MAKHOS_SEARCH_MATE + ply;
@@ -8606,9 +7766,7 @@ static int native_quiescence(
         context->pv_length[ply] = 0;
         return native_search_evaluate(context, position, position.turn, ply);
     }
-#endif
     MoveList *moves;
-#if MAKHOS_QSEARCH_CAPTURE_ONLY
     if (context->workspace[ply] == NULL) {
         context->workspace[ply] = malloc(sizeof(*context->workspace[ply]));
         if (context->workspace[ply] == NULL) {
@@ -8628,43 +7786,15 @@ static int native_quiescence(
         context, moves_generated, context->workspace[ply]->count
     );
     moves = context->workspace[ply];
-#else
-    if (!generate_search_moves(context, position, ply, &moves)) {
-        return 0;
-    }
-#endif
     if (moves->count == 0) {
-#if MAKHOS_QSEARCH_CAPTURE_ONLY
-#if MAKHOS_EARLY_TT_CUTOFF
         if (!native_has_quiet_move(position)) {
             context->pv_length[ply] = 0;
             return -MAKHOS_SEARCH_MATE + ply;
         }
-#else
-        if (!generate_search_moves(context, position, ply, &moves)) {
-            return 0;
-        }
-        if (moves->count == 0) {
-            context->pv_length[ply] = 0;
-            return -MAKHOS_SEARCH_MATE + ply;
-        }
-#endif
-#endif
-        context->pv_length[ply] = 0;
-#if MAKHOS_QSEARCH_CAPTURE_ONLY
-        return native_search_evaluate(context, position, position.turn, ply);
-#else
-        return -MAKHOS_SEARCH_MATE + ply;
-#endif
-    }
-#if !MAKHOS_QSEARCH_CAPTURE_ONLY
-    if (moves->moves[0].capture_count == 0) {
         context->pv_length[ply] = 0;
         return native_search_evaluate(context, position, position.turn, ply);
     }
-#endif
 
-#if MAKHOS_QSEARCH_SINGLE_MOVE_FASTPATH
     if (moves->count > 1) {
         order_search_moves(
             context,
@@ -8675,16 +7805,6 @@ static int native_quiescence(
             ply
         );
     }
-#else
-    order_search_moves(
-        context,
-        position,
-        moves->moves,
-        moves->count,
-        NULL,
-        ply
-    );
-#endif
     int best_score = -MAKHOS_SEARCH_INFINITY;
     context->pv_length[ply] = 0;
     for (uint32_t index = 0; index < moves->count; ++index) {
@@ -8767,30 +7887,16 @@ static bool allocate_native_search(
     context->tt_count = (size_t)1 << hash_power;
 #endif
 #if MAKHOS_SHARED_TT
-#if MAKHOS_SPEEDPACK_V3
     NativeSharedTT *shared = makhos_aligned_calloc64(1, sizeof(*shared));
-#else
-    NativeSharedTT *shared = calloc(1, sizeof(*shared));
-#endif
     if (shared == NULL) {
         memset(context, 0, sizeof(*context));
         return false;
     }
-#if MAKHOS_SPEEDPACK_V3
     shared->entries = alloc_tt_large_or_aligned64(
         context->tt_count, sizeof(*shared->entries), &shared->large_pages
     );
-#elif MAKHOS_TT_CLUSTER16
-    shared->entries = alloc_tt_aligned64(context->tt_count, sizeof(*shared->entries));
-#else
-    shared->entries = calloc(context->tt_count, sizeof(*shared->entries));
-#endif
     if (shared->entries == NULL) {
-#if MAKHOS_SPEEDPACK_V3
         makhos_aligned_free64(shared);
-#else
-        free(shared);
-#endif
         memset(context, 0, sizeof(*context));
         return false;
     }
@@ -8800,13 +7906,9 @@ static bool allocate_native_search(
     context->owns_shared_tt = true;
     context->tt = shared->entries;
 #else
-#if MAKHOS_SPEEDPACK_V3
     context->tt = alloc_tt_large_or_aligned64(
         context->tt_count, sizeof(*context->tt), &context->tt_is_large_pages
     );
-#else
-    context->tt = calloc(context->tt_count, sizeof(*context->tt));
-#endif
     if (context->tt == NULL) {
         memset(context, 0, sizeof(*context));
         return false;
@@ -8961,7 +8063,6 @@ static void prepare_native_search(
     context->stopped = false;
     context->allocation_failed = false;
     context->has_deadline = false;
-#if MAKHOS_SPEEDPACK_V3B
     v3b_ensure_king_tables();
     context->move_arena_top = 0U;
     context->filtered_history_ready = false;
@@ -8973,9 +8074,6 @@ static void prepare_native_search(
         ? (double)start_ticks * makhos_os_monotonic_inv_freq()
         : search_now_seconds();
     context->deadline_ticks = 0;
-#else
-    context->start = search_now_seconds();
-#endif
     context->no_progress_plies = (uint8_t)no_progress_plies;
     context->repetition_limit = (uint8_t)repetition_limit;
     ++context->generation;
@@ -8984,18 +8082,12 @@ static void prepare_native_search(
     }
     context->initial_history = history;
     context->initial_history_count = history_count;
-#if !MAKHOS_SPEEDPACK_V3B
-    prepare_history_lookup(context);
-#endif
     memset(context->pv_length, 0, sizeof(context->pv_length));
     if (time_ms > 0) {
         context->has_deadline = true;
         context->deadline = context->start + (double)time_ms / 1000.0;
-#if MAKHOS_SPEEDPACK_V3B
         context->deadline_ticks = search_deadline_ticks_from_now(start_ticks, time_ms);
-#endif
     }
-#if MAKHOS_SMART_TIME
     if (context->pending_soft_time_ms > 0 && time_ms > 0) {
         int capped = context->pending_soft_time_ms < time_ms
             ? context->pending_soft_time_ms
@@ -9005,7 +8097,6 @@ static void prepare_native_search(
         context->soft_time_sec = 0.0;
     }
     context->pending_soft_time_ms = 0;
-#endif
 }
 
 static bool initialize_native_search(
@@ -9040,25 +8131,12 @@ static void destroy_native_search(NativeSearchContext *context) {
             memory_order_acq_rel
         ) == 1
     ) {
-#if MAKHOS_SPEEDPACK_V3
         free_tt_large_or_aligned64(shared->entries, shared->large_pages);
         makhos_aligned_free64(shared);
-#else
-#if MAKHOS_TT_CLUSTER16
-        free_tt_aligned64(shared->entries);
-#else
-        free(shared->entries);
-#endif
-        free(shared);
-#endif
     }
 #else
-#if MAKHOS_SPEEDPACK_V3
     free_tt_large_or_aligned64(context->tt, context->tt_is_large_pages);
     context->tt_is_large_pages = false;
-#else
-    free(context->tt);
-#endif
 #endif
     free(context->history_lookup);
 #if MAKHOS_ITERATIVE_SESSION
@@ -9072,7 +8150,6 @@ static void destroy_native_search(NativeSearchContext *context) {
         free(context->workspace[ply]);
         context->workspace[ply] = NULL;
     }
-#if MAKHOS_SPEEDPACK_V3B
     makhos_aligned_free64(context->move_arena);
     context->move_arena = NULL;
     context->move_arena_top = 0U;
@@ -9084,7 +8161,6 @@ static void destroy_native_search(NativeSearchContext *context) {
     context->filtered_history_capacity = 0U;
     context->filtered_history_ready = false;
     context->has_sub_root_history = false;
-#endif
     context->tt = NULL;
 #if MAKHOS_SHARED_TT
     context->shared_tt = NULL;
@@ -9205,13 +8281,8 @@ static int verify_root_tainted_draw(
         (MAKHOS_ROOT_VERIFY_SLOTS - 1U));
     NativeSharedTT *shared = context->shared_tt;
     if (shared != NULL) {
-#if MAKHOS_SPEEDPACK_V3
         uint64_t v = atomic_load_explicit(&shared->root_verify[slot].val, memory_order_acquire);
         uint64_t k = atomic_load_explicit(&shared->root_verify[slot].key, memory_order_relaxed);
-#else
-        uint64_t v = atomic_load_explicit(&shared->root_verify_val[slot], memory_order_acquire);
-        uint64_t k = atomic_load_explicit(&shared->root_verify_key[slot], memory_order_relaxed);
-#endif
         if ((k ^ v) == move_tag) {
             int cached_d = (int)(v & 0xFFFFU);
             int cached_sc = (int)((uint32_t)(v >> 16)) - 1000000;
@@ -9228,7 +8299,6 @@ static int verify_root_tainted_draw(
     }
     uint64_t claim_tok = tag_hi | (uint64_t)((uint16_t)vdepth);
     if (shared != NULL) {
-#if MAKHOS_SPEEDPACK_V3
         uint64_t prev = atomic_load_explicit(&shared->root_verify[slot].claim, memory_order_relaxed);
         if ((prev & UINT64_C(0xFFFFFFFFFFFF0000)) == tag_hi && (int)(prev & 0xFFFFU) >= vdepth) {
             return score;
@@ -9238,17 +8308,6 @@ static int verify_root_tainted_draw(
                 memory_order_acq_rel, memory_order_relaxed)) {
             return score;
         }
-#else
-        uint64_t prev = atomic_load_explicit(&shared->root_verify_claim[slot], memory_order_relaxed);
-        if ((prev & UINT64_C(0xFFFFFFFFFFFF0000)) == tag_hi && (int)(prev & 0xFFFFU) >= vdepth) {
-            return score;
-        }
-        if (!atomic_compare_exchange_strong_explicit(
-                &shared->root_verify_claim[slot], &prev, claim_tok,
-                memory_order_acq_rel, memory_order_relaxed)) {
-            return score;
-        }
-#endif
     }
     int saved_min_ply = context->verify_nmp_min_ply;
     uint8_t saved_side = context->verify_nmp_side;
@@ -9282,15 +8341,9 @@ static int verify_root_tainted_draw(
     if (context->stopped) {
         if (shared != NULL) {
             uint64_t cur = claim_tok;
-#if MAKHOS_SPEEDPACK_V3
             (void)atomic_compare_exchange_strong_explicit(
                 &shared->root_verify[slot].claim, &cur, UINT64_C(0),
                 memory_order_release, memory_order_relaxed);
-#else
-            (void)atomic_compare_exchange_strong_explicit(
-                &shared->root_verify_claim[slot], &cur, UINT64_C(0),
-                memory_order_release, memory_order_relaxed);
-#endif
         }
         return score;
     }
@@ -9298,13 +8351,8 @@ static int verify_root_tainted_draw(
         int clamped_sc = vscore < -900000 ? -900000 : (vscore > 900000 ? 900000 : vscore);
         uint64_t val = ((uint64_t)(uint32_t)(clamped_sc + 1000000) << 16) |
             (uint64_t)((uint16_t)vdepth);
-#if MAKHOS_SPEEDPACK_V3
         atomic_store_explicit(&shared->root_verify[slot].key, move_tag ^ val, memory_order_relaxed);
         atomic_store_explicit(&shared->root_verify[slot].val, val, memory_order_release);
-#else
-        atomic_store_explicit(&shared->root_verify_key[slot], move_tag ^ val, memory_order_relaxed);
-        atomic_store_explicit(&shared->root_verify_val[slot], val, memory_order_release);
-#endif
     }
     return (vscore < score) ? vscore : score;
 }
@@ -9319,9 +8367,7 @@ static int execute_native_search_impl(
     MakhosSearchResult *result
 ) {
     context->line[0] = root;
-#if MAKHOS_SPEEDPACK_V3B
     prepare_root_history_filter(context, &root);
-#endif
 #if MAKHOS_NMP_TAINT_VERIFY
     context->verify_nmp_min_ply = 0;
     context->verify_nmp_side = 0;
@@ -9350,12 +8396,10 @@ static int execute_native_search_impl(
     Move previous_best;
     memset(&previous_best, 0, sizeof(previous_best));
     bool has_previous_best = false;
-#if MAKHOS_SMART_TIME
     double best_frac_ema = 0.70;
     double instability = 0.0;
     int prev_completed_score = 0;
     bool has_prev_score = false;
-#endif
     uint64_t root_key = SEARCH_KEY_FOR(search_clock_off(context), root);
     if (
         start_depth > 1 &&
@@ -9404,22 +8448,16 @@ static int execute_native_search_impl(
         Move iteration_move = root_moves->moves[0];
         NativePVMove iteration_pv[MAKHOS_SEARCH_MAX_PLY];
         uint8_t iteration_pv_length = 0;
-#if MAKHOS_SMART_TIME
         uint64_t iter_start_nodes = context->nodes;
         uint64_t iter_best_nodes = 0;
-#if MAKHOS_SMART_TIME_V2
         double iter_start_sec = (lazy_worker_index == 0 && context->soft_time_sec > 0.0)
             ? search_now_seconds()
             : 0.0;
-#endif
-#endif
         for (uint32_t index = 0; index < root_moves->count; ++index) {
             Move *move = &root_moves->moves[index];
             context->line[1] = move->next;
             if (!native_search_prepare_child(context, move->next, 1)) return 2;
-#if MAKHOS_SMART_TIME
             uint64_t move_start_nodes = context->nodes;
-#endif
             int score;
             if (index == 0) {
                 score = -native_negamax(
@@ -9464,9 +8502,7 @@ static int execute_native_search_impl(
             if (score > iteration_score) {
                 iteration_score = score;
                 iteration_move = *move;
-#if MAKHOS_SMART_TIME
                 iter_best_nodes = context->nodes - move_start_nodes;
-#endif
                 store_native_pv_move(&iteration_pv[0], move);
                 uint8_t child_length = context->pv_length[1];
                 if (child_length > MAKHOS_SEARCH_MAX_PLY - 1) {
@@ -9494,15 +8530,12 @@ static int execute_native_search_impl(
             (size_t)iteration_pv_length * sizeof(NativePVMove)
         );
         completed_depth = (uint32_t)depth;
-#if MAKHOS_SMART_TIME
         bool best_changed = has_previous_best && !same_move(&iteration_move, &previous_best);
-#endif
         previous_best = iteration_move;
         has_previous_best = true;
         context->cached_root_key = root_key;
         context->cached_root_best = iteration_move;
         context->has_cached_root_best = true;
-#if MAKHOS_SMART_TIME
         if (lazy_worker_index == 0 && context->soft_time_sec > 0.0) {
             double elapsed = search_now_seconds() - context->start;
             double max_sec = context->has_deadline
@@ -9513,11 +8546,7 @@ static int execute_native_search_impl(
             if (
                 depth >= 8 &&
                 abs_score >= 400000 &&
-#if MAKHOS_SMART_TIME_V2
                 elapsed >= context->soft_time_sec * 0.08
-#else
-                elapsed >= context->soft_time_sec * 0.12
-#endif
             ) {
                 break;
             }
@@ -9561,7 +8590,6 @@ static int execute_native_search_impl(
             if (eff_soft > max_sec) eff_soft = max_sec;
             prev_completed_score = completed_score;
             has_prev_score = true;
-#if MAKHOS_SMART_TIME_V2
             if (
                 depth >= 12 && best_frac_ema > 0.90 &&
                 instability < 0.05 && falling <= 1.0 &&
@@ -9575,12 +8603,10 @@ static int execute_native_search_impl(
                     break;
                 }
             }
-#endif
             if (depth >= 6 && elapsed >= eff_soft) {
                 break;
             }
         }
-#endif
     }
 
     if (context->allocation_failed) {
@@ -9668,14 +8694,10 @@ static MAKHOS_OS_THREAD_RET run_persistent_lazy_smp_helper(void *argument) {
         context->start = common_start;
         context->has_deadline = lazy->control.has_deadline;
         context->deadline = lazy->control.deadline;
-#if MAKHOS_SPEEDPACK_V3B
         context->deadline_ticks = lazy->control.deadline_ticks;
-#endif
         context->lazy_smp_control = &lazy->control;
         context->lazy_worker_index = job->worker_index;
-#if MAKHOS_SMART_TIME
         context->soft_time_sec = 0.0;
-#endif
 #if MAKHOS_LOCKLESS_TT
         context->generation = common_gen;
 #else
@@ -9963,9 +8985,7 @@ static int begin_native_search_session(
     context->session_root_key =
         SEARCH_KEY_FOR(search_clock_off(context), root);
     context->line[0] = root;
-#if MAKHOS_SPEEDPACK_V3B
     prepare_root_history_filter(context, &root);
-#endif
 #if MAKHOS_NMP_TAINT_VERIFY
     context->verify_nmp_min_ply = 0;
     context->verify_nmp_side = 0;
@@ -10032,9 +9052,7 @@ static int attach_native_search_session(
     context->session_root = root;
     context->session_root_key = root_key;
     context->line[0] = root;
-#if MAKHOS_SPEEDPACK_V3B
     prepare_root_history_filter(context, &root);
-#endif
 #if MAKHOS_NMP_TAINT_VERIFY
     context->verify_nmp_min_ply = 0;
     context->verify_nmp_side = 0;
@@ -10074,15 +9092,12 @@ static void end_native_search_session(NativeSearchContext *context) {
     context->initial_history = NULL;
     context->initial_history_count = 0;
     context->history_lookup_ready = false;
-#if MAKHOS_SPEEDPACK_V3B
     context->filtered_history_ready = false;
     context->filtered_history_count = 0U;
     context->has_sub_root_history = false;
-#endif
 }
 #endif
 
-#if MAKHOS_EXPERIMENTAL_SEARCH_APIS
 static int execute_native_window_search(
     NativeSearchContext *context,
     Position root,
@@ -10092,9 +9107,7 @@ static int execute_native_window_search(
     MakhosSearchResult *result
 ) {
     context->line[0] = root;
-#if MAKHOS_SPEEDPACK_V3B
     prepare_root_history_filter(context, &root);
-#endif
 #if MAKHOS_NMP_TAINT_VERIFY
     context->verify_nmp_min_ply = 0;
     context->verify_nmp_side = 0;
@@ -10127,7 +9140,6 @@ static int execute_native_window_search(
     result->elapsed_ms = search_elapsed_ms(context);
     return 0;
 }
-#endif
 
 #if defined(_WIN32)
 #define MAKHOS_API __declspec(dllexport)
@@ -10191,11 +9203,7 @@ MAKHOS_API int makhos_search_nnue_load_model(const char *path) {
     }
     if (!MAKHOS_NNUE_HOST_READY()) {
         makhos_nnue_incremental_free_model(loaded);
-#if MAKHOS_SPEEDPACK_V3 || MAKHOS_NNUE_ALLOW_NON_AVX2 || defined(MAKHOS_ISA_TIER) || defined(__AVX2__)
         set_error("NNUE search candidate requires compatible host ISA");
-#else
-        set_error("NNUE search candidate requires AVX2");
-#endif
         makhos_os_mutex_unlock(&native_nnue_model_lock);
         return 5;
     }
@@ -10260,10 +9268,8 @@ MAKHOS_API int makhos_search_nnue_telemetry(
 MAKHOS_API int makhos_search_abi_version(void) {
 #if MAKHOS_SEARCH_TELEMETRY
     return 6;
-#elif MAKHOS_COMPACT_TT
-    return 5;
 #else
-    return 4;
+    return 5;
 #endif
 }
 
@@ -10437,14 +9443,11 @@ MAKHOS_API int makhos_capture_exists(
     position.kings = kings;
     position.turn = (uint8_t)turn;
     position.reversible_plies = (uint8_t)reversible_plies;
-#if MAKHOS_SPEEDPACK_V3B
     v3b_ensure_king_tables();
-#endif
     *exists = native_has_capture(position) ? 1 : 0;
     return 0;
 }
 
-#if MAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY && MAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY
 /* Test-only export for the scoped qsearch capture-existence geometry.  The
  * normal-search terminality helper remains makhos_capture_exists above. */
 MAKHOS_API int makhos_qsearch_fast_capture_exists(
@@ -10472,9 +9475,7 @@ MAKHOS_API int makhos_qsearch_fast_capture_exists(
     *exists = qsearch_has_capture_fast_man_geometry(position) ? 1 : 0;
     return 0;
 }
-#endif
 
-#if MAKHOS_QSEARCH_CAPTURE_ONLY
 /* Test-only export for differential checking of the separate qsearch capture
  * generator.  The caller owns the output buffer; production search never
  * calls this entry point. */
@@ -10505,16 +9506,10 @@ MAKHOS_API int makhos_qsearch_capture_moves(
     position.reversible_plies = (uint8_t)reversible_plies;
 
     MoveList generated;
-#if MAKHOS_SPEEDPACK_V3B
     v3b_ensure_king_tables();
     if (!v3b_generate_captures_buf(&position, generated.moves, &generated.count, MAX_MOVES)) {
         return 3;
     }
-#else
-    if (!generate_capture_moves(position, &generated)) {
-        return 3;
-    }
-#endif
     *count = generated.count;
     if (capacity < generated.count) {
         return 2;
@@ -10524,7 +9519,6 @@ MAKHOS_API int makhos_qsearch_capture_moves(
     }
     return 0;
 }
-#endif
 
 MAKHOS_API int makhos_search(
     uint32_t red,
@@ -10560,11 +9554,7 @@ MAKHOS_API int makhos_search(
     );
     if (status != 0) return status;
 
-#if MAKHOS_SPEEDPACK_V3
     NativeSearchContext *context = makhos_aligned_calloc64(1, sizeof(*context));
-#else
-    NativeSearchContext *context = calloc(1, sizeof(*context));
-#endif
     if (context == NULL) return 2;
     if (!initialize_native_search(
         context,
@@ -10575,37 +9565,21 @@ MAKHOS_API int makhos_search(
         history,
         history_count
     )) {
-#if MAKHOS_SPEEDPACK_V3
         makhos_aligned_free64(context);
-#else
-        free(context);
-#endif
         return 2;
     }
     status = execute_native_search(context, root, 1, max_depth, 0, result);
     destroy_native_search(context);
-#if MAKHOS_SPEEDPACK_V3
     makhos_aligned_free64(context);
-#else
-    free(context);
-#endif
     return status;
 }
 
 MAKHOS_API void *makhos_search_create(int hash_power) {
     if (hash_power < 12 || hash_power > 24) return NULL;
-#if MAKHOS_SPEEDPACK_V3
     NativeSearchContext *context = makhos_aligned_calloc64(1, sizeof(*context));
-#else
-    NativeSearchContext *context = malloc(sizeof(*context));
-#endif
     if (context == NULL) return NULL;
     if (!allocate_native_search(context, hash_power)) {
-#if MAKHOS_SPEEDPACK_V3
         makhos_aligned_free64(context);
-#else
-        free(context);
-#endif
         return NULL;
     }
     return context;
@@ -10618,18 +9592,10 @@ MAKHOS_API int makhos_search_shared_tt_available(void) {
 MAKHOS_API void *makhos_search_create_shared(void *owner_handle) {
 #if MAKHOS_SHARED_TT
     if (owner_handle == NULL) return NULL;
-#if MAKHOS_SPEEDPACK_V3
     NativeSearchContext *context = makhos_aligned_calloc64(1, sizeof(*context));
-#else
-    NativeSearchContext *context = malloc(sizeof(*context));
-#endif
     if (context == NULL) return NULL;
     if (!allocate_native_search_shared(context, owner_handle)) {
-#if MAKHOS_SPEEDPACK_V3
         makhos_aligned_free64(context);
-#else
-        free(context);
-#endif
         return NULL;
     }
     return context;
@@ -10643,11 +9609,7 @@ MAKHOS_API void makhos_search_destroy(void *handle) {
     if (handle == NULL) return;
     NativeSearchContext *context = handle;
     destroy_native_search(context);
-#if MAKHOS_SPEEDPACK_V3
     makhos_aligned_free64(context);
-#else
-    free(context);
-#endif
 }
 
 static int clear_native_search(void *handle, bool clear_tt) {
@@ -10661,12 +9623,10 @@ static int clear_native_search(void *handle, bool clear_tt) {
     memset(context->history, 0, sizeof(context->history));
     context->has_cached_root_best = false;
     context->history_lookup_ready = false;
-#if MAKHOS_SPEEDPACK_V3B
     context->move_arena_top = 0U;
     context->filtered_history_ready = false;
     context->filtered_history_count = 0U;
     context->has_sub_root_history = false;
-#endif
     context->allocation_failed = false;
     context->stopped = false;
 #if MAKHOS_ITERATIVE_SESSION
@@ -10677,15 +9637,9 @@ static int clear_native_search(void *handle, bool clear_tt) {
 #if MAKHOS_NMP_TAINT_VERIFY
     if (clear_tt && context->shared_tt != NULL) {
         for (size_t i = 0; i < MAKHOS_ROOT_VERIFY_SLOTS; ++i) {
-#if MAKHOS_SPEEDPACK_V3
             atomic_store_explicit(&context->shared_tt->root_verify[i].key, UINT64_C(0), memory_order_relaxed);
             atomic_store_explicit(&context->shared_tt->root_verify[i].val, UINT64_C(0), memory_order_relaxed);
             atomic_store_explicit(&context->shared_tt->root_verify[i].claim, UINT64_C(0), memory_order_relaxed);
-#else
-            atomic_store_explicit(&context->shared_tt->root_verify_key[i], UINT64_C(0), memory_order_relaxed);
-            atomic_store_explicit(&context->shared_tt->root_verify_val[i], UINT64_C(0), memory_order_relaxed);
-            atomic_store_explicit(&context->shared_tt->root_verify_claim[i], UINT64_C(0), memory_order_relaxed);
-#endif
         }
     }
 #endif
@@ -10823,20 +9777,12 @@ static void free_native_lazy_smp(
     for (uint32_t index = allocated; index > 0; --index) {
         destroy_native_search(&lazy->workers[index - 1]);
     }
-#if MAKHOS_SPEEDPACK_V3
     makhos_aligned_free64(lazy->workers);
-#else
-    free(lazy->workers);
-#endif
     free(lazy->jobs);
     free(lazy->thread_handles);
     free(lazy->worker_nodes);
     free(lazy->worker_depth);
-#if MAKHOS_SPEEDPACK_V3 || MAKHOS_PERSISTENT_SMP_POOL
     makhos_aligned_free64(lazy);
-#else
-    free(lazy);
-#endif
 }
 
 MAKHOS_API void *makhos_lazy_smp_create(int threads, uint64_t tt_entries) {
@@ -10848,18 +9794,10 @@ MAKHOS_API void *makhos_lazy_smp_create(int threads, uint64_t tt_entries) {
     ) {
         return NULL;
     }
-#if MAKHOS_SPEEDPACK_V3 || MAKHOS_PERSISTENT_SMP_POOL
     NativeLazySmpHandle *handle = makhos_aligned_calloc64(1, sizeof(*handle));
-#else
-    NativeLazySmpHandle *handle = calloc(1, sizeof(*handle));
-#endif
     if (handle == NULL) return NULL;
     size_t count = (size_t)threads;
-#if MAKHOS_SPEEDPACK_V3
     handle->workers = makhos_aligned_calloc64(count, sizeof(*handle->workers));
-#else
-    handle->workers = calloc(count, sizeof(*handle->workers));
-#endif
     handle->jobs = calloc(count, sizeof(*handle->jobs));
     handle->thread_handles = calloc(count, sizeof(*handle->thread_handles));
     handle->worker_nodes = calloc(count, sizeof(*handle->worker_nodes));
@@ -11022,7 +9960,6 @@ MAKHOS_API int makhos_lazy_smp_run(
     lazy->stats.requested_threads = lazy->threads;
     atomic_store_explicit(&lazy->control.stop, false, memory_order_release);
     lazy->control.has_deadline = time_ms > 0;
-#if MAKHOS_SPEEDPACK_V3B
     makhos_ensure_qpc_freq();
     int64_t common_start_ticks = search_now_ticks();
     double common_start = makhos_os_monotonic_freq() > 0
@@ -11034,16 +9971,8 @@ MAKHOS_API int makhos_lazy_smp_run(
     lazy->control.deadline_ticks = lazy->control.has_deadline
         ? search_deadline_ticks_from_now(common_start_ticks, time_ms)
         : 0;
-#else
-    double common_start = search_now_seconds();
-    lazy->control.deadline = lazy->control.has_deadline
-        ? common_start + (double)time_ms / 1000.0
-        : 0.0;
-#endif
-#if MAKHOS_SMART_TIME
     int smp_soft_ms = lazy->workers[0].pending_soft_time_ms;
     lazy->workers[0].pending_soft_time_ms = 0;
-#endif
 
 #if MAKHOS_PERSISTENT_SMP_POOL
     NativeLazySmpJob *jobs = lazy->jobs;
@@ -11066,19 +9995,15 @@ MAKHOS_API int makhos_lazy_smp_run(
         w0->start = common_start;
         w0->has_deadline = lazy->control.has_deadline;
         w0->deadline = lazy->control.deadline;
-#if MAKHOS_SPEEDPACK_V3B
         w0->deadline_ticks = lazy->control.deadline_ticks;
-#endif
         w0->lazy_smp_control = &lazy->control;
         w0->lazy_worker_index = 0U;
-#if MAKHOS_SMART_TIME
         if (smp_soft_ms > 0 && time_ms > 0) {
             int capped = smp_soft_ms < time_ms ? smp_soft_ms : time_ms;
             w0->soft_time_sec = (double)capped / 1000.0;
         } else {
             w0->soft_time_sec = 0.0;
         }
-#endif
     }
     memset(&jobs[0].result, 0, sizeof(jobs[0].result));
     jobs[0].status = 0;
@@ -11128,18 +10053,14 @@ MAKHOS_API int makhos_lazy_smp_run(
         context->start = common_start;
         context->has_deadline = lazy->control.has_deadline;
         context->deadline = lazy->control.deadline;
-#if MAKHOS_SPEEDPACK_V3B
         context->deadline_ticks = lazy->control.deadline_ticks;
-#endif
         context->lazy_smp_control = &lazy->control;
-#if MAKHOS_SMART_TIME
         if (index == 0 && smp_soft_ms > 0 && time_ms > 0) {
             int capped = smp_soft_ms < time_ms ? smp_soft_ms : time_ms;
             context->soft_time_sec = (double)capped / 1000.0;
         } else {
             context->soft_time_sec = 0.0;
         }
-#endif
 #if MAKHOS_LOCKLESS_TT
         /* One search is one TT generation for every worker. */
         context->generation = lazy->workers[0].generation;
@@ -11498,7 +10419,6 @@ MAKHOS_API uint64_t makhos_search_tt_entry_bytes(void) {
     return (uint64_t)sizeof(NativeTTEntry);
 }
 
-#if MAKHOS_SPEEDPACK_V3
 MAKHOS_API int makhos_search_tt_large_pages(void *handle) {
     if (handle == NULL) return 0;
     const NativeSearchContext *context = handle;
@@ -11517,7 +10437,6 @@ MAKHOS_API int makhos_lazy_smp_tt_large_pages(void *handle) {
     return makhos_search_tt_large_pages(&lazy->workers[0]);
 }
 #endif
-#endif
 
 MAKHOS_API int makhos_search_compact_move_selftest(void) {
     Move original;
@@ -11531,7 +10450,6 @@ MAKHOS_API int makhos_search_compact_move_selftest(void) {
     for (uint8_t index = 0; index < original.capture_count; ++index) {
         original.captured[index] = (uint8_t)((index * 11 + 5) & 31);
     }
-#if MAKHOS_COMPACT_TT
     NativeCompactMove compact;
     compact_tt_move(&compact, &original);
     if (!same_compact_tt_move(&original, &compact)) return 1;
@@ -11555,9 +10473,6 @@ MAKHOS_API int makhos_search_compact_move_selftest(void) {
     changed.promotes = 0;
     if (same_compact_tt_move(&changed, &compact)) return 6;
     return 0;
-#else
-    return 1;
-#endif
 }
 
 MAKHOS_API int makhos_search_run(
@@ -11609,7 +10524,6 @@ MAKHOS_API int makhos_search_run(
     return status;
 }
 
-#if MAKHOS_SMART_TIME
 MAKHOS_API int makhos_search_set_soft_time_ms(void *handle, int soft_time_ms) {
     if (handle == NULL || soft_time_ms < 0 || soft_time_ms > 3600000) return 1;
     NativeSearchContext *context = handle;
@@ -11617,11 +10531,9 @@ MAKHOS_API int makhos_search_set_soft_time_ms(void *handle, int soft_time_ms) {
     return 0;
 }
 
-#if MAKHOS_SMART_TIME_V2
 MAKHOS_API int makhos_smart_time_v2_available(void) {
     return 1;
 }
-#endif
 
 #if MAKHOS_NATIVE_LAZY_SMP
 MAKHOS_API int makhos_lazy_smp_set_soft_time_ms(void *handle, int soft_time_ms) {
@@ -11631,7 +10543,6 @@ MAKHOS_API int makhos_lazy_smp_set_soft_time_ms(void *handle, int soft_time_ms) 
     lazy->workers[0].pending_soft_time_ms = soft_time_ms;
     return 0;
 }
-#endif
 #endif
 
 #if MAKHOS_ITERATIVE_SESSION
@@ -11749,7 +10660,6 @@ MAKHOS_API int makhos_search_session_end(void *handle) {
 }
 #endif
 
-#if MAKHOS_EXPERIMENTAL_SEARCH_APIS
 MAKHOS_API int makhos_search_fixed(
     void *handle,
     uint32_t red,
@@ -11852,7 +10762,6 @@ MAKHOS_API int makhos_search_window(
         context, root, depth, alpha, beta, result
     );
 }
-#endif
 
 MAKHOS_API int makhos_fnv1a_file_ranges(
     const char *path,
