@@ -1084,3 +1084,127 @@ def get_default_engine(
             native_search_error,
         )
     return GLOBAL_ENGINE
+
+
+class EngineSession:
+    """Instance-scoped engine lifecycle container (no shared module globals).
+
+    Enables parallel tests, multi-engine arena matches, and self-play workers
+    within one Python process without colliding on ``GLOBAL_ENGINE`` or
+    module-level overrides.
+    """
+
+    def __init__(
+        self,
+        *,
+        native_library: str | Path | None = None,
+        nnue_model: str | Path | None = None,
+        native_endgame: bool = DEFAULT_NATIVE_ENDGAME_ENABLED,
+        native_endgame_library: str | Path | None = None,
+        rules_profile: str = "project",
+    ) -> None:
+        if native_library is None and nnue_model is not None:
+            raise ValueError("nnue_model requires an explicit native_library")
+        if rules_profile not in RULE_PROFILES:
+            raise ValueError(
+                "rules_profile must be project, external-no-repetition or invincible2"
+            )
+        self.native_library: Path | None = (
+            None if native_library is None else Path(native_library).resolve()
+        )
+        self.nnue_model: Path | None = (
+            None if nnue_model is None else Path(nnue_model).resolve()
+        )
+        self.native_endgame: bool = bool(native_endgame or native_endgame_library is not None)
+        self.native_endgame_library: Path | None = (
+            None if native_endgame_library is None else Path(native_endgame_library).resolve()
+        )
+        self.rules_profile: str = rules_profile
+        self.search_lock = threading.RLock()
+        self.engine: Engine | None = None
+        self.config: tuple[int, int, str, str, str | None, bool, str | None] | None = None
+        self.provenance: dict[str, object] | None = None
+
+    def get_engine(
+        self,
+        *,
+        threads: int = DEFAULT_ENGINE_THREADS,
+        hash_mb: int = DEFAULT_ENGINE_HASH_MB,
+        rules_profile: str | None = None,
+    ) -> Engine:
+        profile_name = self.rules_profile if rules_profile is None else rules_profile
+        if profile_name not in RULE_PROFILES:
+            raise ValueError(
+                "rules_profile must be project, external-no-repetition or invincible2"
+            )
+        rules = RULE_PROFILES[profile_name]
+        native_dll = self.native_library or production_native_library()
+        endgame_lib = (
+            None
+            if self.native_endgame_library is None
+            else str(self.native_endgame_library)
+        )
+        config = (
+            threads,
+            hash_mb,
+            profile_name,
+            str(native_dll.resolve()),
+            None if self.nnue_model is None else str(self.nnue_model.resolve()),
+            self.native_endgame,
+            endgame_lib,
+        )
+        with self.search_lock:
+            if self.engine is None or self.config != config:
+                self._close_locked()
+                native_search = None
+                native_error = None
+                if native_dll.exists():
+                    try:
+                        native_search = _create_native_search(
+                            native_dll,
+                            threads=threads,
+                            hash_mb=hash_mb,
+                            nnue_model=self.nnue_model,
+                        )
+                    except Exception as err:
+                        if self.nnue_model is not None:
+                            raise RuntimeError(f"NNUE startup failed: {err}") from err
+                        native_error = str(err)
+                self.engine = Engine(
+                    rules=rules,
+                    exact_piece_limit=2,
+                    native_tablebase=None,
+                    native_search=native_search,
+                    native_endgame_enabled=self.native_endgame,
+                )
+                self.engine.native_endgame_library = self.native_endgame_library
+                if native_error is not None:
+                    self.engine.last_native_error = native_error
+                self.config = config
+                self.provenance = _native_search_provenance(
+                    native_dll, native_search, native_error
+                )
+            return self.engine
+
+    def _close_locked(self) -> None:
+        if self.engine is not None:
+            detach_search_tablebase(self.engine)
+            if self.engine.native_search is not None:
+                self.engine.native_search.close()
+            if getattr(self.engine, "native_endgame_search", None) is not None:
+                self.engine.native_endgame_search.close()
+            if getattr(self.engine, "native_endgame_tablebase", None) is not None:
+                self.engine.native_endgame_tablebase.close()
+            self.engine = None
+        self.config = None
+        self.provenance = None
+
+    def close(self) -> None:
+        with self.search_lock:
+            self._close_locked()
+
+    def __enter__(self) -> "EngineSession":
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self.close()

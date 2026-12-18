@@ -97,7 +97,7 @@ Full hashes and generator bindings are recorded in [TABLEBASE_PROVENANCE.json](T
 
 | Path | Contents |
 |---|---|
-| `native/` | C17 search, multi-ISA NNUE kernels, CPUID detector, Win32/POSIX sync primitives, tablebase readers & builders |
+| `native/` | C17 unity driver (`makhos_native.c`), modular core (`native/core/`: movegen, TT, HCE, search, SMP, C ABI), multi-ISA NNUE kernels, CPUID detector, Win32/POSIX sync primitives, tablebases |
 | `Makefile` | POSIX / Linux / macOS build, Perft, verification, sanitizer, and Universal bundle targets |
 | `makhos/` | UCI protocol, CLI, OpeningBook, hash-bound release/ISA loader, native ctypes bridge, and reference rules |
 | `tests/` | Unit, parity, release, UCI, and native verification suite (source-only safe) |
