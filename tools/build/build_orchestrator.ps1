@@ -90,36 +90,6 @@ param(
     [switch]$SmpNmpTaintVerify,
 
     [Parameter(Mandatory=$false)]
-    [switch]$CorrHist,
-
-    [Parameter(Mandatory=$false)]
-    [switch]$CorrHistRaw,
-
-    [Parameter(Mandatory=$false)]
-    [switch]$ContHist,
-
-    [Parameter(Mandatory=$false)]
-    [switch]$HistDecay,
-
-    [Parameter(Mandatory=$false)]
-    [switch]$AdaptiveNmp,
-
-    [Parameter(Mandatory=$false)]
-    [switch]$CutNodeLmr,
-
-    [Parameter(Mandatory=$false)]
-    [switch]$HistLmr,
-
-    [Parameter(Mandatory=$false)]
-    [int]$HistLmrDiv = 0,
-
-    [Parameter(Mandatory=$false)]
-    [int]$HistLmrMax = 0,
-
-    [Parameter(Mandatory=$false)]
-    [int]$HistLmrBias = 0,
-
-    [Parameter(Mandatory=$false)]
     [switch]$SpeedPackV2,
 
     [Parameter(Mandatory=$false)]
@@ -204,16 +174,6 @@ if ($QsearchFast) { $CandidateSwitches += 'QsearchFast' }
 if ($NmpZugVerify) { $CandidateSwitches += 'NmpZugVerify' }
 if ($SmpFrontierVote) { $CandidateSwitches += 'SmpFrontierVote' }
 if ($SmpNmpTaintVerify) { $CandidateSwitches += 'SmpNmpTaintVerify' }
-if ($CorrHist) { $CandidateSwitches += 'CorrHist' }
-if ($CorrHistRaw) { $CandidateSwitches += 'CorrHistRaw' }
-if ($ContHist) { $CandidateSwitches += 'ContHist' }
-if ($HistDecay) { $CandidateSwitches += 'HistDecay' }
-if ($AdaptiveNmp) { $CandidateSwitches += 'AdaptiveNmp' }
-if ($CutNodeLmr) { $CandidateSwitches += 'CutNodeLmr' }
-if ($HistLmr) { $CandidateSwitches += 'HistLmr' }
-if ($HistLmrDiv -gt 0) { $CandidateSwitches += 'HistLmrDiv' }
-if ($HistLmrMax -gt 0) { $CandidateSwitches += 'HistLmrMax' }
-if ($HistLmrBias -ne 0) { $CandidateSwitches += 'HistLmrBias' }
 if ($SpeedPackV2) { $CandidateSwitches += 'SpeedPackV2' }
 if ($SpeedPackV3B) { $SpeedPackV3 = $true }
 if ($SpeedPackV3) { $CandidateSwitches += 'SpeedPackV3' }
@@ -907,16 +867,6 @@ switch ($Variant) {
             $Flags += '-DMAKHOS_NMP_TAINT_VERIFY=1'
             $Flags += '-DMAKHOS_NMP_TAINT_SMP_ONLY=1'
         }
-        if ($CorrHist) { $Flags += '-DMAKHOS_CORR_HIST=1' }
-        if ($CorrHistRaw) { $Flags += '-DMAKHOS_CORR_HIST=1'; $Flags += '-DMAKHOS_CORR_HIST_RAW=1' }
-        if ($ContHist) { $Flags += '-DMAKHOS_CONT_HIST=1' }
-        if ($HistDecay) { $Flags += '-DMAKHOS_HIST_DECAY=1' }
-        if ($AdaptiveNmp) { $Flags += '-DMAKHOS_ADAPTIVE_NMP=1' }
-        if ($CutNodeLmr) { $Flags += '-DMAKHOS_CUT_NODE_LMR=1' }
-        if ($HistLmr) { $Flags += '-DMAKHOS_HIST_LMR=1' }
-        if ($HistLmrDiv -gt 0) { $Flags += "-DMAKHOS_HIST_LMR_DIV=$HistLmrDiv" }
-        if ($HistLmrMax -gt 0) { $Flags += "-DMAKHOS_HIST_LMR_MAX=$HistLmrMax" }
-        if ($HistLmrBias -ne 0) { $Flags += "-DMAKHOS_HIST_LMR_BIAS=$HistLmrBias" }
         if ($SpeedPackV2) {
             $Flags += '-DMAKHOS_QSEARCH_CAPTURE_ONLY=1'
             $Flags += '-DMAKHOS_FAST_QUIET_MOBILITY=1'
