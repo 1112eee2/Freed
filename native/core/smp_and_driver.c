@@ -246,6 +246,7 @@ static void prepare_native_search(
         context->soft_time_sec = 0.0;
     }
     context->pending_soft_time_ms = 0;
+    atomic_store_explicit(&context->external_stop, false, memory_order_relaxed);
 }
 
 static bool initialize_native_search(
@@ -685,6 +686,21 @@ static int execute_native_search_impl(
         context->cached_root_key = root_key;
         context->cached_root_best = iteration_move;
         context->has_cached_root_best = true;
+        if (lazy_worker_index == 0 && context->info_callback != NULL) {
+            context->info_callback(
+                (int)completed_depth,
+                completed_score,
+                context->nodes,
+                search_elapsed_ms(context),
+                completed_pv,
+                completed_pv_length,
+                context->info_user_data
+            );
+        }
+        if (atomic_load_explicit(&context->external_stop, memory_order_relaxed)) {
+            context->stopped = true;
+            break;
+        }
         if (lazy_worker_index == 0 && context->soft_time_sec > 0.0) {
             double elapsed = search_now_seconds() - context->start;
             double max_sec = context->has_deadline

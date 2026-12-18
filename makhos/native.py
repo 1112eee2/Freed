@@ -36,6 +36,18 @@ class _PackedMove(ctypes.Structure):
     ]
 
 
+_SearchInfoCallback = ctypes.CFUNCTYPE(
+    None,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_uint64,
+    ctypes.c_uint32,
+    ctypes.POINTER(_PackedMove),
+    ctypes.c_uint8,
+    ctypes.c_void_p,
+)
+
+
 class _SearchResult(ctypes.Structure):
     _fields_ = [
         ("score", ctypes.c_int32),
@@ -661,6 +673,7 @@ class NativeSearch(_NnueCandidateBinding):
         self.hash_power = hash_power
         self._library = ctypes.CDLL(str(self.path.resolve()))
         self._lock = threading.RLock()
+        self._handle_lock = threading.Lock()
         self._handle: int | None = None
         self._closed = False
         self.supports_fixed_search = False
@@ -681,6 +694,8 @@ class NativeSearch(_NnueCandidateBinding):
         self.supports_clock_off = False
         self.supports_smart_time = False
         self.supports_smart_time_v2 = False
+        self.supports_stop = False
+        self.supports_info_callback = False
         self._tablebase = None
         self._tablebase_release = None
         self._tablebase_errors_seen = 0
@@ -818,6 +833,20 @@ class NativeSearch(_NnueCandidateBinding):
                 ctypes.c_int,
             ]
             library.makhos_search_set_soft_time_ms.restype = ctypes.c_int
+        self.supports_stop = hasattr(library, "makhos_search_request_stop")
+        if self.supports_stop:
+            library.makhos_search_request_stop.argtypes = [ctypes.c_void_p]
+            library.makhos_search_request_stop.restype = ctypes.c_int
+        self.supports_info_callback = hasattr(
+            library, "makhos_search_set_info_callback"
+        )
+        if self.supports_info_callback:
+            library.makhos_search_set_info_callback.argtypes = [
+                ctypes.c_void_p,
+                _SearchInfoCallback,
+                ctypes.c_void_p,
+            ]
+            library.makhos_search_set_info_callback.restype = ctypes.c_int
         self.supports_tablebase_draw = hasattr(
             library, "makhos_search_attach_tablebase"
         )
@@ -1182,16 +1211,26 @@ class NativeSearch(_NnueCandidateBinding):
             self._tablebase_errors_seen = errors
             raise RuntimeError("native tablebase probe failed during search")
 
+    def request_stop(self) -> bool:
+        """Signal an in-flight persistent native search to stop immediately."""
+        if not self.persistent or not self.supports_stop:
+            return False
+        with self._handle_lock:
+            if self._closed or self._handle is None:
+                return False
+            return self._library.makhos_search_request_stop(self._handle) == 0
+
     def close(self) -> None:
         with self._lock:
             if self._closed:
                 return
             self._detach_tablebase_locked()
-            if self._handle is not None:
-                self._library.makhos_search_destroy(self._handle)
-                self._handle = None
+            with self._handle_lock:
+                if self._handle is not None:
+                    self._library.makhos_search_destroy(self._handle)
+                    self._handle = None
+                self._closed = True
             self._iterative_session_active = False
-            self._closed = True
 
     def _require_open(self) -> None:
         if self._closed:
@@ -1459,6 +1498,7 @@ class NativeSearch(_NnueCandidateBinding):
         repetition_limit: int | None,
         history: Mapping[tuple[tuple[int, ...], int], int] | None = None,
         soft_time_ms: int | None = None,
+        info_callback=None,
     ) -> NativeSearchResult:
         red, black, kings = _bitboards(state)
         history_items = [
@@ -1499,13 +1539,31 @@ class NativeSearch(_NnueCandidateBinding):
                     self._library.makhos_search_set_soft_time_ms(
                         handle, int(soft_time_ms) if soft_time_ms else 0
                     )
-                status = self._library.makhos_search_run(
-                    handle,
-                    *common_args,
-                    history_array if history_items else None,
-                    len(history_items),
-                    ctypes.byref(result),
-                )
+                c_callback = None
+                if info_callback is not None and self.supports_info_callback:
+                    def _trampoline(d, score, nodes, elapsed_ms, pv_ptr, pv_len, _ud):
+                        try:
+                            n = min(int(pv_len), MAX_PLY)
+                            pv_moves = tuple(_unpack_move(pv_ptr[i]) for i in range(n))
+                            info_callback(int(d), int(score), int(nodes), int(elapsed_ms), pv_moves)
+                        except Exception:
+                            pass
+
+                    c_callback = _SearchInfoCallback(_trampoline)
+                    self._library.makhos_search_set_info_callback(handle, c_callback, None)
+                try:
+                    status = self._library.makhos_search_run(
+                        handle,
+                        *common_args,
+                        history_array if history_items else None,
+                        len(history_items),
+                        ctypes.byref(result),
+                    )
+                finally:
+                    if c_callback is not None:
+                        self._library.makhos_search_set_info_callback(
+                            handle, _SearchInfoCallback(), None
+                        )
             else:
                 status = self._library.makhos_search(
                     *common_args,
@@ -1740,6 +1798,7 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         self.requested_hash_mb = hash_mb
         self._library = ctypes.CDLL(str(self.path.resolve()))
         self._lock = threading.RLock()
+        self._handle_lock = threading.Lock()
         self._handle: int | None = None
         self._closed = False
         self.nnue_enabled = False
@@ -1754,6 +1813,8 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         self.supports_clock_off = False
         self.supports_smart_time = False
         self.supports_smart_time_v2 = False
+        self.supports_stop = False
+        self.supports_info_callback = False
         self._tablebase = None
         self._tablebase_release = None
         self._tablebase_errors_seen = 0
@@ -1851,6 +1912,20 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
                 ctypes.c_int,
             ]
             library.makhos_lazy_smp_set_soft_time_ms.restype = ctypes.c_int
+        self.supports_stop = hasattr(library, "makhos_lazy_smp_request_stop")
+        if self.supports_stop:
+            library.makhos_lazy_smp_request_stop.argtypes = [ctypes.c_void_p]
+            library.makhos_lazy_smp_request_stop.restype = ctypes.c_int
+        self.supports_info_callback = hasattr(
+            library, "makhos_lazy_smp_set_info_callback"
+        )
+        if self.supports_info_callback:
+            library.makhos_lazy_smp_set_info_callback.argtypes = [
+                ctypes.c_void_p,
+                _SearchInfoCallback,
+                ctypes.c_void_p,
+            ]
+            library.makhos_lazy_smp_set_info_callback.restype = ctypes.c_int
         self.supports_tablebase_draw = hasattr(
             library, "makhos_lazy_smp_attach_tablebase"
         )
@@ -2004,15 +2079,25 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         if status != 0:
             raise RuntimeError(f"native Lazy-SMP clear failed ({status})")
 
+    def request_stop(self) -> bool:
+        """Signal an in-flight Lazy-SMP native search to stop immediately."""
+        if not self.supports_stop:
+            return False
+        with self._handle_lock:
+            if self._closed or self._handle is None:
+                return False
+            return self._library.makhos_lazy_smp_request_stop(self._handle) == 0
+
     def close(self) -> None:
         with self._lock:
             if self._closed:
                 return
             self._detach_tablebase_locked()
-            if self._handle is not None:
-                self._library.makhos_lazy_smp_destroy(self._handle)
-                self._handle = None
-            self._closed = True
+            with self._handle_lock:
+                if self._handle is not None:
+                    self._library.makhos_lazy_smp_destroy(self._handle)
+                    self._handle = None
+                self._closed = True
 
     def __enter__(self) -> "NativeLazySmpSearch":
         return self
@@ -2036,6 +2121,7 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         repetition_limit: int | None,
         history: Mapping[tuple[tuple[int, ...], int], int] | None = None,
         soft_time_ms: int | None = None,
+        info_callback=None,
     ) -> NativeSearchResult:
         red, black, kings = _bitboards(state)
         history_items = [
@@ -2062,21 +2148,39 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
                 self._library.makhos_lazy_smp_set_soft_time_ms(
                     handle, int(soft_time_ms) if soft_time_ms else 0
                 )
-            status = self._library.makhos_lazy_smp_run(
-                handle,
-                red,
-                black,
-                kings,
-                state.turn,
-                native_clock,
-                depth,
-                time_ms or 0,
-                native_no_progress,
-                repetition_limit or 0,
-                history_array if history_items else None,
-                len(history_items),
-                ctypes.byref(result),
-            )
+            c_callback = None
+            if info_callback is not None and self.supports_info_callback:
+                def _trampoline(d, score, nodes, elapsed_ms, pv_ptr, pv_len, _ud):
+                    try:
+                        n = min(int(pv_len), MAX_PLY)
+                        pv_moves = tuple(_unpack_move(pv_ptr[i]) for i in range(n))
+                        info_callback(int(d), int(score), int(nodes), int(elapsed_ms), pv_moves)
+                    except Exception:
+                        pass
+
+                c_callback = _SearchInfoCallback(_trampoline)
+                self._library.makhos_lazy_smp_set_info_callback(handle, c_callback, None)
+            try:
+                status = self._library.makhos_lazy_smp_run(
+                    handle,
+                    red,
+                    black,
+                    kings,
+                    state.turn,
+                    native_clock,
+                    depth,
+                    time_ms or 0,
+                    native_no_progress,
+                    repetition_limit or 0,
+                    history_array if history_items else None,
+                    len(history_items),
+                    ctypes.byref(result),
+                )
+            finally:
+                if c_callback is not None:
+                    self._library.makhos_lazy_smp_set_info_callback(
+                        handle, _SearchInfoCallback(), None
+                    )
             if status == 0:
                 self._check_tablebase_errors_locked()
         if status != 0:

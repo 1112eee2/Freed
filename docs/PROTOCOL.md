@@ -29,14 +29,14 @@ is `B:BM25,26:BK29:RM6:RK1` (side to move first, squares 1–32) and a move is
 | `ucinewgame` | clears hash, search history, and book state |
 | `position startpos [moves …]` | |
 | `position fen <position> [moves …]` | |
-| `go …` | one `info` line, `info string wdl …`, `bestmove <move>` (and, when the search DLL has the main-search tablebase and it is attached, `info string tablebase probes P draws D decisive C errors E`: this search's counters) |
-| `stop`, `quit` | |
+| `go …` | per-depth `info` lines (live as each depth completes when supported), `info string wdl …`, `bestmove <move>` (and, when the search DLL has the main-search tablebase and it is attached, `info string tablebase probes P draws D decisive C errors E`: this search's counters) |
+| `stop`, `quit` | immediately signals any running search to abort via atomic stop flag and emits `bestmove` |
 
 `go` takes `depth N`, `movetime MS`, `btime MS`, `wtime MS`, `binc MS`,
-`winc MS` and `movestogo N`. `btime`/`binc` belong to side B of the position
+`winc MS`, `movestogo N`, and `infinite`. `btime`/`binc` belong to side B of the position
 text, the side that moves first from `startpos`; `wtime`/`winc` belong to
-side R. A clock is turned into a move time the same way as in SPRT matches.
-A timed search is not cut short by a fixed depth.
+side R. `go infinite` bypasses opening book probing and searches until `stop`
+(or `MAX_SEARCH_DEPTH`). A timed search is not cut short by a fixed depth.
 
 Send the whole game as `position startpos moves …`: repetition and the 80-ply
 rule are counted from the moves. A `fen` position starts with an empty history
@@ -114,14 +114,16 @@ is `info string error: …` followed by `bestmove (none)`:
 
 - an illegal move or a bad position in the last `position` command;
 - a finished game (no legal move, repetition, and under `project` the 80-ply rule);
-- `go infinite`, `go ponder` and other parameters not listed above;
+- `go ponder` and other parameters not listed above;
 - an endgame root while TB3 is not loaded (as in the GUI, such a root is not
   searched without it); under `invincible2`, a root of at most 6 pieces while
   the clockless tables are unavailable;
 - a selected NNUE that did not run.
 
-The search cannot be interrupted. `stop` and `quit` wait for it to finish
-within its own limits. `isready` is answered at once, even during a search.
+`stop` and `quit` interrupt an active search immediately (via atomic stop flags
+in V3+ native builds and the Python fallback; older V2 DLLs without
+`makhos_search_request_stop` gracefully fall back to waiting for their current
+time limit). `isready` is answered at once, even during a search.
 
 The protocol does not take the GUI's interactive lease, so batch work such as
 an SPRT match keeps running beside it.

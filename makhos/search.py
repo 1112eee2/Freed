@@ -421,6 +421,8 @@ class Engine:
         self.nodes = 0
         self.tablebase_hits = 0
         self._deadline: float | None = None
+        self._stop_requested: bool = False
+        self._allow_stop: bool = False
         self._move_hints: dict[tuple[tuple[int, ...], int], Move] = {}
         self._tt: dict[tuple[tuple[int, ...], int], TTEntry] = {}
         self._killer_moves: dict[int, list[Move]] = {}
@@ -454,6 +456,16 @@ class Engine:
             state, repetition_count=repetition_count, rules=self.rules
         )
 
+    def request_stop(self) -> None:
+        """Request an active search (native or Python fallback) to stop ASAP."""
+        self._stop_requested = True
+        stopper = getattr(self.native_search, "request_stop", None)
+        if callable(stopper):
+            try:
+                stopper()
+            except Exception:
+                pass
+
     def search(
         self,
         state: State,
@@ -461,8 +473,11 @@ class Engine:
         *,
         mode: Mode | str = Mode.BEST,
         history: Mapping[tuple[tuple[int, ...], int], int] | None = None,
+        info_callback: Callable[[int, int, int, int, tuple[Move, ...]], None] | None = None,
     ) -> SearchResult:
         mode = Mode(mode)
+        self._stop_requested = False
+        self._allow_stop = False
         self.last_native_error = None
         self.last_search_backend = "python"
         start = time.perf_counter()
@@ -607,6 +622,10 @@ class Engine:
                     self.native_search, "supports_smart_time", False
                 ):
                     search_kwargs["soft_time_ms"] = limits.soft_time_ms
+                if info_callback is not None and getattr(
+                    self.native_search, "supports_info_callback", False
+                ):
+                    search_kwargs["info_callback"] = info_callback
                 native_result = self.native_search.search(state, **search_kwargs)
                 return self._native_result(
                     state,
@@ -632,6 +651,19 @@ class Engine:
                 break
             completed = candidates
             completed_depth = depth
+            self._allow_stop = True
+            if info_callback is not None and candidates:
+                best_cand = max(candidates, key=lambda item: item.score)
+                elapsed_ms = round((time.perf_counter() - start) * 1000)
+                info_callback(
+                    completed_depth,
+                    best_cand.score,
+                    self.nodes,
+                    elapsed_ms,
+                    best_cand.pv,
+                )
+            if self._stop_requested:
+                break
             root_moves = tuple(candidate.move for candidate in sorted(
                 candidates, key=lambda item: item.score, reverse=True
             ))
@@ -1059,6 +1091,8 @@ class Engine:
         )
 
     def _check_time(self) -> None:
+        if self._stop_requested and self._allow_stop:
+            raise SearchTimeout
         if self._deadline is not None and (self.nodes & 63) == 0:
             if time.perf_counter() >= self._deadline:
                 raise SearchTimeout

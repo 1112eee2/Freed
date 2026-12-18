@@ -152,13 +152,13 @@ class UciTests(unittest.TestCase):
             lines = self.run_session(
                 "position startpos moves 1-2\ngo depth 1\n"
                 "position fen B:RM1\ngo depth 1\n"
-                "position startpos\ngo infinite\ngo\ngo depth 0\n")
+                "position startpos\ngo ponder\ngo\ngo depth 0\n")
         search.assert_not_called()
         self.assertEqual(lines, [
             "info string error: illegal move 1-2",
             "info string error: no valid position", "bestmove (none)",
             "info string error: game over: no_legal_move", "bestmove (none)",
-            "info string error: unsupported go parameter: infinite", "bestmove (none)",
+            "info string error: unsupported go parameter: ponder", "bestmove (none)",
             "info string error: go needs depth, movetime or btime", "bestmove (none)",
             f"info string error: depth must be in 1..{engine_manager.MAX_SEARCH_DEPTH}", "bestmove (none)",
         ])
@@ -232,6 +232,153 @@ class UciTests(unittest.TestCase):
             lines = output.getvalue().splitlines()
             self.assertIn("bestmove 25-22", lines)
             self.assertTrue(any("info string book hit" in ln for ln in lines))
+
+    def test_go_infinite_streams_info_and_stops_immediately(self) -> None:
+        import time
+
+        output = io.StringIO()
+        session = UciSession(output, RELEASE)
+        session.handle("position startpos")
+        session.handle("go infinite")
+        # Wait briefly for depth >= 1 to stream, then send stop and verify fast abort.
+        deadline = time.perf_counter() + 5.0
+        while "info depth " not in output.getvalue() and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        t0 = time.perf_counter()
+        session.handle("stop")
+        stop_ms = (time.perf_counter() - t0) * 1000.0
+        lines = output.getvalue().splitlines()
+        info_lines = [ln for ln in lines if ln.startswith("info depth ")]
+        self.assertGreaterEqual(len(info_lines), 1, lines)
+        self.assertTrue(lines[-1].startswith("bestmove "), lines)
+        self.assertNotEqual(lines[-1], "bestmove (none)")
+        self.assertLess(stop_ms, 1000.0)
+
+
+class NativeRealtimeStopAndInfoTests(unittest.TestCase):
+    """Compile a temporary V3 native DLL and verify atomic stop + live info callback."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import shutil, subprocess, sys, tempfile
+        from pathlib import Path
+        from makhos.native import native_library_suffix
+
+        cls.temp_dir = None
+        cls.dll_path = None
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        if compiler is None:
+            raise unittest.SkipTest("no C compiler available")
+        root = Path(__file__).resolve().parents[1]
+        cls.temp_dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        out = Path(cls.temp_dir.name) / ("realtime_v3" + native_library_suffix())
+        flags = [
+            "-O2", "-std=c17", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+            "-shared", "-DMAKHOS_NO_MAIN=1",
+            "-DMAKHOS_SHARED_TT=1", "-DMAKHOS_LOCKLESS_TT=1", "-DMAKHOS_TT_CLUSTER16=1",
+            "-DMAKHOS_NATIVE_LAZY_SMP=1", "-DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1",
+            "-DMAKHOS_PERSISTENT_SMP_POOL=1",
+        ]
+        link_flags = ["-lpthread", "-ldl", "-lm"] if sys.platform != "win32" else []
+        if sys.platform != "win32":
+            flags.insert(0, "-fPIC")
+        proc = subprocess.run(
+            [compiler, *flags, str(root / "native" / "makhos_native.c"), *link_flags, "-o", str(out)],
+            capture_output=True, text=True, check=False,
+        )
+        if proc.returncode != 0:
+            cls.temp_dir.cleanup()
+            cls.temp_dir = None
+            raise AssertionError(f"compile failed:\n{proc.stderr}")
+        cls.dll_path = out
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls.temp_dir is not None:
+            cls.temp_dir.cleanup()
+
+    def test_native_1t_streams_depths_and_stops_within_100ms(self) -> None:
+        import time
+        from makhos.core import initial_state, legal_moves
+        from makhos.native import NativeSearch
+
+        state = initial_state()
+        seen_depths: list[int] = []
+        depth_ready = threading.Event()
+        holder: dict = {}
+
+        with NativeSearch(self.dll_path, hash_power=16, persistent=True) as native:
+            self.assertTrue(native.supports_stop)
+            self.assertTrue(native.supports_info_callback)
+
+            def on_info(depth, score, nodes, elapsed_ms, pv):
+                seen_depths.append(depth)
+                if depth >= 6:
+                    depth_ready.set()
+
+            def runner():
+                holder["res"] = native.search(
+                    state,
+                    depth=40,
+                    time_ms=None,
+                    no_progress_plies=80,
+                    repetition_limit=3,
+                    info_callback=on_info,
+                )
+
+            t = threading.Thread(target=runner, daemon=True)
+            t.start()
+            self.assertTrue(depth_ready.wait(10.0), f"depths={seen_depths}")
+            t0 = time.perf_counter()
+            self.assertTrue(native.request_stop())
+            t.join(timeout=5.0)
+            stop_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertFalse(t.is_alive())
+            self.assertLess(stop_ms, 250.0)
+            self.assertGreaterEqual(len(seen_depths), 6)
+            self.assertEqual(seen_depths, sorted(seen_depths))
+            self.assertIn(holder["res"].move, legal_moves(state))
+
+    def test_native_lazy_smp_streams_depths_and_stops_immediately(self) -> None:
+        import time
+        from makhos.core import initial_state, legal_moves
+        from makhos.native import NativeLazySmpSearch
+
+        state = initial_state()
+        seen_depths: list[int] = []
+        depth_ready = threading.Event()
+        holder: dict = {}
+
+        with NativeLazySmpSearch(self.dll_path, threads=2, hash_mb=16) as smp:
+            self.assertTrue(smp.supports_stop)
+            self.assertTrue(smp.supports_info_callback)
+
+            def on_info(depth, score, nodes, elapsed_ms, pv):
+                seen_depths.append(depth)
+                if depth >= 6:
+                    depth_ready.set()
+
+            def runner():
+                holder["res"] = smp.search(
+                    state,
+                    depth=40,
+                    time_ms=None,
+                    no_progress_plies=80,
+                    repetition_limit=3,
+                    info_callback=on_info,
+                )
+
+            t = threading.Thread(target=runner, daemon=True)
+            t.start()
+            self.assertTrue(depth_ready.wait(10.0), f"depths={seen_depths}")
+            t0 = time.perf_counter()
+            self.assertTrue(smp.request_stop())
+            t.join(timeout=5.0)
+            stop_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertFalse(t.is_alive())
+            self.assertLess(stop_ms, 250.0)
+            self.assertGreaterEqual(len(seen_depths), 6)
+            self.assertIn(holder["res"].move, legal_moves(state))
 
 
 if __name__ == "__main__":

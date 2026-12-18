@@ -1472,6 +1472,22 @@ static bool search_time_expired(NativeSearchContext *context) {
 #if MAKHOS_PERSISTENT_SMP_POOL
     if (MAKHOS_UNLIKELY(context->stopped)) return true;
     if (MAKHOS_UNLIKELY((context->nodes & UINT64_C(1023)) == 0)) {
+        if (MAKHOS_UNLIKELY(atomic_load_explicit(
+            &context->external_stop,
+            memory_order_relaxed
+        ))) {
+            context->stopped = true;
+#if MAKHOS_NATIVE_LAZY_SMP
+            if (context->lazy_smp_control != NULL) {
+                atomic_store_explicit(
+                    &context->lazy_smp_control->stop,
+                    true,
+                    memory_order_release
+                );
+            }
+#endif
+            return true;
+        }
 #if MAKHOS_NATIVE_LAZY_SMP
         if (context->lazy_smp_control != NULL) {
             if (atomic_load_explicit(
@@ -1505,6 +1521,22 @@ static bool search_time_expired(NativeSearchContext *context) {
     return false;
 #else
     if (context->stopped) return true;
+    if ((context->nodes & UINT64_C(1023)) == 0 && atomic_load_explicit(
+        &context->external_stop,
+        memory_order_relaxed
+    )) {
+        context->stopped = true;
+#if MAKHOS_NATIVE_LAZY_SMP
+        if (context->lazy_smp_control != NULL) {
+            atomic_store_explicit(
+                &context->lazy_smp_control->stop,
+                true,
+                memory_order_release
+            );
+        }
+#endif
+        return true;
+    }
 #if MAKHOS_NATIVE_LAZY_SMP
     if (
         context->lazy_smp_control != NULL &&

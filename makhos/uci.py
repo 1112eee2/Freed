@@ -11,15 +11,16 @@ The framing is UCI; positions and moves use the project's own text
     ucinewgame                -> clears hash and search history
     position startpos [moves 22-18 11x18 ...]
     position fen B:BM25,26:RK1 [moves ...]
-    go [depth N] [movetime MS] [btime MS] [wtime MS] [binc MS] [winc MS] [movestogo N]
+    go [depth N] [movetime MS] [btime MS] [wtime MS] [binc MS] [winc MS] [movestogo N] [infinite]
     stop | quit
 
 btime/binc belong to side B of the position text (the side that moves first
-from startpos) and wtime/winc to side R. Every go is answered by one info line
-and ``bestmove <move>``, or by ``bestmove (none)`` after an ``info string``
-saying why: the game is over, the position is invalid, or the engine is
-unavailable. The search cannot be interrupted, so stop and quit wait for it to
-end within its own limits, and go infinite / ponder are refused.
+from startpos) and wtime/winc to side R. Every go streams per-depth ``info``
+lines (when supported by the active engine/DLL) followed by ``bestmove <move>``,
+or ``bestmove (none)`` after an ``info string`` saying why. ``stop`` and ``quit``
+signal the running search to abort immediately via atomic stop flags (falling
+back gracefully to waiting on older V2 DLLs), and ``go infinite`` searches
+until ``stop`` or max depth. ``ponder`` is refused.
 """
 
 from __future__ import annotations
@@ -74,6 +75,8 @@ class UciSession:
         self._output = output
         self._output_lock = threading.Lock()
         self._search: threading.Thread | None = None
+        self._stop_requested = False
+        self._active_engine = None
         self.state = initial_state(rules=self.rules)
         self.history = Counter({self.state.position_key: 1})
         if book_mode not in BOOK_MODES:
@@ -103,9 +106,15 @@ class UciSession:
         if command == "isready" and self._search is not None and self._search.is_alive():
             self._send("readyok")  # UCI: answer at once, the search keeps running
             return True
-        self._finish_search()
+        if command == "stop":
+            self._request_stop()
+            self._finish_search()
+            return True
         if command == "quit":
+            self._request_stop()
+            self._finish_search()
             return False
+        self._finish_search()
         handler = getattr(self, f"_cmd_{command}", None)
         if handler is None:
             self._send(f"info string unknown command: {command}")
@@ -118,10 +127,24 @@ class UciSession:
             self._output.write(text + "\n")
             self._output.flush()
 
+    def _request_stop(self) -> None:
+        self._stop_requested = True
+        engine = self._active_engine
+        if engine is None:
+            engine = engine_manager.GLOBAL_ENGINE
+        if engine is not None:
+            stopper = getattr(engine, "request_stop", None)
+            if callable(stopper):
+                try:
+                    stopper()
+                except Exception:
+                    pass
+
     def _finish_search(self) -> None:
         if self._search is not None:
             self._search.join()
             self._search = None
+        self._active_engine = None
 
     def _engine(self):
         return engine_manager.get_default_engine(
@@ -289,12 +312,12 @@ class UciSession:
                                            rules=self.rules)
             if status.terminal:
                 raise ValueError(f"game over: {status.reason}")
-            limits = self._limits(args)
+            limits, is_infinite = self._limits(args)
         except ValueError as error:
             self._send(f"info string error: {error}")
             self._send("bestmove (none)")
             return
-        if self.own_book and self._book is not None:
+        if not is_infinite and self.own_book and self._book is not None:
             hit = self._book.probe(
                 self.state,
                 mode=self.book_mode,
@@ -313,15 +336,22 @@ class UciSession:
                 )
                 self._send(f"bestmove {hit.move.notation}")
                 return
+        self._stop_requested = False
         self._search = threading.Thread(
             target=self._search_and_report, args=(self.state, self.history.copy(), limits),
             name="makhos-uci-search", daemon=True)
         self._search.start()
 
-    def _limits(self, args: list[str]) -> SearchLimits:
+    def _limits(self, args: list[str]) -> tuple[SearchLimits, bool]:
         fields: dict[str, int] = {}
-        for index in range(0, len(args), 2):
+        is_infinite = False
+        index = 0
+        while index < len(args):
             key = args[index]
+            if key == "infinite":
+                is_infinite = True
+                index += 1
+                continue
             if key not in GO_FIELDS:
                 raise ValueError(f"unsupported go parameter: {key}")
             try:
@@ -330,6 +360,16 @@ class UciSession:
                 raise ValueError(f"{key} needs a non-negative integer") from None
             if fields[key] < 0:
                 raise ValueError(f"{key} needs a non-negative integer")
+            index += 2
+        if is_infinite:
+            return (
+                SearchLimits(
+                    depth=fields.get("depth", engine_manager.MAX_SEARCH_DEPTH),
+                    time_ms=None,
+                    soft_time_ms=None,
+                ),
+                True,
+            )
         own, other = ("b", "w") if self.state.turn == BLACK else ("w", "b")
         time_ms = fields.get("movetime")
         soft_time_ms: int | None = None
@@ -387,16 +427,23 @@ class UciSession:
         if time_ms == 0:
             raise ValueError("movetime must be positive")
         # Like the GUI, a timed search is not cut short by a fixed depth cap.
-        return SearchLimits(
-            depth=engine_manager.GUI_SEARCH_DEPTH if depth is None else depth,
-            time_ms=time_ms,
-            soft_time_ms=soft_time_ms,
+        return (
+            SearchLimits(
+                depth=engine_manager.GUI_SEARCH_DEPTH if depth is None else depth,
+                time_ms=time_ms,
+                soft_time_ms=soft_time_ms,
+            ),
+            False,
         )
 
     def _search_and_report(self, state, history: Counter, limits: SearchLimits) -> None:
+        streamed_depths: set[int] = set()
         try:
             with engine_manager.ENGINE_SEARCH_LOCK:
                 engine = self._engine()
+                self._active_engine = engine
+                if self._stop_requested:
+                    engine.request_stop()
                 if engine_manager.prepare_root_search(engine, state) is False:
                     if is_clockless(engine.rules) and engine_manager.clockless_tablebase_enabled():
                         raise RuntimeError(
@@ -405,18 +452,38 @@ class UciSession:
                     status = engine_manager.TB3_SERVICE.status()
                     raise RuntimeError(f"TB3 {status['state']}: endgame roots are not searched without it")
                 before = engine_manager.search_tablebase_provenance(engine)
-                result = engine.search(state, limits=limits, mode=self.mode, history=history)
+
+                def _on_info(depth: int, score: int, nodes: int, elapsed_ms: int, pv) -> None:
+                    streamed_depths.add(depth)
+                    line = (
+                        f"info depth {depth} score cp {score} nodes {nodes} "
+                        f"nps {nodes * 1000 // max(1, elapsed_ms)} time {elapsed_ms}"
+                    )
+                    if pv:
+                        line += " pv " + " ".join(move.notation for move in pv)
+                    self._send(line)
+
+                result = engine.search(
+                    state,
+                    limits=limits,
+                    mode=self.mode,
+                    history=history,
+                    info_callback=_on_info,
+                )
                 engine_manager.checked_search_provenance(engine)
                 after = engine_manager.search_tablebase_provenance(engine)
         except Exception as error:  # every go must still end with bestmove
             self._send(f"info string error: {error}")
             self._send("bestmove (none)")
             return
-        info = (f"info depth {result.depth} score cp {result.score} nodes {result.nodes} "
-                f"nps {result.nodes * 1000 // max(1, result.elapsed_ms)} time {result.elapsed_ms}")
-        if result.pv:
-            info += " pv " + " ".join(move.notation for move in result.pv)
-        self._send(info)
+        finally:
+            self._active_engine = None
+        if result.depth not in streamed_depths:
+            info = (f"info depth {result.depth} score cp {result.score} nodes {result.nodes} "
+                    f"nps {result.nodes * 1000 // max(1, result.elapsed_ms)} time {result.elapsed_ms}")
+            if result.pv:
+                info += " pv " + " ".join(move.notation for move in result.pv)
+            self._send(info)
         self._send(f"info string wdl {result.bound.text}")
         if after["search_tablebase_attached"]:
             # Counters of this search only: the engine's own are cumulative.

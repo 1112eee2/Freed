@@ -1392,12 +1392,55 @@ MAKHOS_API int makhos_smart_time_v2_available(void) {
     return 1;
 }
 
+MAKHOS_API int makhos_search_request_stop(void *handle) {
+    if (handle == NULL) return 1;
+    NativeSearchContext *context = handle;
+    atomic_store_explicit(&context->external_stop, true, memory_order_release);
+    return 0;
+}
+
+MAKHOS_API int makhos_search_set_info_callback(
+    void *handle,
+    MakhosSearchInfoCallback callback,
+    void *user_data
+) {
+    if (handle == NULL) return 1;
+    NativeSearchContext *context = handle;
+    context->info_callback = callback;
+    context->info_user_data = user_data;
+    return 0;
+}
+
 #if MAKHOS_NATIVE_LAZY_SMP
 MAKHOS_API int makhos_lazy_smp_set_soft_time_ms(void *handle, int soft_time_ms) {
     if (handle == NULL || soft_time_ms < 0 || soft_time_ms > 3600000) return 1;
     NativeLazySmpHandle *lazy = handle;
     if (lazy->running) return 1;
     lazy->workers[0].pending_soft_time_ms = soft_time_ms;
+    return 0;
+}
+
+MAKHOS_API int makhos_lazy_smp_request_stop(void *handle) {
+    if (handle == NULL) return 1;
+    NativeLazySmpHandle *lazy = handle;
+    atomic_store_explicit(&lazy->control.stop, true, memory_order_release);
+    if (lazy->workers != NULL && lazy->threads > 0) {
+        atomic_store_explicit(&lazy->workers[0].external_stop, true, memory_order_release);
+    }
+    return 0;
+}
+
+MAKHOS_API int makhos_lazy_smp_set_info_callback(
+    void *handle,
+    MakhosSearchInfoCallback callback,
+    void *user_data
+) {
+    if (handle == NULL) return 1;
+    NativeLazySmpHandle *lazy = handle;
+    if (lazy->running) return 1;
+    if (lazy->workers == NULL || lazy->threads == 0) return 1;
+    lazy->workers[0].info_callback = callback;
+    lazy->workers[0].info_user_data = user_data;
     return 0;
 }
 #endif

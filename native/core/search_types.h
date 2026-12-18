@@ -527,6 +527,16 @@ typedef struct {
  */
 typedef MakhosPackedMove NativePVMove;
 
+typedef void (*MakhosSearchInfoCallback)(
+    int depth,
+    int score,
+    uint64_t nodes,
+    uint32_t elapsed_ms,
+    const MakhosPackedMove *pv,
+    uint8_t pv_length,
+    void *user_data
+);
+
 #if MAKHOS_TT_CLUSTER16
 _Static_assert(sizeof(NativeTTEntry) == 16, "TT16 cluster entry must be 16 bytes");
 #else
@@ -575,6 +585,9 @@ typedef struct {
     int pending_soft_time_ms;
     double soft_time_sec;
     bool stopped;
+    _Atomic bool external_stop;
+    MakhosSearchInfoCallback info_callback;
+    void *info_user_data;
     bool allocation_failed;
 #if MAKHOS_NATIVE_LAZY_SMP
     NativeLazySmpControl *lazy_smp_control;
