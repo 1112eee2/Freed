@@ -254,6 +254,17 @@ class UciTests(unittest.TestCase):
         self.assertNotEqual(lines[-1], "bestmove (none)")
         self.assertLess(stop_ms, 1000.0)
 
+    def test_eof_during_go_infinite_exits_without_hanging(self) -> None:
+        import time
+
+        t0 = time.perf_counter()
+        lines = self.run_session("position startpos\ngo infinite\n")
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertTrue(any(ln.startswith("info depth ") for ln in lines), lines)
+        self.assertTrue(lines[-1].startswith("bestmove "), lines)
+        self.assertNotEqual(lines[-1], "bestmove (none)")
+        self.assertLess(elapsed_ms, 2000.0)
+
 
 class NativeRealtimeStopAndInfoTests(unittest.TestCase):
     """Compile a temporary V3 native DLL and verify atomic stop + live info callback."""
