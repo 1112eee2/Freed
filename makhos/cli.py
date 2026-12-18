@@ -13,6 +13,7 @@ from .core import BLACK, RED
 from .native import project_native_library
 from .provenance import DEFAULT_MANIFEST_PATH
 from .search import Mode
+from .setup_assets import DEFAULT_GITHUB_DOWNLOAD_BASE, command_setup
 
 from .cli_handlers.common import (
     _get_engine,
@@ -140,6 +141,75 @@ def build_parser() -> argparse.ArgumentParser:
         help="override automatic ISA tier selection (e.g. avx512vnni, avxvnni, bmi2, avx2, sse41-popcnt, x86-64)",
     )
     uci_parser.set_defaults(func=command_uci)
+
+    setup_parser = subparsers.add_parser(
+        "setup",
+        help="download, verify (SHA-256), and assemble Freed release assets & TB6",
+    )
+    setup_parser.add_argument(
+        "--bundle",
+        action="store_true",
+        help="download & extract the Universal 6-tier Windows release bundle (default)",
+    )
+    setup_parser.add_argument(
+        "--book",
+        action="store_true",
+        help="download the 6,000-position DOE Opening Book V2 into build/",
+    )
+    setup_parser.add_argument(
+        "--pgns",
+        action="store_true",
+        help="download & extract the 400 verified V2 benchmark games",
+    )
+    setup_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="download both --bundle and --book",
+    )
+    setup_parser.add_argument(
+        "--join-tb6",
+        nargs="?",
+        const="build",
+        default=None,
+        metavar="DIR",
+        help="stream-join tb6_np80.compact.bin.part1..3 in DIR and verify SHA-256",
+    )
+    setup_parser.add_argument(
+        "--remove-parts",
+        action="store_true",
+        help="delete tb6_np80.compact.bin.part1..3 after verified assembly",
+    )
+    setup_parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="offline SHA-256 audit of installed release binaries, NNUE model, book, and TBs",
+    )
+    setup_parser.add_argument(
+        "--full-tb-hash",
+        action="store_true",
+        help="with --verify, compute full SHA-256 over TB4-6 instead of byte-size check",
+    )
+    setup_parser.add_argument(
+        "--dest",
+        default=None,
+        help="target repository/install directory (default: package root)",
+    )
+    setup_parser.add_argument(
+        "--base-url",
+        default=DEFAULT_GITHUB_DOWNLOAD_BASE,
+        help="override release download base URL (supports https:// and file:// mirrors)",
+    )
+    setup_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="re-download / overwrite existing verified files",
+    )
+    setup_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print planned setup actions without downloading or writing files",
+    )
+    setup_parser.set_defaults(func=command_setup)
 
     return parser
 
