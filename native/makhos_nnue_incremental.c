@@ -70,7 +70,7 @@ _Static_assert(offsetof(MakhosNnueIncrementalModel, output_weights_perm) % 64U =
 #endif
 #endif
 
-#if MAKHOS_SPEEDPACK_V3B && MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2 && (MAKHOS_NNUE_FEATURE_WIDTH == 256)
+#if MAKHOS_SPEEDPACK_V3B && MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2 && (MAKHOS_NNUE_FEATURE_WIDTH >= 256) && (MAKHOS_NNUE_FEATURE_WIDTH <= 512) && ((MAKHOS_NNUE_FEATURE_WIDTH % 64) == 0)
 static inline uint64_t makhos_nnue_xorshift64(uint64_t *state) {
     uint64_t x = *state;
     x ^= x << 13U;
@@ -273,7 +273,7 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
 
     uint8_t used[PAIR_WIDTH];
     memset(used, 0, sizeof(used));
-    uint8_t groups[PAIR_WIDTH / 4U][4U];
+    uint16_t groups[PAIR_WIDTH / 4U][4U];
     for (size_t g = 0U; g < PAIR_WIDTH / 4U; ++g) {
         size_t seed = 0U;
         uint32_t best_f = 0U;
@@ -286,7 +286,7 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
             }
         }
         used[seed] = 1U;
-        groups[g][0] = (uint8_t)seed;
+        groups[g][0] = (uint16_t)seed;
         uint64_t cur[PROBE_WORDS];
         memcpy(cur, act_bits[seed], sizeof(cur));
         for (size_t slot = 1U; slot < 4U; ++slot) {
@@ -306,7 +306,7 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
                 }
             }
             used[best_j] = 1U;
-            groups[g][slot] = (uint8_t)best_j;
+            groups[g][slot] = (uint16_t)best_j;
             for (size_t w = 0U; w < PROBE_WORDS; ++w) cur[w] |= act_bits[best_j][w];
         }
     }
@@ -331,18 +331,18 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
                 size_t bi1 = 0U, bi2 = 0U;
                 for (size_t i1 = 0U; i1 < 4U; ++i1) {
                     uint64_t u1[PROBE_WORDS];
-                    uint8_t a1 = groups[g1][(i1 + 1U) & 3U];
-                    uint8_t b1 = groups[g1][(i1 + 2U) & 3U];
-                    uint8_t c1 = groups[g1][(i1 + 3U) & 3U];
+                    uint16_t a1 = groups[g1][(i1 + 1U) & 3U];
+                    uint16_t b1 = groups[g1][(i1 + 2U) & 3U];
+                    uint16_t c1 = groups[g1][(i1 + 3U) & 3U];
                     for (size_t w = 0U; w < PROBE_WORDS; ++w) {
                         u1[w] = act_bits[a1][w] | act_bits[b1][w] | act_bits[c1][w];
                     }
-                    uint8_t n1 = groups[g1][i1];
+                    uint16_t n1 = groups[g1][i1];
                     for (size_t i2 = 0U; i2 < 4U; ++i2) {
-                        uint8_t a2 = groups[g2][(i2 + 1U) & 3U];
-                        uint8_t b2 = groups[g2][(i2 + 2U) & 3U];
-                        uint8_t c2 = groups[g2][(i2 + 3U) & 3U];
-                        uint8_t n2 = groups[g2][i2];
+                        uint16_t a2 = groups[g2][(i2 + 1U) & 3U];
+                        uint16_t b2 = groups[g2][(i2 + 2U) & 3U];
+                        uint16_t c2 = groups[g2][(i2 + 3U) & 3U];
+                        uint16_t n2 = groups[g2][i2];
                         uint32_t nc = 0U;
                         for (size_t w = 0U; w < PROBE_WORDS; ++w) {
                             uint64_t u2 = act_bits[a2][w] | act_bits[b2][w] | act_bits[c2][w];
@@ -357,7 +357,7 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
                     }
                 }
                 if (best_gain > 0U) {
-                    uint8_t t = groups[g1][bi1];
+                    uint16_t t = groups[g1][bi1];
                     groups[g1][bi1] = groups[g2][bi2];
                     groups[g2][bi2] = t;
                     uint32_t c1 = 0U, c2 = 0U;
@@ -378,7 +378,7 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
         if (!improved) break;
     }
 
-    uint8_t perm[PAIR_WIDTH];
+    uint16_t perm[PAIR_WIDTH];
     for (size_t g = 0U; g < PAIR_WIDTH / 4U; ++g) {
         for (size_t s = 0U; s < 4U; ++s) {
             perm[g * 4U + s] = groups[g][s];
@@ -647,7 +647,7 @@ MAKHOS_API void *makhos_nnue_incremental_load(
     memcpy(&model->scalar, scalar, sizeof(model->scalar));
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
 #if MAKHOS_SPEEDPACK_V3B
-#if MAKHOS_NNUE_FEATURE_WIDTH == 256
+#if (MAKHOS_NNUE_FEATURE_WIDTH >= 256) && (MAKHOS_NNUE_FEATURE_WIDTH <= 512) && ((MAKHOS_NNUE_FEATURE_WIDTH % 64) == 0)
     makhos_nnue_permute_coact_u2(&model->scalar);
 #endif
 #if MAKHOS_NNUE_EXTENDED_ISA && MAKHOS_NNUE_BACKEND_AVX512VNNI
@@ -681,7 +681,8 @@ MAKHOS_API void *makhos_nnue_incremental_load(
         }
         for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
 #if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
-            model->output_weights_perm[b][r] = model->scalar.output_weights[b][L1_OUT_PERM[r]];
+            model->output_weights_perm[b][r] =
+                model->scalar.output_weights[b][(r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U]];
 #else
             model->output_weights_perm[b][r] = model->scalar.output_weights[b][r];
 #endif

@@ -67,20 +67,34 @@ def _c_byte_array(digest: bytes) -> str:
     return "{" + ", ".join(f"0x{b:02x}" for b in digest) + "}"
 
 
+def _u3b2_payload_bytes(ft_width: int = _U3B2_FT_WIDTH, hidden_width: int = _U3B2_HIDDEN_WIDTH) -> int:
+    return (
+        _U3B2_INPUT_DIM * ft_width * 2
+        + ft_width * 2
+        + _U3B2_BUCKETS * (hidden_width * ft_width + hidden_width * 4 + hidden_width + 4)
+        + _U3B2_INPUT_DIM * _U3B2_BUCKETS * 4
+    )
+
+
 def _build_synthetic_u3b2_model(
     path: Path,
     *,
+    ft_width: int = _U3B2_FT_WIDTH,
+    hidden_width: int = _U3B2_HIDDEN_WIDTH,
     source_sha: bytes | None = None,
 ) -> tuple[bytes, bytes, dict]:
     """Generate a deterministic, spec-valid MKNNUE3 (U3B2) binary model."""
-    src_sha = source_sha or hashlib.sha256(b"freed-synthetic-u3b2-fixture-v1").digest()
+    src_sha = source_sha or hashlib.sha256(
+        f"freed-synthetic-u3b2-ft{ft_width}-h{hidden_width}-v1".encode("ascii")
+    ).digest()
+    expected_payload = _u3b2_payload_bytes(ft_width, hidden_width)
 
     # Keep small bounded weights so every accumulator and dense sum stays well inside limits.
     ft_weights: list[list[int]] = []
     for row in range(_U3B2_INPUT_DIM):
-        row_vals = [((row * 7 + col * 13) % 41) - 18 for col in range(_U3B2_FT_WIDTH)]
+        row_vals = [((row * 7 + col * 13) % 41) - 18 for col in range(ft_width)]
         ft_weights.append(row_vals)
-    ft_bias = [120 + (col % 17) * 5 for col in range(_U3B2_FT_WIDTH)]
+    ft_bias = [120 + (col % 17) * 5 for col in range(ft_width)]
 
     hidden_weights: list[list[list[int]]] = []
     hidden_bias: list[list[int]] = []
@@ -88,14 +102,14 @@ def _build_synthetic_u3b2_model(
     output_bias: list[int] = []
     for b in range(_U3B2_BUCKETS):
         b_hw = []
-        for row in range(_U3B2_HIDDEN_WIDTH):
+        for row in range(hidden_width):
             b_hw.append([
                 (((b + 1) * 5 + row * 3 + col) % 15) - 7
-                for col in range(_U3B2_FT_WIDTH)
+                for col in range(ft_width)
             ])
         hidden_weights.append(b_hw)
-        hidden_bias.append([256 * (b + 1) + row * 17 for row in range(_U3B2_HIDDEN_WIDTH)])
-        output_weights.append([((row + b * 3) % 9) - 4 for row in range(_U3B2_HIDDEN_WIDTH)])
+        hidden_bias.append([256 * (b + 1) + row * 17 for row in range(hidden_width)])
+        output_weights.append([((row + b * 3) % 9) - 4 for row in range(hidden_width)])
         output_bias.append(100 * (b + 1) - 50)
 
     psqt_weights = [
@@ -105,19 +119,19 @@ def _build_synthetic_u3b2_model(
 
     chunks: list[bytes] = []
     for row_vals in ft_weights:
-        chunks.append(struct.pack(f"<{_U3B2_FT_WIDTH}h", *row_vals))
-    chunks.append(struct.pack(f"<{_U3B2_FT_WIDTH}h", *ft_bias))
+        chunks.append(struct.pack(f"<{ft_width}h", *row_vals))
+    chunks.append(struct.pack(f"<{ft_width}h", *ft_bias))
     for b in range(_U3B2_BUCKETS):
         for row_vals in hidden_weights[b]:
-            chunks.append(struct.pack(f"<{_U3B2_FT_WIDTH}b", *row_vals))
-        chunks.append(struct.pack(f"<{_U3B2_HIDDEN_WIDTH}i", *hidden_bias[b]))
-        chunks.append(struct.pack(f"<{_U3B2_HIDDEN_WIDTH}b", *output_weights[b]))
+            chunks.append(struct.pack(f"<{ft_width}b", *row_vals))
+        chunks.append(struct.pack(f"<{hidden_width}i", *hidden_bias[b]))
+        chunks.append(struct.pack(f"<{hidden_width}b", *output_weights[b]))
         chunks.append(struct.pack("<i", output_bias[b]))
     for row_vals in psqt_weights:
         chunks.append(struct.pack(f"<{_U3B2_BUCKETS}i", *row_vals))
 
     payload = b"".join(chunks)
-    assert len(payload) == _U3B2_PAYLOAD_BYTES, len(payload)
+    assert len(payload) == expected_payload, (len(payload), expected_payload)
     payload_sha = hashlib.sha256(payload).digest()
 
     header = struct.pack(
@@ -126,8 +140,8 @@ def _build_synthetic_u3b2_model(
         3,  # format version
         _U3B2_HEADER_BYTES,
         _U3B2_INPUT_DIM,
-        _U3B2_FT_WIDTH,
-        _U3B2_HIDDEN_WIDTH,
+        ft_width,
+        hidden_width,
         _U3B2_BUCKETS,
         512,  # FEATURE_SCALE
         128,  # ACTIVATION_SCALE
@@ -137,7 +151,7 @@ def _build_synthetic_u3b2_model(
         _U3_FEATURE_SHA,
         _RULESET_SHA,
         src_sha,
-        _U3B2_PAYLOAD_BYTES,
+        expected_payload,
         payload_sha,
     )
     assert len(header) == _U3B2_HEADER_BYTES, len(header)
@@ -145,6 +159,8 @@ def _build_synthetic_u3b2_model(
     path.write_bytes(raw)
     model_sha = hashlib.sha256(raw).digest()
     weights = {
+        "ft_width": ft_width,
+        "hidden_width": hidden_width,
         "ft_weights": ft_weights,
         "ft_bias": ft_bias,
         "hidden_weights": hidden_weights,
@@ -162,36 +178,39 @@ def _python_u3b2_eval(
     opp_indices: tuple[int, ...],
 ) -> int:
     """Independent pure-Python reference matching native/makhos_nnue_scalar.c U3B2."""
+    ft_width = int(weights.get("ft_width", _U3B2_FT_WIDTH))
+    pair_width = ft_width // 2
+    hidden_width = int(weights.get("hidden_width", _U3B2_HIDDEN_WIDTH))
     pieces = sum(1 for idx in stm_indices if idx < 128)
     bucket = 0 if pieces <= 7 else 1
 
     def _perspective(indices: tuple[int, ...]) -> list[int]:
-        raw = [weights["ft_bias"][c] for c in range(_U3B2_FT_WIDTH)]
+        raw = [weights["ft_bias"][c] for c in range(ft_width)]
         for idx in indices:
             row = weights["ft_weights"][idx]
-            for c in range(_U3B2_FT_WIDTH):
+            for c in range(ft_width):
                 raw[c] += row[c]
         out = []
-        for c in range(_U3B2_PAIR_WIDTH):
+        for c in range(pair_width):
             a = max(0, min(511, raw[c]))
-            b = max(0, min(511, raw[c + _U3B2_PAIR_WIDTH]))
+            b = max(0, min(511, raw[c + pair_width]))
             p = (a * b + 1024) >> 11
             out.append(min(127, p))
         return out
 
     features = _perspective(stm_indices) + _perspective(opp_indices)
     hidden = []
-    for row in range(_U3B2_HIDDEN_WIDTH):
+    for row in range(hidden_width):
         acc = weights["hidden_bias"][bucket][row]
         hw = weights["hidden_weights"][bucket][row]
-        for col in range(_U3B2_FT_WIDTH):
+        for col in range(ft_width):
             acc += hw[col] * features[col]
         clamped = max(0, min(128 * 128 - 65, acc))
         hidden.append((clamped + 64) >> 7)
 
     total = weights["output_bias"][bucket]
     ow = weights["output_weights"][bucket]
-    for col in range(_U3B2_HIDDEN_WIDTH):
+    for col in range(hidden_width):
         total += ow[col] * hidden[col]
 
     psqt_stm = sum(weights["psqt_weights"][idx][bucket] for idx in stm_indices)
@@ -554,6 +573,120 @@ class SyntheticNnueAndMiniTbTests(unittest.TestCase):
             with ClocklessTablebase(tb_dir, max_pieces=2) as bad_tb:
                 with self.assertRaises(ValueError):
                     bad_tb.signature_file(counts).verify_checksum()
+
+    def test_synthetic_wide_v3_nnue_bit_exact_parity_across_isa_and_search(self) -> None:
+        """Verify V3 wide NNUE (FT=512, H=64 and FT=384, H=64) across Scalar, SSE4.1, and AVX2.
+
+        Exercises full Sparse-L1 + CoAct permutation + Fused Leaf-Delta (`SPEEDPACK_V3B=1`)
+        both at leaf-eval level (vs independent Python reference) and across real depth-5
+        search trees (node-for-node, score-for-score, move-for-move parity across ISA tiers).
+        """
+        compiler = shutil.which("clang") or shutil.which("gcc")
+        self.assertIsNotNone(compiler)
+        suffix = native_library_suffix()
+        arch = platform.machine().lower()
+        is_x86_64 = arch in ("x86_64", "amd64", "x64")
+
+        vectors = [
+            ((1, 35, 68, 128, 140, 310), (4, 38, 70, 128, 155, 420)),
+            (
+                (0, 5, 10, 15, 20, 64, 69, 74, 130, 200, 500, 800),
+                (2, 7, 12, 17, 22, 66, 71, 76, 131, 210, 515, 900),
+            ),
+        ]
+        state = apply_move(initial_state(), legal_moves(initial_state())[0])
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_str:
+            tmp = Path(tmp_str)
+            for ft_width, hidden_width in ((512, 64), (384, 64)):
+                model_path = tmp / f"syn_ft{ft_width}_h{hidden_width}.mknnue"
+                model_sha, src_sha, weights = _build_synthetic_u3b2_model(
+                    model_path, ft_width=ft_width, hidden_width=hidden_width
+                )
+                pin_header = tmp / f"pin_ft{ft_width}_h{hidden_width}.h"
+                _write_model_pin_header(pin_header, model_sha, src_sha)
+
+                # Confirm V2 (256x32) evaluator rejects wide model cleanly (header mismatch).
+                v2_lib = _load_nnue_eval_lib(self.scalar_dll)
+                self.assertFalse(
+                    v2_lib.makhos_nnue_scalar_load(str(model_path).encode("utf-8"), src_sha)
+                )
+
+                base_flags = [
+                    "-DMAKHOS_NNUE_U2=1",
+                    "-DMAKHOS_NNUE_U3=1",
+                    "-DMAKHOS_NNUE_BUCKETS=2",
+                    f"-DMAKHOS_NNUE_FEATURE_WIDTH={ft_width}",
+                    f"-DMAKHOS_NNUE_HIDDEN_WIDTH={hidden_width}",
+                    "-DMAKHOS_NNUE_FAST_AVX2=1",
+                    "-DMAKHOS_NNUE_SPARSE_L1=1",
+                    "-DMAKHOS_SPEEDPACK_V3B=1",
+                    "-DMAKHOS_SHARED_TT=1",
+                    "-DMAKHOS_LOCKLESS_TT=1",
+                    "-DMAKHOS_TT_CLUSTER16=1",
+                    "-include",
+                    str(pin_header),
+                ]
+                tiers: list[tuple[str, list[str]]] = [
+                    ("scalar", ["-DMAKHOS_ISA_TIER=0", "-DMAKHOS_NNUE_FORCE_NO_AVX2=1"]),
+                ]
+                if is_x86_64:
+                    tiers.append(("sse41", ["-DMAKHOS_ISA_TIER=1", "-msse4.1", "-mpopcnt"]))
+                    tiers.append(("avx2", ["-DMAKHOS_ISA_TIER=2", "-mavx2", "-mfma"]))
+
+                search_ref: tuple[int, int, str] | None = None
+                for tier_name, tier_flags in tiers:
+                    dll_path = tmp / f"wide_ft{ft_width}_h{hidden_width}_{tier_name}{suffix}"
+                    _compile_shared(
+                        compiler,
+                        ROOT / "native" / "makhos_native_nnue.c",
+                        dll_path,
+                        [*base_flags, *tier_flags],
+                    )
+                    lib = _load_nnue_eval_lib(dll_path)
+                    lib.makhos_nnue_avx2_supported.argtypes = []
+                    lib.makhos_nnue_avx2_supported.restype = ctypes.c_int
+                    if tier_name == "avx2" and not lib.makhos_nnue_avx2_supported():
+                        continue
+
+                    # 1. Scalar eval parity against independent Python reference.
+                    handle = lib.makhos_nnue_scalar_load(str(model_path).encode("utf-8"), src_sha)
+                    self.assertTrue(handle, f"{tier_name} FT={ft_width} H={hidden_width} load failed")
+                    try:
+                        for stm, opp in vectors:
+                            expected = _python_u3b2_eval(weights, stm, opp)
+                            stm_arr = (ctypes.c_uint16 * len(stm))(*stm)
+                            opp_arr = (ctypes.c_uint16 * len(opp))(*opp)
+                            out = ctypes.c_int32(0)
+                            ok = lib.makhos_nnue_scalar_eval(
+                                handle, stm_arr, len(stm), opp_arr, len(opp), ctypes.byref(out)
+                            )
+                            self.assertEqual(ok, 1)
+                            self.assertEqual(
+                                out.value,
+                                expected,
+                                f"{tier_name} FT={ft_width} H={hidden_width} eval mismatch",
+                            )
+                    finally:
+                        lib.makhos_nnue_scalar_free(handle)
+
+                    # 2. Full search tree parity (exercises Sparse L1 + CoAct + Fused Leaf-Delta).
+                    with NativeSearch(
+                        dll_path, hash_power=16, persistent=True, nnue_model=model_path
+                    ) as native:
+                        engine = Engine(native_search=native)
+                        res = engine.search(state, SearchLimits(depth=5))
+                        self.assertEqual(engine.last_search_backend, "native")
+                        self.assertGreaterEqual(res.depth, 5)
+                        sig = (res.nodes, res.score, str(res.move))
+                        if search_ref is None:
+                            search_ref = sig
+                        else:
+                            self.assertEqual(
+                                sig,
+                                search_ref,
+                                f"FT={ft_width} H={hidden_width} {tier_name} vs scalar search drift: {sig} != {search_ref}",
+                            )
 
 
 if __name__ == "__main__":

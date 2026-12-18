@@ -50,7 +50,10 @@ param(
     [int]$NnueBuckets = 2,
 
     [Parameter(Mandatory=$false)]
-    [int]$FeatureWidth = 256
+    [int]$FeatureWidth = 256,
+
+    [Parameter(Mandatory=$false)]
+    [int]$HiddenWidth = 32
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,6 +116,7 @@ $CommonSearchFlags = @{
     NnueU3              = $true
     NnueBuckets         = $NnueBuckets
     FeatureWidth        = $FeatureWidth
+    HiddenWidth         = $HiddenWidth
     LazySmp             = $true
     Tunable             = $true
     SmartTime           = $true
@@ -137,6 +141,7 @@ $CommonC4Flags = @{
     NnueU3       = $true
     NnueBuckets  = $NnueBuckets
     FeatureWidth = $FeatureWidth
+    HiddenWidth  = $HiddenWidth
     TbWinBand    = $true
 }
 if (-not $NoSpeedPackV3) { $CommonC4Flags['SpeedPackV3'] = $true }

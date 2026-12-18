@@ -100,14 +100,20 @@
 #endif
 #endif
 
-/* Accumulator width per perspective; a research build may set
- * -DMAKHOS_NNUE_FEATURE_WIDTH=512 (a multiple of 8). The model header must match. */
+/* Accumulator width per perspective; a V3 build may set
+ * -DMAKHOS_NNUE_FEATURE_WIDTH=384 or 512 (multiple of 64 for U2/U3).
+ * Hidden layer width may be set via -DMAKHOS_NNUE_HIDDEN_WIDTH=32 or 64.
+ * The model header must match both dimensions. */
 #ifndef MAKHOS_NNUE_FEATURE_WIDTH
 #if MAKHOS_NNUE_U2
 #define MAKHOS_NNUE_FEATURE_WIDTH 256
 #else
 #define MAKHOS_NNUE_FEATURE_WIDTH 128
 #endif
+#endif
+
+#ifndef MAKHOS_NNUE_HIDDEN_WIDTH
+#define MAKHOS_NNUE_HIDDEN_WIDTH 32
 #endif
 
 #if MAKHOS_NNUE_U2
@@ -119,8 +125,9 @@ enum {
 #endif
     FEATURE_WIDTH = MAKHOS_NNUE_FEATURE_WIDTH,
     PAIR_WIDTH = FEATURE_WIDTH / 2,
+    PAIR_CHUNKS = PAIR_WIDTH / 4,
     HIDDEN_INPUT_WIDTH = PAIR_WIDTH * 2,
-    HIDDEN_WIDTH = 32,
+    HIDDEN_WIDTH = MAKHOS_NNUE_HIDDEN_WIDTH,
     OUTPUT_BUCKETS = MAKHOS_NNUE_BUCKETS,
     OUTPUT_WIDTH = OUTPUT_BUCKETS,
     FEATURE_SCALE = 512,
@@ -139,13 +146,18 @@ enum {
         + INPUT_DIMENSIONS * OUTPUT_BUCKETS * 4
 };
 _Static_assert(FEATURE_WIDTH % 64 == 0, "MAKHOS_NNUE_U2 requires FEATURE_WIDTH % 64 == 0");
+_Static_assert(HIDDEN_WIDTH == 32 || HIDDEN_WIDTH == 64, "MAKHOS_NNUE_U2 requires HIDDEN_WIDTH == 32 or 64");
 _Static_assert(OUTPUT_BUCKETS == 1 || OUTPUT_BUCKETS == 2 || OUTPUT_BUCKETS == 5, "MAKHOS_NNUE_BUCKETS must be 1, 2, or 5");
 #if MAKHOS_NNUE_U3
-_Static_assert(FEATURE_WIDTH != 256 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 496144, "u3b2 payload size");
+_Static_assert(FEATURE_WIDTH != 256 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 496144, "u3b2 256x32 payload size");
+_Static_assert(FEATURE_WIDTH != 384 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 740368, "u3b2 384x32 payload size");
+_Static_assert(FEATURE_WIDTH != 384 || HIDDEN_WIDTH != 64 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 765264, "u3b2 384x64 payload size");
+_Static_assert(FEATURE_WIDTH != 512 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 984592, "u3b2 512x32 payload size");
+_Static_assert(FEATURE_WIDTH != 512 || HIDDEN_WIDTH != 64 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 1017680, "u3b2 512x64 payload size");
 #else
-_Static_assert(FEATURE_WIDTH != 256 || OUTPUT_BUCKETS != 1 || PAYLOAD_BYTES == 79560, "u2 payload size");
-_Static_assert(FEATURE_WIDTH != 256 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 88464, "u2b2 payload size");
-_Static_assert(FEATURE_WIDTH != 256 || OUTPUT_BUCKETS != 5 || PAYLOAD_BYTES == 115176, "u2b5 payload size");
+_Static_assert(FEATURE_WIDTH != 256 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 1 || PAYLOAD_BYTES == 79560, "u2 payload size");
+_Static_assert(FEATURE_WIDTH != 256 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 2 || PAYLOAD_BYTES == 88464, "u2b2 payload size");
+_Static_assert(FEATURE_WIDTH != 256 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 5 || PAYLOAD_BYTES == 115176, "u2b5 payload size");
 #endif
 
 typedef struct {

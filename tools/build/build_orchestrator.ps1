@@ -126,9 +126,12 @@ param(
     [Parameter(Mandatory=$false)]
     [string]$ModelPin,
 
-    # Research: NNUE accumulator width (native -DMAKHOS_NNUE_FEATURE_WIDTH); 0 keeps 128.
+    # Research/V3: NNUE accumulator & hidden widths (-DMAKHOS_NNUE_FEATURE_WIDTH / -DMAKHOS_NNUE_HIDDEN_WIDTH); 0 keeps defaults.
     [Parameter(Mandatory=$false)]
     [int]$FeatureWidth = 0,
+
+    [Parameter(Mandatory=$false)]
+    [int]$HiddenWidth = 0,
 
     [Parameter(Mandatory=$false)]
     [switch]$TbWinBand,
@@ -190,6 +193,7 @@ if ($ModelV2b) { $CandidateSwitches += 'ModelV2b' }
 # nnue_search_candidate and endgame_c4 only.
 if ($ModelPin) { $CandidateSwitches += 'ModelPin' }
 if ($FeatureWidth) { $CandidateSwitches += 'FeatureWidth' }
+if ($HiddenWidth) { $CandidateSwitches += 'HiddenWidth' }
 if ($ModelPin -and $ModelV2b) { throw 'Pin one model: -ModelPin or -ModelV2b, not both.' }
 if ($PgoGenerate -and $PgoUse) { throw 'Specify -PgoGenerate or -PgoUse, not both.' }
 if ($PgoProfileDir -and -not $PgoGenerate) { throw '-PgoProfileDir requires -PgoGenerate.' }
@@ -209,7 +213,7 @@ if ($Variant -eq 'cpuid' -and $IsaTier -notin @('baseline', 'cpuid')) {
 if ($TbWinBand -and $Variant -ne 'endgame_c4') { throw 'TbWinBand is supported only for endgame_c4.' }
 if ($TbWinBand -and -not $OutputDirectory) { throw 'TbWinBand requires an explicit candidate OutputDirectory.' }
 $C4ReproSwitches = @('SpeedPackV3', 'SpeedPackV3B', 'IsaTier', 'PgoGenerate', 'PgoUse', 'Lto', 'AlignFunctions')
-$C4AllowedSwitches = @('ModelV2b', 'ModelPin', 'FeatureWidth', 'NnueU2', 'NnueU3', 'NnueBuckets') + $C4ReproSwitches
+$C4AllowedSwitches = @('ModelV2b', 'ModelPin', 'FeatureWidth', 'HiddenWidth', 'NnueU2', 'NnueU3', 'NnueBuckets') + $C4ReproSwitches
 foreach ($CandidateSwitch in $CandidateSwitches) {
     if ($CandidateSwitch -eq 'IsaTier' -and $Variant -eq 'cpuid') { continue }
     if ($CandidateSwitch -in $C4AllowedSwitches -and $Variant -eq 'endgame_c4') {
@@ -924,6 +928,7 @@ switch ($Variant) {
             $Flags += '-Wno-backend-plugin'
         }
         if ($FeatureWidth) { $Flags += "-DMAKHOS_NNUE_FEATURE_WIDTH=$FeatureWidth" }
+        if ($HiddenWidth) { $Flags += "-DMAKHOS_NNUE_HIDDEN_WIDTH=$HiddenWidth" }
         Invoke-NnueReproducibleBuild -VariantName 'search_candidate' -DefaultDir 'build\nnue_search_v1_r5' -FileName 'makhos_native_nnue_candidate_v1.dll' -Format 'thai-makhos-nnue-search-build-v1' -SourcePath $Src -Flags $Flags -BuildPayload {
             param($Final, $Hash)
             [ordered]@{
@@ -994,6 +999,7 @@ switch ($Variant) {
         if ($ModelPin) { $C4Defines += '-include'; $C4Defines += $ModelPin }
         if ($TbWinBand) { $C4Defines += '-DMAKHOS_EG_TB_BAND=1' }
         if ($FeatureWidth) { $C4Defines += "-DMAKHOS_NNUE_FEATURE_WIDTH=$FeatureWidth" }
+        if ($HiddenWidth) { $C4Defines += "-DMAKHOS_NNUE_HIDDEN_WIDTH=$HiddenWidth" }
         if ($NnueU2) { $C4Defines += '-DMAKHOS_NNUE_U2=1' }
         if ($NnueU3) { $C4Defines += '-DMAKHOS_NNUE_U3=1' }
         if ($NnueBuckets -gt 0) { $C4Defines += "-DMAKHOS_NNUE_BUCKETS=$NnueBuckets" }
