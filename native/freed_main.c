@@ -96,6 +96,8 @@ static void print_usage(FILE *fp) {
             "  --book-seed N            Deterministic PRNG seed for sharp-varied (default: 0)\n"
             "  --rules PROFILE          project | invincible2 (default: project)\n"
             "  --tb-dir DIR             Clockless TB2-6 directory for invincible2\n"
+            "  --skip-tb-verify         Skip per-file FNV-1a verification when opening clockless "
+            "TB2-6\n"
             "  --version, --info        Print version and dispatched ISA tier\n"
             "  -h, --help               Show this help\n"
             "\n"
@@ -156,6 +158,8 @@ int main(int argc, char **argv) {
             }
         } else if (strcmp(a, "--tb-dir") == 0 && i + 1 < argc) {
             cfg.clockless_tb_dir = argv[++i];
+        } else if (strcmp(a, "--skip-tb-verify") == 0) {
+            cfg.skip_tb_verify = true;
         } else if (a[0] == '-' && a[1] == '-') {
             fprintf(stderr, "unknown or incomplete option: %s\n", a);
             return 1;

@@ -19,6 +19,7 @@ typedef struct {
     const char *rules_profile;
     const char *clockless_tb_dir;
     bool own_book;
+    bool skip_tb_verify;
     int threads;
     int hash_mb;
 } FreedUciConfig;

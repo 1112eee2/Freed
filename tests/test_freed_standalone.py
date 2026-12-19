@@ -215,6 +215,35 @@ class FreedStandaloneTests(unittest.TestCase):
         self.assertEqual(len(bestmoves), 2, lines)
         self.assertNotIn("bestmove (none)", bestmoves)
 
+    def test_skip_tb_verify_flag_and_forced_move_bypass(self) -> None:
+        # --skip-tb-verify must be accepted cleanly even without a TB dir configured.
+        ver = self._run_uci("uci\nisready\nquit\n", extra_args=["--skip-tb-verify"])
+        self.assertIn("uciok", ver)
+        self.assertEqual(ver[-1], "readyok")
+
+        # Single forced capture that does NOT immediately end the game.
+        forced_fen = "B:BM22:RM18,1"
+        timed = self._run_uci(
+            f"position fen {forced_fen}\n"
+            f"go btime 5000 wtime 5000 binc 50 winc 50\n"
+            f"quit\n"
+        )
+        self.assertTrue(
+            any(ln.startswith("info depth 1 score cp 0 nodes 1 nps 0 time 0 pv 22x15") for ln in timed),
+            timed,
+        )
+        self.assertFalse(any(ln.startswith("info string wdl ") for ln in timed), timed)
+        self.assertIn("bestmove 22x15", timed)
+
+        # Explicit go depth N must NOT hit the UCI forced-move bypass (enters native search).
+        by_depth = self._run_uci(
+            f"position fen {forced_fen}\n"
+            f"go depth 4\n"
+            f"quit\n"
+        )
+        self.assertTrue(any(ln.startswith("info string wdl ") for ln in by_depth), by_depth)
+        self.assertIn("bestmove 22x15", by_depth)
+
     def test_go_infinite_isready_stop_and_eof(self) -> None:
         # 1. Interactive stop + non-blocking isready while searching
         proc = subprocess.Popen(

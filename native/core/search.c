@@ -200,8 +200,8 @@ static inline void apply_history_malus_keys_ptr(NativeSearchContext *context,
  * MAKHOS_SEARCH_TB_CLOCKLESS); false whenever those tables are not attached,
  * so every other search stores scores exactly as before. */
 static inline bool search_tb_ply_scores(const NativeSearchContext *context) {
-#if MAKHOS_SEARCH_TB_CLOCKLESS
-    return context->tb_probe != NULL && context->tb_no_progress_plies == MAKHOS_NO_PROGRESS_OFF;
+#if MAKHOS_SEARCH_TB_WDL || MAKHOS_SEARCH_TB_CLOCKLESS
+    return context->tb_probe != NULL;
 #else
     (void)context;
     return false;

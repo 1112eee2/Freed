@@ -112,6 +112,7 @@ struct FreedUciSession {
     void *tbc_set;
     char tbc_loaded_dir[FREED_MAX_PATH_LEN];
     bool tbc_verified;
+    bool skip_tb_verify;
     bool nnue_loaded;
 
     /* Position & repetition history */
@@ -385,6 +386,16 @@ static bool ensure_tbc_loaded(FreedUciSession *s, bool emit_status) {
         return false;
     }
     uint32_t sigs = s->ops->tbc_signature_count(set);
+    if (s->skip_tb_verify) {
+        s->tbc_set = set;
+        snprintf(s->tbc_loaded_dir, sizeof(s->tbc_loaded_dir), "%s", s->clockless_tb_dir);
+        s->tbc_verified = false;
+        if (emit_status) {
+            uci_send(s, "info string clockless TB2-6 ready (%u signatures, verify skipped) from %s",
+                     sigs, s->clockless_tb_dir);
+        }
+        return true;
+    }
     for (uint32_t i = 0U; i < sigs; ++i) {
         int32_t vrc = s->ops->tbc_verify(set, i);
         if (vrc != MK_EG_OK) {
@@ -1094,6 +1105,126 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
     return true;
 }
 
+static int clockless_child_value(FreedUciSession *s, Position child, int rep_limit,
+                                 MoveList *scratch_moves, int *out_outcome, int *out_distance,
+                                 uint64_t *probes) {
+    uint32_t rep = history_lookup(&s->history, child) + 1U;
+    if (rep_limit > 0 && rep >= (uint32_t)rep_limit) {
+        *out_outcome = 0;
+        *out_distance = 0;
+        return 0;
+    }
+    scratch_moves->count = 0U;
+    s->ops->legal_moves(child, scratch_moves);
+    if (scratch_moves->count == 0U) {
+        *out_outcome = 1;
+        *out_distance = 1;
+        return 0;
+    }
+    MakhosEndgamePosition ep = {child.red, child.black, child.kings, child.turn, 0U};
+    MakhosTBProbe pr;
+    memset(&pr, 0, sizeof(pr));
+    pr.struct_size = sizeof(pr);
+    pr.version = MAKHOS_ENDGAME_API_V1;
+    int32_t rc = s->ops->tbc_probe((const MakhosTBSet *)s->tbc_set, &ep, &pr);
+    ++(*probes);
+    if (rc != MK_EG_OK) return -1;
+    if (pr.outcome == 0) {
+        *out_outcome = 0;
+        *out_distance = 0;
+    } else {
+        *out_outcome = pr.outcome > 0 ? -1 : 1;
+        *out_distance = (int)pr.distance + 1;
+    }
+    return 0;
+}
+
+static bool clockless_root_choose(FreedUciSession *s, const MoveList *legal, int rep_limit,
+                                  char *best_notation, size_t best_size, int *best_score,
+                                  int *best_outcome, uint64_t *out_probes) {
+    MoveList *child_moves = calloc(1U, sizeof(*child_moves));
+    MoveList *reply_moves = calloc(1U, sizeof(*reply_moves));
+    if (child_moves == NULL || reply_moves == NULL) {
+        free(child_moves);
+        free(reply_moves);
+        return false;
+    }
+    uint64_t probes = 0U;
+    bool have_best = false;
+    int b_tier = -1;
+    int b_sub = 0;
+    int b_chances = -1;
+    int b_outcome = 0;
+    int b_dist = 0;
+    char b_mv[96] = "";
+
+    for (uint32_t i = 0U; i < legal->count; ++i) {
+        const Move *m = &legal->moves[i];
+        int outcome = 0;
+        int dist = 0;
+        if (clockless_child_value(s, m->next, rep_limit, child_moves, &outcome, &dist, &probes) !=
+            0) {
+            free(child_moves);
+            free(reply_moves);
+            return false;
+        }
+        int chances = 0;
+        if (outcome != 1 && child_moves->count > 0U) {
+            uint32_t child_rep = history_lookup(&s->history, m->next) + 1U;
+            bool child_term = (rep_limit > 0 && child_rep >= (uint32_t)rep_limit);
+            if (!child_term) {
+                for (uint32_t j = 0U; j < child_moves->count; ++j) {
+                    int r_outcome = 0;
+                    int r_dist = 0;
+                    if (clockless_child_value(s, child_moves->moves[j].next, rep_limit, reply_moves,
+                                              &r_outcome, &r_dist, &probes) != 0) {
+                        free(child_moves);
+                        free(reply_moves);
+                        return false;
+                    }
+                    if (r_outcome == -1 || (outcome == -1 && r_outcome == 0)) {
+                        ++chances;
+                    }
+                }
+            }
+        }
+        int tier = outcome == 1 ? 2 : (outcome == 0 ? 1 : 0);
+        int sub = outcome == 1 ? -dist : (outcome == -1 ? dist : 0);
+        char mv_text[96];
+        freed_format_move(m, mv_text, sizeof(mv_text));
+        bool better = !have_best;
+        if (!better) {
+            if (tier != b_tier) {
+                better = tier > b_tier;
+            } else if (sub != b_sub) {
+                better = sub > b_sub;
+            } else if (chances != b_chances) {
+                better = chances > b_chances;
+            } else {
+                better = strcmp(mv_text, b_mv) > 0;
+            }
+        }
+        if (better) {
+            have_best = true;
+            b_tier = tier;
+            b_sub = sub;
+            b_chances = chances;
+            b_outcome = outcome;
+            b_dist = dist;
+            snprintf(b_mv, sizeof(b_mv), "%s", mv_text);
+        }
+    }
+
+    free(child_moves);
+    free(reply_moves);
+    if (!have_best || b_mv[0] == '\0') return false;
+    snprintf(best_notation, best_size, "%s", b_mv);
+    *best_outcome = b_outcome;
+    *best_score = b_outcome == 1 ? (1000000 - b_dist) : (b_outcome == -1 ? (-1000000 + b_dist) : 0);
+    *out_probes = probes;
+    return true;
+}
+
 static void cmd_go(FreedUciSession *s, char *rest) {
     if (!s->state_valid) {
         uci_send(s, "info string error: no valid position");
@@ -1147,6 +1278,36 @@ static void cmd_go(FreedUciSession *s, char *rest) {
                      hit.sharp_pressure, hit.candidates);
             uci_send(s, "bestmove %s", hit.notation);
             return;
+        }
+    }
+
+    if (!limits.is_infinite && limits.depth >= FREED_GUI_SEARCH_DEPTH && limits.time_ms > 0 &&
+        limits.max_nodes == 0U && legal->count == 1U) {
+        char mv_buf[96];
+        freed_format_move(&legal->moves[0], mv_buf, sizeof(mv_buf));
+        free(legal);
+        uci_send(s, "info depth 1 score cp 0 nodes 1 nps 0 time 0 pv %s", mv_buf);
+        uci_send(s, "bestmove %s", mv_buf);
+        return;
+    }
+
+    if (!limits.is_infinite && s->rules == FREED_RULES_INVINCIBLE2 &&
+        freed_piece_count(s->state) <= 6 && s->clockless_tb_dir[0] != '\0') {
+        if (ensure_tbc_loaded(s, true) && s->tbc_set != NULL && s->ops->tbc_probe != NULL) {
+            char best_mv[96] = "";
+            int best_score = 0;
+            int best_outcome = 0;
+            uint64_t probes = 0U;
+            if (clockless_root_choose(s, legal, rep_limit, best_mv, sizeof(best_mv), &best_score,
+                                      &best_outcome, &probes)) {
+                const char *wdl = best_outcome > 0 ? "WIN" : (best_outcome < 0 ? "LOSS" : "DRAW");
+                free(legal);
+                uci_send(s, "info depth 1 score cp %d nodes %" PRIu64 " nps 0 time 0 pv %s",
+                         best_score, probes, best_mv);
+                uci_send(s, "info string wdl %s", wdl);
+                uci_send(s, "bestmove %s", best_mv);
+                return;
+            }
         }
     }
     free(legal);
@@ -1208,6 +1369,7 @@ static void init_session(FreedUciSession *s, const FreedTierOps *ops, const Free
         s->rules = FREED_RULES_PROJECT;
     }
     s->own_book = cfg->own_book;
+    s->skip_tb_verify = cfg->skip_tb_verify;
     s->book_mode = FREED_BOOK_SHARP_VARIED;
     if (cfg->book_mode != NULL) {
         (void)freed_book_parse_mode(cfg->book_mode, &s->book_mode);
