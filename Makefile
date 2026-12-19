@@ -147,7 +147,7 @@ ifneq ($(IS_CLANG),)
 	LLVM_PROFILE_FILE="$(PGO_DIR)/freed-%p.profraw" $(call RUN_BIN,$(PGO_DIR)/makhos_native_pgo_gen$(EXT)) bench $(BENCH_DEPTH)
 	$(LLVM_PROFDATA) merge -output=$(PGO_DIR)/freed.profdata $(PGO_DIR)/freed-*.profraw
 	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) -fprofile-use=$(PGO_DIR)/freed.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date $(NATIVE_SRC) -o $(NATIVE_BIN) $(LDFLAGS) $(EXTRA_LDFLAGS)
-	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 -fprofile-use=$(PGO_DIR)/freed.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date $(NATIVE_SRC) -o $(NATIVE_LIB) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 -fprofile-use=$(PGO_DIR)/freed.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin $(NATIVE_SRC) -o $(NATIVE_LIB) $(LDFLAGS) $(EXTRA_LDFLAGS)
 else
 	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(PIC_FLAG) -fprofile-generate=$(PGO_DIR) -c $(NATIVE_SRC) -o $(PGO_DIR)/makhos_native_pgo.o
 	$(CC) $(OPT_CFLAGS) $(PGO_DIR)/makhos_native_pgo.o -fprofile-generate=$(PGO_DIR) -o $(PGO_DIR)/makhos_native_pgo_gen$(EXT) $(LDFLAGS) $(EXTRA_LDFLAGS)
