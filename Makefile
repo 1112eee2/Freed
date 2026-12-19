@@ -11,6 +11,9 @@ BUILD_DIR       ?= build
 UNIVERSAL_TIERS ?= x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni
 NNUE_FT         ?= 256
 NNUE_H          ?= 32
+NNUE_BUCKETS    ?= 2
+STANDALONE_NNUE ?= 0
+MODEL_PIN       ?=
 CLANG_FORMAT    ?= clang-format
 LLVM_PROFDATA   ?= llvm-profdata
 BENCH_DEPTH     ?= 16
@@ -83,11 +86,67 @@ NNUE_DEPS   := $(NNUE_SRC) native/makhos_nnue_known_hashes.h
 
 NATIVE_BIN  := $(BUILD_DIR)/makhos_native$(EXT)
 NATIVE_LIB  := $(BUILD_DIR)/makhos_native$(SHLIB_EXT)
+FREED_BIN   := $(BUILD_DIR)/freed$(EXT)
+FREED_OBJ_DIR := $(BUILD_DIR)/freed_objs
 SAN_BIN     := $(BUILD_DIR)/makhos_native_san$(EXT)
 SAN_NNUE    := $(BUILD_DIR)/makhos_nnue_scalar_san$(SHLIB_EXT)
+SAN_FREED   := $(BUILD_DIR)/freed_san$(EXT)
 PGO_DIR     := $(BUILD_DIR)/pgo
 PIC_FLAG    := $(filter -fPIC,$(SHLIB_CFLAGS))
 IS_CLANG    := $(findstring clang,$(shell $(CC) --version 2>/dev/null | head -n 1))
+
+STANDALONE_BASE_CFLAGS := $(BASE_CFLAGS) -Inative
+STANDALONE_TIER_COMMON := $(STANDALONE_BASE_CFLAGS) $(V2_CFLAGS) \
+                          -DMAKHOS_STRICT_SEARCH_POSITION_KEY=1 \
+                          -DMAKHOS_SEARCH_TB_DRAW=1 -DMAKHOS_SEARCH_TB_WDL=1 \
+                          -DMAKHOS_SEARCH_TB_CLOCKLESS=1 -DMAKHOS_NULL_EVAL_GUARD=1 \
+                          -DMAKHOS_LMR_LOG=1 -DMAKHOS_HISTORY_GRAVITY=1 \
+                          -DMAKHOS_HISTORY_MALUS=1 -DMAKHOS_SINGULAR=1 \
+                          -DMAKHOS_NULL_VERIFY=1 -DMAKHOS_TT_CLOCKLESS_KEY=1 \
+                          -DMAKHOS_TUNABLE=1 -DMAKHOS_SMART_TIME=1 -DMAKHOS_SMART_TIME_V2=1 \
+                          -DMAKHOS_SMP_FRONTIER_VOTE=1 -DMAKHOS_NMP_TAINT_VERIFY=1 \
+                          -DMAKHOS_NMP_TAINT_SMP_ONLY=1 -DMAKHOS_QSEARCH_CAPTURE_ONLY=1 \
+                          -DMAKHOS_FAST_QUIET_MOBILITY=1 \
+                          -DMAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY=1 \
+                          -DMAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY=1 \
+                          -DMAKHOS_QSEARCH_FAST_CAPTURE_EXISTS=1 \
+                          -DMAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY=1 \
+                          -DMAKHOS_FAST_SEARCH_MOVEGEN=1 -DMAKHOS_TT_PREFETCH=1 \
+                          -DMAKHOS_SPEEDPACK_V3=1 -DMAKHOS_SPEEDPACK_V3B=1
+
+ifeq ($(STANDALONE_NNUE),1)
+  STANDALONE_TIER_COMMON += -DMAKHOS_NNUE_SEARCH_CANDIDATE=1 -DMAKHOS_NNUE_FAST_AVX2=1 \
+                            -DMAKHOS_NNUE_U2=1 -DMAKHOS_NNUE_U3=1 -DMAKHOS_NNUE_SPARSE_L1=1 \
+                            -DMAKHOS_NNUE_BUCKETS=$(NNUE_BUCKETS) \
+                            -DMAKHOS_NNUE_FEATURE_WIDTH=$(NNUE_FT) \
+                            -DMAKHOS_NNUE_HIDDEN_WIDTH=$(NNUE_H)
+  ifneq ($(MODEL_PIN),)
+    STANDALONE_TIER_COMMON += -include $(MODEL_PIN)
+  endif
+else
+  STANDALONE_TIER_COMMON += -DMAKHOS_NNUE_SEARCH_CANDIDATE=0
+endif
+
+STANDALONE_HOST_OBJS := $(FREED_OBJ_DIR)/freed_inflate.o \
+                        $(FREED_OBJ_DIR)/freed_book.o \
+                        $(FREED_OBJ_DIR)/freed_uci.o \
+                        $(FREED_OBJ_DIR)/freed_main.o
+STANDALONE_TIER_OBJS := $(FREED_OBJ_DIR)/tier_x86-64.o \
+                        $(FREED_OBJ_DIR)/tier_sse41-popcnt.o \
+                        $(FREED_OBJ_DIR)/tier_avx2.o \
+                        $(FREED_OBJ_DIR)/tier_bmi2.o \
+                        $(FREED_OBJ_DIR)/tier_avxvnni.o \
+                        $(FREED_OBJ_DIR)/tier_avx512vnni.o
+STANDALONE_DISPATCH_DEFS := -DFREED_HAS_TIER_X86_64=1 -DFREED_HAS_TIER_SSE41_POPCNT=1 \
+                            -DFREED_HAS_TIER_AVX2=1 -DFREED_HAS_TIER_BMI2=1 \
+                            -DFREED_HAS_TIER_AVXVNNI=1 -DFREED_HAS_TIER_AVX512VNNI=1
+STANDALONE_DEPS := $(NATIVE_DEPS) $(wildcard native/freed_*.c native/freed_*.h native/freed_*.inl) \
+                   native/makhos_cpuid_inline.h
+ifeq ($(STANDALONE_NNUE),1)
+  STANDALONE_DEPS += native/makhos_nnue_scalar.c native/makhos_nnue_incremental.c \
+                     native/makhos_nnue_avx2.c native/makhos_nnue_avx2_update.c \
+                     native/makhos_nnue_known_hashes.h
+endif
 
 # Exclude auto-generated and SHA-256 provenance-bound files from clang-format
 FORMAT_EXCLUDE := native/makhos_nnue_known_hashes.h \
@@ -102,7 +161,7 @@ FORMAT_FILES   := $(filter-out $(FORMAT_EXCLUDE),$(sort $(wildcard native/*.c na
 
 RUN_BIN = $(if $(findstring /,$(1)),$(1),./$(1))
 
-.PHONY: all build profile-build bench perft verify sanitize universal format format-check test check-nnue clean help
+.PHONY: all build standalone profile-build bench perft verify sanitize universal format format-check test check-nnue clean help
 
 all: build
 
@@ -112,6 +171,8 @@ help:
 	@echo "  make build [ARCH=...]     Build native CLI + shared library (default ARCH=native, PROFILE=v2)"
 	@echo "                            ARCH: native | x86-64 | sse41-popcnt | avx2 | bmi2 | avxvnni | avx512vnni | znver3"
 	@echo "                            PROFILE: v2 (SpeedPackV3B + PersistentSmpPool + Lazy SMP) | baseline (plain HCE)"
+	@echo "  make standalone           Build 6-tier static-dispatch standalone UCI binary $(FREED_BIN)"
+	@echo "                            (set STANDALONE_NNUE=1 [MODEL_PIN=hdr.h] to include NNUE)"
 	@echo "  make profile-build        Build PGO-optimized native CLI + shared library using the fixed bench suite"
 	@echo "  make bench [BENCH_DEPTH=] Run the locked multi-phase benchmark suite (default depth $(BENCH_DEPTH))"
 	@echo "  make perft                Build and verify Perft(1..10) == 861842812"
@@ -135,6 +196,40 @@ $(NATIVE_LIB): $(NATIVE_DEPS)
 	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
 build: $(NATIVE_BIN) $(NATIVE_LIB)
+
+$(FREED_OBJ_DIR)/tier_x86-64.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=0 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=0 -DFREED_TIER_NAME=x86-64 -DFREED_TIER_ENTRY=freed_tier_ops_x86_64 -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/tier_sse41-popcnt.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 -msse4.1 -mpopcnt $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=1 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=1 -DFREED_TIER_NAME=sse41-popcnt -DFREED_TIER_ENTRY=freed_tier_ops_sse41_popcnt -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/tier_avx2.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=2 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=2 -DFREED_TIER_NAME=avx2 -DFREED_TIER_ENTRY=freed_tier_ops_avx2 -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/tier_bmi2.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mbmi2 $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=3 -DMAKHOS_USE_PEXT=1 -DFREED_TIER_ID=3 -DFREED_TIER_NAME=bmi2 -DFREED_TIER_ENTRY=freed_tier_ops_bmi2 -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/tier_avxvnni.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mbmi2 -mavxvnni $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=4 -DMAKHOS_USE_PEXT=1 -DFREED_TIER_ID=4 -DFREED_TIER_NAME=avxvnni -DFREED_TIER_ENTRY=freed_tier_ops_avxvnni -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/tier_avx512vnni.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mpopcnt -mbmi -mbmi2 $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=5 -DMAKHOS_USE_PEXT=1 -DFREED_TIER_ID=5 -DFREED_TIER_NAME=avx512vnni -DFREED_TIER_ENTRY=freed_tier_ops_avx512vnni -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/%.o: native/%.c $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=x86-64 $(STANDALONE_BASE_CFLAGS) $(STANDALONE_DISPATCH_DEFS) -c $< -o $@
+
+$(FREED_BIN): $(STANDALONE_TIER_OBJS) $(STANDALONE_HOST_OBJS)
+	@mkdir -p $(@D)
+	$(CC) $(STANDALONE_TIER_OBJS) $(STANDALONE_HOST_OBJS) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
+
+standalone: $(FREED_BIN)
 
 bench: $(NATIVE_BIN)
 	$(call RUN_BIN,$(NATIVE_BIN)) bench $(BENCH_DEPTH)
@@ -179,6 +274,14 @@ sanitize: $(NATIVE_DEPS) $(NNUE_DEPS)
 	  test "$$rc" -eq 0 && \
 	  tr -d '\r' < $(BUILD_DIR)/perft8_san.txt | grep -Fx "depth 8: 14533014" > /dev/null
 	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(SHLIB_CFLAGS) $(NNUE_SRC) -o $(SAN_NNUE) $(NNUE_LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(SAN_CFLAGS) $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=0 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=0 -DFREED_TIER_NAME=x86-64 -DFREED_TIER_ENTRY=freed_tier_ops_x86_64 -c native/freed_tier_tu.c -o $(BUILD_DIR)/freed_san_tier.o
+	$(CC) $(SAN_CFLAGS) $(STANDALONE_BASE_CFLAGS) -DFREED_HAS_TIER_X86_64=1 \
+	  $(BUILD_DIR)/freed_san_tier.o native/freed_inflate.c native/freed_book.c native/freed_uci.c native/freed_main.c \
+	  -o $(SAN_FREED) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	@UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+	  $(call RUN_BIN,$(SAN_FREED)) --version
+	@UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
+	  $(call RUN_BIN,$(SAN_FREED)) bench 10 > /dev/null
 	@echo "Sanitizer smoke PASS"
 
 universal:
@@ -206,5 +309,5 @@ test:
 	$(PYTHON) -B -m unittest discover -s tests -p "test_*.py" -v
 
 clean:
-	rm -f $(NATIVE_BIN) $(NATIVE_LIB) $(SAN_BIN) $(SAN_NNUE) $(BUILD_DIR)/perft10.txt $(BUILD_DIR)/perft8_san.txt
-	rm -rf $(BUILD_DIR)/universal $(PGO_DIR)
+	rm -f $(NATIVE_BIN) $(NATIVE_LIB) $(FREED_BIN) $(SAN_BIN) $(SAN_NNUE) $(SAN_FREED) $(BUILD_DIR)/freed_san_tier.o $(BUILD_DIR)/perft10.txt $(BUILD_DIR)/perft8_san.txt
+	rm -rf $(BUILD_DIR)/universal $(PGO_DIR) $(FREED_OBJ_DIR)

@@ -633,6 +633,8 @@ typedef struct {
     bool has_deadline;
     int pending_soft_time_ms;
     double soft_time_sec;
+    uint64_t pending_max_nodes;
+    uint64_t max_nodes;
     bool stopped;
     _Atomic bool external_stop;
     MakhosSearchInfoCallback info_callback;

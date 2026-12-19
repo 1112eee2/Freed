@@ -209,6 +209,8 @@ static void prepare_native_search(NativeSearchContext *context, int no_progress_
         context->soft_time_sec = 0.0;
     }
     context->pending_soft_time_ms = 0;
+    context->max_nodes = context->pending_max_nodes;
+    context->pending_max_nodes = 0U;
     atomic_store_explicit(&context->external_stop, false, memory_order_relaxed);
 }
 
