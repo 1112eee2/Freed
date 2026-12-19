@@ -79,41 +79,32 @@ static _Atomic(MakhosNnueIncrementalModel *) native_nnue_model_published = NULL;
 #error "pin one model: a model pin header or MAKHOS_NNUE_MODEL_V2B, not both"
 #endif
 #if defined(MAKHOS_NNUE_MODEL_PINNED)
-static const uint8_t native_nnue_source_model_sha256[32] =
-    MAKHOS_NNUE_PIN_SOURCE_MODEL_SHA256;
+static const uint8_t native_nnue_source_model_sha256[32] = MAKHOS_NNUE_PIN_SOURCE_MODEL_SHA256;
 static const uint8_t native_nnue_binary_sha256[32] = MAKHOS_NNUE_PIN_MODEL_SHA256;
 #define MAKHOS_NNUE_MODEL_SHA256_TEXT MAKHOS_NNUE_PIN_MODEL_SHA256_TEXT
 #define MAKHOS_NNUE_SOURCE_MODEL_SHA256_TEXT MAKHOS_NNUE_PIN_SOURCE_MODEL_SHA256_TEXT
 #elif MAKHOS_NNUE_MODEL_V2B
 static const uint8_t native_nnue_source_model_sha256[32] = {
-    0x69, 0xb0, 0x83, 0xda, 0xaf, 0xab, 0x86, 0x56,
-    0xaa, 0xe7, 0x66, 0xbe, 0x26, 0x30, 0xb8, 0x96,
-    0xb0, 0x39, 0x8b, 0x5b, 0x2c, 0x1f, 0x58, 0x90,
-    0xce, 0xb9, 0xb0, 0x6d, 0x33, 0xa4, 0x79, 0x50
-};
+    0x69, 0xb0, 0x83, 0xda, 0xaf, 0xab, 0x86, 0x56, 0xaa, 0xe7, 0x66, 0xbe, 0x26, 0x30, 0xb8, 0x96,
+    0xb0, 0x39, 0x8b, 0x5b, 0x2c, 0x1f, 0x58, 0x90, 0xce, 0xb9, 0xb0, 0x6d, 0x33, 0xa4, 0x79, 0x50};
 static const uint8_t native_nnue_binary_sha256[32] = {
-    0xbc, 0x2b, 0x36, 0xcf, 0x5f, 0xb0, 0x49, 0x42,
-    0xcc, 0x63, 0xce, 0x5d, 0x0c, 0x2e, 0x95, 0xfa,
-    0x18, 0xfc, 0xe2, 0xca, 0xdf, 0x88, 0x55, 0x89,
-    0x20, 0x90, 0x1c, 0x5d, 0xc6, 0x5a, 0x0d, 0x42
-};
-#define MAKHOS_NNUE_MODEL_SHA256_TEXT "BC2B36CF5FB04942CC63CE5D0C2E95FA18FCE2CADF88558920901C5DC65A0D42"
-#define MAKHOS_NNUE_SOURCE_MODEL_SHA256_TEXT "69B083DAAFAB8656AAE766BE2630B896B0398B5B2C1F5890CEB9B06D33A47950"
+    0xbc, 0x2b, 0x36, 0xcf, 0x5f, 0xb0, 0x49, 0x42, 0xcc, 0x63, 0xce, 0x5d, 0x0c, 0x2e, 0x95, 0xfa,
+    0x18, 0xfc, 0xe2, 0xca, 0xdf, 0x88, 0x55, 0x89, 0x20, 0x90, 0x1c, 0x5d, 0xc6, 0x5a, 0x0d, 0x42};
+#define MAKHOS_NNUE_MODEL_SHA256_TEXT                                                              \
+    "BC2B36CF5FB04942CC63CE5D0C2E95FA18FCE2CADF88558920901C5DC65A0D42"
+#define MAKHOS_NNUE_SOURCE_MODEL_SHA256_TEXT                                                       \
+    "69B083DAAFAB8656AAE766BE2630B896B0398B5B2C1F5890CEB9B06D33A47950"
 #else
 static const uint8_t native_nnue_source_model_sha256[32] = {
-    0x5f, 0xd8, 0x7a, 0xbd, 0x2f, 0x9c, 0xaa, 0xc8,
-    0x10, 0x45, 0xa5, 0x8a, 0xea, 0x42, 0x04, 0x45,
-    0xb9, 0x0c, 0xac, 0x9a, 0x70, 0xd5, 0xff, 0xbd,
-    0xfc, 0x56, 0x94, 0xba, 0x13, 0x38, 0xca, 0x4e
-};
+    0x5f, 0xd8, 0x7a, 0xbd, 0x2f, 0x9c, 0xaa, 0xc8, 0x10, 0x45, 0xa5, 0x8a, 0xea, 0x42, 0x04, 0x45,
+    0xb9, 0x0c, 0xac, 0x9a, 0x70, 0xd5, 0xff, 0xbd, 0xfc, 0x56, 0x94, 0xba, 0x13, 0x38, 0xca, 0x4e};
 static const uint8_t native_nnue_binary_sha256[32] = {
-    0x07, 0xb9, 0xab, 0x0f, 0x83, 0xe2, 0x53, 0xcb,
-    0x74, 0xb2, 0xac, 0xd2, 0xbd, 0x52, 0x91, 0xf5,
-    0xf9, 0x1e, 0xb0, 0x86, 0xe0, 0x42, 0x79, 0x0f,
-    0x33, 0xea, 0x0a, 0x8c, 0x09, 0x14, 0x16, 0x4c
-};
-#define MAKHOS_NNUE_MODEL_SHA256_TEXT "07B9AB0F83E253CB74B2ACD2BD5291F5F91EB086E042790F33EA0A8C0914164C"
-#define MAKHOS_NNUE_SOURCE_MODEL_SHA256_TEXT "5FD87ABD2F9CAAC81045A58AEA420445B90CAC9A70D5FFBDFC5694BA1338CA4E"
+    0x07, 0xb9, 0xab, 0x0f, 0x83, 0xe2, 0x53, 0xcb, 0x74, 0xb2, 0xac, 0xd2, 0xbd, 0x52, 0x91, 0xf5,
+    0xf9, 0x1e, 0xb0, 0x86, 0xe0, 0x42, 0x79, 0x0f, 0x33, 0xea, 0x0a, 0x8c, 0x09, 0x14, 0x16, 0x4c};
+#define MAKHOS_NNUE_MODEL_SHA256_TEXT                                                              \
+    "07B9AB0F83E253CB74B2ACD2BD5291F5F91EB086E042790F33EA0A8C0914164C"
+#define MAKHOS_NNUE_SOURCE_MODEL_SHA256_TEXT                                                       \
+    "5FD87ABD2F9CAAC81045A58AEA420445B90CAC9A70D5FFBDFC5694BA1338CA4E"
 #endif
 #endif
 
@@ -123,20 +114,11 @@ static const uint8_t native_nnue_binary_sha256[32] = {
  * first unlinking it.  A failed replacement therefore leaves the previous
  * checkpoint usable and the caller can remove only the temporary file.
  */
-static bool makhos_replace_file_atomically(
-    const char *temporary_path,
-    const char *destination_path
-) {
+static bool makhos_replace_file_atomically(const char *temporary_path,
+                                           const char *destination_path) {
 #if defined(_WIN32)
-    HANDLE temporary = CreateFileA(
-        temporary_path,
-        GENERIC_WRITE,
-        FILE_SHARE_READ,
-        NULL,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        NULL
-    );
+    HANDLE temporary = CreateFileA(temporary_path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (temporary == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -145,11 +127,8 @@ static bool makhos_replace_file_atomically(
     if (!flushed || !closed) {
         return false;
     }
-    return MoveFileExA(
-        temporary_path,
-        destination_path,
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-    ) != 0;
+    return MoveFileExA(temporary_path, destination_path,
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
     int temporary = open(temporary_path, O_RDONLY);
     if (temporary < 0) {
@@ -194,16 +173,8 @@ static bool makhos_replace_file_atomically(
 }
 #endif
 
-
-static Position move_and_capture(
-    Position position,
-    uint8_t player,
-    int from,
-    int landing,
-    int captured,
-    bool king,
-    bool promotes
-) {
+static Position move_and_capture(Position position, uint8_t player, int from, int landing,
+                                 int captured, bool king, bool promotes) {
     uint32_t from_bit = bit_at(from);
     uint32_t landing_bit = bit_at(landing);
     uint32_t captured_bit = bit_at(captured);
@@ -222,14 +193,8 @@ static Position move_and_capture(
     return position;
 }
 
-static Position quiet_move(
-    Position position,
-    uint8_t player,
-    int from,
-    int landing,
-    bool king,
-    bool promotes
-) {
+static Position quiet_move(Position position, uint8_t player, int from, int landing, bool king,
+                           bool promotes) {
     uint32_t from_bit = bit_at(from);
     uint32_t landing_bit = bit_at(landing);
     if (player == RED) {
@@ -265,164 +230,71 @@ static bool append_move(MoveList *list, const Move *move, Position terminal_posi
 
 /* Experimental fast geometry for qsearch only. The normal generator uses
  * reference_capture_recursive below. */
-static void qsearch_capture_recursive(
-    Position position,
-    int square,
-    bool king,
-    Move partial,
-    MoveList *output,
-    bool *overflow
-) {
+static void qsearch_capture_recursive(Position position, int square, bool king, Move partial,
+                                      MoveList *output, bool *overflow) {
     static const int8_t captured_steps[4][32] = {
-        {-1, -1, -1, -1, -1, 0, 1, 2, 4, 5, 6, 7, -1, 8, 9, 10, 12, 13, 14, 15, -1, 16, 17, 18, 20, 21, 22, 23, -1, 24, 25, 26},
-        {-1, -1, -1, -1, 0, 1, 2, 3, 5, 6, 7, -1, 8, 9, 10, 11, 13, 14, 15, -1, 16, 17, 18, 19, 21, 22, 23, -1, 24, 25, 26, 27},
-        {4, 5, 6, 7, -1, 8, 9, 10, 12, 13, 14, 15, -1, 16, 17, 18, 20, 21, 22, 23, -1, 24, 25, 26, 28, 29, 30, 31, -1, -1, -1, -1},
-        {5, 6, 7, -1, 8, 9, 10, 11, 13, 14, 15, -1, 16, 17, 18, 19, 21, 22, 23, -1, 24, 25, 26, 27, 29, 30, 31, -1, -1, -1, -1, -1}
-    };
+        {-1, -1, -1, -1, -1, 0,  1,  2,  4,  5,  6,  7,  -1, 8,  9,  10,
+         12, 13, 14, 15, -1, 16, 17, 18, 20, 21, 22, 23, -1, 24, 25, 26},
+        {-1, -1, -1, -1, 0,  1,  2,  3,  5,  6,  7,  -1, 8,  9,  10, 11,
+         13, 14, 15, -1, 16, 17, 18, 19, 21, 22, 23, -1, 24, 25, 26, 27},
+        {4,  5,  6,  7,  -1, 8,  9,  10, 12, 13, 14, 15, -1, 16, 17, 18,
+         20, 21, 22, 23, -1, 24, 25, 26, 28, 29, 30, 31, -1, -1, -1, -1},
+        {5,  6,  7,  -1, 8,  9,  10, 11, 13, 14, 15, -1, 16, 17, 18, 19,
+         21, 22, 23, -1, 24, 25, 26, 27, 29, 30, 31, -1, -1, -1, -1, -1}};
     static const int8_t landing_steps[4][32] = {
-        {-1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 1, 2, -1, 4, 5, 6, -1, 8, 9, 10, -1, 12, 13, 14, -1, 16, 17, 18, -1, 20, 21, 22},
-        {-1, -1, -1, -1, -1, -1, -1, -1, 1, 2, 3, -1, 5, 6, 7, -1, 9, 10, 11, -1, 13, 14, 15, -1, 17, 18, 19, -1, 21, 22, 23, -1},
-        {-1, 8, 9, 10, -1, 12, 13, 14, -1, 16, 17, 18, -1, 20, 21, 22, -1, 24, 25, 26, -1, 28, 29, 30, -1, -1, -1, -1, -1, -1, -1, -1},
-        {9, 10, 11, -1, 13, 14, 15, -1, 17, 18, 19, -1, 21, 22, 23, -1, 25, 26, 27, -1, 29, 30, 31, -1, -1, -1, -1, -1, -1, -1, -1, -1}
-    };
+        {-1, -1, -1, -1, -1, -1, -1, -1, -1, 0,  1,  2,  -1, 4,  5,  6,
+         -1, 8,  9,  10, -1, 12, 13, 14, -1, 16, 17, 18, -1, 20, 21, 22},
+        {-1, -1, -1, -1, -1, -1, -1, -1, 1,  2,  3,  -1, 5,  6,  7,  -1,
+         9,  10, 11, -1, 13, 14, 15, -1, 17, 18, 19, -1, 21, 22, 23, -1},
+        {-1, 8,  9,  10, -1, 12, 13, 14, -1, 16, 17, 18, -1, 20, 21, 22,
+         -1, 24, 25, 26, -1, 28, 29, 30, -1, -1, -1, -1, -1, -1, -1, -1},
+        {9,  10, 11, -1, 13, 14, 15, -1, 17, 18, 19, -1, 21, 22, 23, -1,
+         25, 26, 27, -1, 29, 30, 31, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
     static const int8_t king_rays[4][32][7] = {
-        {
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            { 0, -1, -1, -1, -1, -1, -1},
-            { 1, -1, -1, -1, -1, -1, -1},
-            { 2, -1, -1, -1, -1, -1, -1},
-            { 4, -1, -1, -1, -1, -1, -1},
-            { 5,  0, -1, -1, -1, -1, -1},
-            { 6,  1, -1, -1, -1, -1, -1},
-            { 7,  2, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            { 8,  4, -1, -1, -1, -1, -1},
-            { 9,  5,  0, -1, -1, -1, -1},
-            {10,  6,  1, -1, -1, -1, -1},
-            {12, -1, -1, -1, -1, -1, -1},
-            {13,  8,  4, -1, -1, -1, -1},
-            {14,  9,  5,  0, -1, -1, -1},
-            {15, 10,  6,  1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {16, 12, -1, -1, -1, -1, -1},
-            {17, 13,  8,  4, -1, -1, -1},
-            {18, 14,  9,  5,  0, -1, -1},
-            {20, -1, -1, -1, -1, -1, -1},
-            {21, 16, 12, -1, -1, -1, -1},
-            {22, 17, 13,  8,  4, -1, -1},
-            {23, 18, 14,  9,  5,  0, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {24, 20, -1, -1, -1, -1, -1},
-            {25, 21, 16, 12, -1, -1, -1},
-            {26, 22, 17, 13,  8,  4, -1}
-        },
-        {
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            { 0, -1, -1, -1, -1, -1, -1},
-            { 1, -1, -1, -1, -1, -1, -1},
-            { 2, -1, -1, -1, -1, -1, -1},
-            { 3, -1, -1, -1, -1, -1, -1},
-            { 5,  1, -1, -1, -1, -1, -1},
-            { 6,  2, -1, -1, -1, -1, -1},
-            { 7,  3, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            { 8,  5,  1, -1, -1, -1, -1},
-            { 9,  6,  2, -1, -1, -1, -1},
-            {10,  7,  3, -1, -1, -1, -1},
-            {11, -1, -1, -1, -1, -1, -1},
-            {13,  9,  6,  2, -1, -1, -1},
-            {14, 10,  7,  3, -1, -1, -1},
-            {15, 11, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {16, 13,  9,  6,  2, -1, -1},
-            {17, 14, 10,  7,  3, -1, -1},
-            {18, 15, 11, -1, -1, -1, -1},
-            {19, -1, -1, -1, -1, -1, -1},
-            {21, 17, 14, 10,  7,  3, -1},
-            {22, 18, 15, 11, -1, -1, -1},
-            {23, 19, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {24, 21, 17, 14, 10,  7,  3},
-            {25, 22, 18, 15, 11, -1, -1},
-            {26, 23, 19, -1, -1, -1, -1},
-            {27, -1, -1, -1, -1, -1, -1}
-        },
-        {
-            { 4, -1, -1, -1, -1, -1, -1},
-            { 5,  8, 12, -1, -1, -1, -1},
-            { 6,  9, 13, 16, 20, -1, -1},
-            { 7, 10, 14, 17, 21, 24, 28},
-            {-1, -1, -1, -1, -1, -1, -1},
-            { 8, 12, -1, -1, -1, -1, -1},
-            { 9, 13, 16, 20, -1, -1, -1},
-            {10, 14, 17, 21, 24, 28, -1},
-            {12, -1, -1, -1, -1, -1, -1},
-            {13, 16, 20, -1, -1, -1, -1},
-            {14, 17, 21, 24, 28, -1, -1},
-            {15, 18, 22, 25, 29, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {16, 20, -1, -1, -1, -1, -1},
-            {17, 21, 24, 28, -1, -1, -1},
-            {18, 22, 25, 29, -1, -1, -1},
-            {20, -1, -1, -1, -1, -1, -1},
-            {21, 24, 28, -1, -1, -1, -1},
-            {22, 25, 29, -1, -1, -1, -1},
-            {23, 26, 30, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {24, 28, -1, -1, -1, -1, -1},
-            {25, 29, -1, -1, -1, -1, -1},
-            {26, 30, -1, -1, -1, -1, -1},
-            {28, -1, -1, -1, -1, -1, -1},
-            {29, -1, -1, -1, -1, -1, -1},
-            {30, -1, -1, -1, -1, -1, -1},
-            {31, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1}
-        },
-        {
-            { 5,  9, 14, 18, 23, 27, -1},
-            { 6, 10, 15, 19, -1, -1, -1},
-            { 7, 11, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            { 8, 13, 17, 22, 26, 31, -1},
-            { 9, 14, 18, 23, 27, -1, -1},
-            {10, 15, 19, -1, -1, -1, -1},
-            {11, -1, -1, -1, -1, -1, -1},
-            {13, 17, 22, 26, 31, -1, -1},
-            {14, 18, 23, 27, -1, -1, -1},
-            {15, 19, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {16, 21, 25, 30, -1, -1, -1},
-            {17, 22, 26, 31, -1, -1, -1},
-            {18, 23, 27, -1, -1, -1, -1},
-            {19, -1, -1, -1, -1, -1, -1},
-            {21, 25, 30, -1, -1, -1, -1},
-            {22, 26, 31, -1, -1, -1, -1},
-            {23, 27, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {24, 29, -1, -1, -1, -1, -1},
-            {25, 30, -1, -1, -1, -1, -1},
-            {26, 31, -1, -1, -1, -1, -1},
-            {27, -1, -1, -1, -1, -1, -1},
-            {29, -1, -1, -1, -1, -1, -1},
-            {30, -1, -1, -1, -1, -1, -1},
-            {31, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1},
-            {-1, -1, -1, -1, -1, -1, -1}
-        }
-    };
+        {{-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {0, -1, -1, -1, -1, -1, -1},
+         {1, -1, -1, -1, -1, -1, -1},  {2, -1, -1, -1, -1, -1, -1},  {4, -1, -1, -1, -1, -1, -1},
+         {5, 0, -1, -1, -1, -1, -1},   {6, 1, -1, -1, -1, -1, -1},   {7, 2, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {8, 4, -1, -1, -1, -1, -1},   {9, 5, 0, -1, -1, -1, -1},
+         {10, 6, 1, -1, -1, -1, -1},   {12, -1, -1, -1, -1, -1, -1}, {13, 8, 4, -1, -1, -1, -1},
+         {14, 9, 5, 0, -1, -1, -1},    {15, 10, 6, 1, -1, -1, -1},   {-1, -1, -1, -1, -1, -1, -1},
+         {16, 12, -1, -1, -1, -1, -1}, {17, 13, 8, 4, -1, -1, -1},   {18, 14, 9, 5, 0, -1, -1},
+         {20, -1, -1, -1, -1, -1, -1}, {21, 16, 12, -1, -1, -1, -1}, {22, 17, 13, 8, 4, -1, -1},
+         {23, 18, 14, 9, 5, 0, -1},    {-1, -1, -1, -1, -1, -1, -1}, {24, 20, -1, -1, -1, -1, -1},
+         {25, 21, 16, 12, -1, -1, -1}, {26, 22, 17, 13, 8, 4, -1}},
+        {{-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {0, -1, -1, -1, -1, -1, -1},  {1, -1, -1, -1, -1, -1, -1},
+         {2, -1, -1, -1, -1, -1, -1},  {3, -1, -1, -1, -1, -1, -1},  {5, 1, -1, -1, -1, -1, -1},
+         {6, 2, -1, -1, -1, -1, -1},   {7, 3, -1, -1, -1, -1, -1},   {-1, -1, -1, -1, -1, -1, -1},
+         {8, 5, 1, -1, -1, -1, -1},    {9, 6, 2, -1, -1, -1, -1},    {10, 7, 3, -1, -1, -1, -1},
+         {11, -1, -1, -1, -1, -1, -1}, {13, 9, 6, 2, -1, -1, -1},    {14, 10, 7, 3, -1, -1, -1},
+         {15, 11, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {16, 13, 9, 6, 2, -1, -1},
+         {17, 14, 10, 7, 3, -1, -1},   {18, 15, 11, -1, -1, -1, -1}, {19, -1, -1, -1, -1, -1, -1},
+         {21, 17, 14, 10, 7, 3, -1},   {22, 18, 15, 11, -1, -1, -1}, {23, 19, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {24, 21, 17, 14, 10, 7, 3},   {25, 22, 18, 15, 11, -1, -1},
+         {26, 23, 19, -1, -1, -1, -1}, {27, -1, -1, -1, -1, -1, -1}},
+        {{4, -1, -1, -1, -1, -1, -1},  {5, 8, 12, -1, -1, -1, -1},   {6, 9, 13, 16, 20, -1, -1},
+         {7, 10, 14, 17, 21, 24, 28},  {-1, -1, -1, -1, -1, -1, -1}, {8, 12, -1, -1, -1, -1, -1},
+         {9, 13, 16, 20, -1, -1, -1},  {10, 14, 17, 21, 24, 28, -1}, {12, -1, -1, -1, -1, -1, -1},
+         {13, 16, 20, -1, -1, -1, -1}, {14, 17, 21, 24, 28, -1, -1}, {15, 18, 22, 25, 29, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {16, 20, -1, -1, -1, -1, -1}, {17, 21, 24, 28, -1, -1, -1},
+         {18, 22, 25, 29, -1, -1, -1}, {20, -1, -1, -1, -1, -1, -1}, {21, 24, 28, -1, -1, -1, -1},
+         {22, 25, 29, -1, -1, -1, -1}, {23, 26, 30, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1},
+         {24, 28, -1, -1, -1, -1, -1}, {25, 29, -1, -1, -1, -1, -1}, {26, 30, -1, -1, -1, -1, -1},
+         {28, -1, -1, -1, -1, -1, -1}, {29, -1, -1, -1, -1, -1, -1}, {30, -1, -1, -1, -1, -1, -1},
+         {31, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}},
+        {{5, 9, 14, 18, 23, 27, -1},   {6, 10, 15, 19, -1, -1, -1},  {7, 11, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {8, 13, 17, 22, 26, 31, -1},  {9, 14, 18, 23, 27, -1, -1},
+         {10, 15, 19, -1, -1, -1, -1}, {11, -1, -1, -1, -1, -1, -1}, {13, 17, 22, 26, 31, -1, -1},
+         {14, 18, 23, 27, -1, -1, -1}, {15, 19, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1},
+         {16, 21, 25, 30, -1, -1, -1}, {17, 22, 26, 31, -1, -1, -1}, {18, 23, 27, -1, -1, -1, -1},
+         {19, -1, -1, -1, -1, -1, -1}, {21, 25, 30, -1, -1, -1, -1}, {22, 26, 31, -1, -1, -1, -1},
+         {23, 27, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {24, 29, -1, -1, -1, -1, -1},
+         {25, 30, -1, -1, -1, -1, -1}, {26, 31, -1, -1, -1, -1, -1}, {27, -1, -1, -1, -1, -1, -1},
+         {29, -1, -1, -1, -1, -1, -1}, {30, -1, -1, -1, -1, -1, -1}, {31, -1, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1},
+         {-1, -1, -1, -1, -1, -1, -1}, {-1, -1, -1, -1, -1, -1, -1}}};
     bool continued = false;
     uint8_t player = position.turn;
     uint32_t enemy = pieces_for(position, other(player));
@@ -441,11 +313,8 @@ static void qsearch_capture_recursive(
         if (!king) {
             captured = captured_steps[direction_index][square];
             landing = landing_steps[direction_index][square];
-            if (
-                captured < 0 || landing < 0 ||
-                (enemy & bit_at(captured)) == 0 ||
-                (occupied(position) & bit_at(landing)) != 0
-            ) {
+            if (captured < 0 || landing < 0 || (enemy & bit_at(captured)) == 0 ||
+                (occupied(position) & bit_at(landing)) != 0) {
                 continue;
             }
         } else {
@@ -459,9 +328,8 @@ static void qsearch_capture_recursive(
                     continue;
                 }
                 if ((enemy & target_bit) != 0) {
-                    int immediate = ray_step < 6
-                        ? king_rays[direction_index][square][ray_step + 1]
-                        : -1;
+                    int immediate =
+                        ray_step < 6 ? king_rays[direction_index][square][ray_step + 1] : -1;
                     if (immediate >= 0 && (occupied(position) & bit_at(immediate)) == 0) {
                         captured = target;
                         landing = immediate; /* Thai king-halt rule. */
@@ -476,14 +344,11 @@ static void qsearch_capture_recursive(
 
         continued = true;
         bool promotes = !king && is_promotion_square(player, landing);
-        Position next = move_and_capture(
-            position, player, square, landing, captured, king, promotes
-        );
+        Position next =
+            move_and_capture(position, player, square, landing, captured, king, promotes);
         Move branch = partial;
-        if (MAKHOS_MOVEGEN_UNLIKELY(
-            branch.path_len >= MAKHOS_MAX_PATH ||
-            branch.capture_count >= MAKHOS_MAX_PATH - 1
-        )) {
+        if (MAKHOS_MOVEGEN_UNLIKELY(branch.path_len >= MAKHOS_MAX_PATH ||
+                                    branch.capture_count >= MAKHOS_MAX_PATH - 1)) {
             *overflow = true;
             return;
         }
@@ -537,17 +402,9 @@ static bool generate_capture_moves(Position position, MoveList *output) {
  * capture recursion. Experimental qsearch geometry stays in
  * qsearch_capture_recursive above and is reached only through
  * generate_capture_moves. */
-static void reference_capture_recursive(
-    Position position,
-    int square,
-    bool king,
-    Move partial,
-    MoveList *output,
-    bool *overflow
-) {
-    static const int directions[4][2] = {
-        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
-    };
+static void reference_capture_recursive(Position position, int square, bool king, Move partial,
+                                        MoveList *output, bool *overflow) {
+    static const int directions[4][2] = {{-1, -1}, {-1, 1}, {1, -1}, {1, 1}};
     bool continued = false;
     uint8_t player = position.turn;
     uint32_t enemy = pieces_for(position, other(player));
@@ -571,11 +428,8 @@ static void reference_capture_recursive(
         if (!king) {
             captured = coord_to_index(row + dr, col + dc);
             landing = coord_to_index(row + 2 * dr, col + 2 * dc);
-            if (
-                captured < 0 || landing < 0 ||
-                (enemy & bit_at(captured)) == 0 ||
-                (occupied(position) & bit_at(landing)) != 0
-            ) {
+            if (captured < 0 || landing < 0 || (enemy & bit_at(captured)) == 0 ||
+                (occupied(position) & bit_at(landing)) != 0) {
                 continue;
             }
         } else {
@@ -608,14 +462,11 @@ static void reference_capture_recursive(
 
         continued = true;
         bool promotes = !king && is_promotion_square(player, landing);
-        Position next = move_and_capture(
-            position, player, square, landing, captured, king, promotes
-        );
+        Position next =
+            move_and_capture(position, player, square, landing, captured, king, promotes);
         Move branch = partial;
-        if (MAKHOS_MOVEGEN_UNLIKELY(
-            branch.path_len >= MAKHOS_MAX_PATH ||
-            branch.capture_count >= MAKHOS_MAX_PATH - 1
-        )) {
+        if (MAKHOS_MOVEGEN_UNLIKELY(branch.path_len >= MAKHOS_MAX_PATH ||
+                                    branch.capture_count >= MAKHOS_MAX_PATH - 1)) {
             *overflow = true;
             return;
         }
@@ -644,9 +495,7 @@ static void reference_capture_recursive(
 }
 
 static bool generate_moves_checked(Position position, MoveList *output) {
-    static const int directions[4][2] = {
-        {-1, -1}, {-1, 1}, {1, -1}, {1, 1}
-    };
+    static const int directions[4][2] = {{-1, -1}, {-1, 1}, {1, -1}, {1, 1}};
     output->count = 0;
     uint32_t own = pieces_for(position, position.turn);
     uint32_t remaining = own;
@@ -698,9 +547,7 @@ static bool generate_moves_checked(Position position, MoveList *output) {
                 move.path[1] = (uint8_t)landing;
                 move.path_len = 2;
                 move.promotes = promotes ? 1 : 0;
-                move.next = quiet_move(
-                    position, position.turn, square, landing, king, promotes
-                );
+                move.next = quiet_move(position, position.turn, square, landing, king, promotes);
                 if (MAKHOS_MOVEGEN_UNLIKELY(output->count >= MAX_MOVES)) {
                     return false;
                 }
@@ -729,7 +576,6 @@ static Position initial_position(void) {
     position.reversible_plies = 0;
     return position;
 }
-
 
 static int command_moves(const char *position_text) {
     Position position;
@@ -777,17 +623,9 @@ static int command_move_states(const char *position_text, int reversible_plies) 
     for (uint32_t move_index = 0; move_index < moves->count; ++move_index) {
         Move *move = &moves->moves[move_index];
         print_move_notation(move);
-        printf(
-            "\tred=%08" PRIx32
-            "\tblack=%08" PRIx32
-            "\tkings=%08" PRIx32
-            "\tturn=%u\tclock=%u\n",
-            move->next.red,
-            move->next.black,
-            move->next.kings,
-            (unsigned)move->next.turn,
-            (unsigned)move->next.reversible_plies
-        );
+        printf("\tred=%08" PRIx32 "\tblack=%08" PRIx32 "\tkings=%08" PRIx32 "\tturn=%u\tclock=%u\n",
+               move->next.red, move->next.black, move->next.kings, (unsigned)move->next.turn,
+               (unsigned)move->next.reversible_plies);
     }
     free(moves);
     return 0;
@@ -864,20 +702,14 @@ static uint64_t hash_position(Position position) {
     uint64_t hash = mix64(position.red);
     hash ^= mix64((uint64_t)position.black + UINT64_C(0x9e3779b97f4a7c15));
     hash ^= mix64((uint64_t)position.kings + UINT64_C(0x3c6ef372fe94f82a));
-    hash ^= mix64(
-        ((uint64_t)position.turn << 8) | position.reversible_plies |
-        UINT64_C(0xa54ff53a5f1d36f1)
-    );
+    hash ^= mix64(((uint64_t)position.turn << 8) | position.reversible_plies |
+                  UINT64_C(0xa54ff53a5f1d36f1));
     return hash;
 }
 
 static bool same_exact_key(Position left, Position right) {
-    return
-        left.red == right.red &&
-        left.black == right.black &&
-        left.kings == right.kings &&
-        left.turn == right.turn &&
-        left.reversible_plies == right.reversible_plies;
+    return left.red == right.red && left.black == right.black && left.kings == right.kings &&
+           left.turn == right.turn && left.reversible_plies == right.reversible_plies;
 }
 
 static ExactEntry *exact_find_slot(ExactContext *context, Position position) {
@@ -913,12 +745,7 @@ static bool exact_store(ExactContext *context, Position position, ExactValue val
     return true;
 }
 
-static bool exact_solve(
-    ExactContext *context,
-    Position position,
-    size_t ply,
-    ExactValue *output
-) {
+static bool exact_solve(ExactContext *context, Position position, size_t ply, ExactValue *output) {
     ExactEntry *cached = exact_find_slot(context, position);
     if (cached != NULL && cached->used) {
         output->outcome = cached->outcome;
@@ -988,24 +815,16 @@ static bool exact_solve(
     return true;
 }
 
-static bool exact_context_init(
-    ExactContext *context,
-    int no_progress_plies,
-    int hash_power,
-    int maximum_pieces
-) {
-    if (
-        no_progress_plies < 1 || no_progress_plies > 200 ||
-        hash_power < 16 || hash_power > 28 ||
-        maximum_pieces < 1 || maximum_pieces > 16
-    ) {
+static bool exact_context_init(ExactContext *context, int no_progress_plies, int hash_power,
+                               int maximum_pieces) {
+    if (no_progress_plies < 1 || no_progress_plies > 200 || hash_power < 16 || hash_power > 28 ||
+        maximum_pieces < 1 || maximum_pieces > 16) {
         return false;
     }
     memset(context, 0, sizeof(*context));
     context->capacity = (size_t)1 << hash_power;
     context->no_progress_plies = (uint8_t)no_progress_plies;
-    context->workspace_depth =
-        (size_t)no_progress_plies * (size_t)(maximum_pieces * 2 + 2) + 64;
+    context->workspace_depth = (size_t)no_progress_plies * (size_t)(maximum_pieces * 2 + 2) + 64;
     context->entries = calloc(context->capacity, sizeof(*context->entries));
     context->workspace = calloc(context->workspace_depth, sizeof(*context->workspace));
     if (context->entries == NULL || context->workspace == NULL) {
@@ -1022,7 +841,6 @@ static void exact_context_destroy(ExactContext *context) {
     free(context->workspace);
     memset(context, 0, sizeof(*context));
 }
-
 
 static int count_bits(uint32_t bits) {
 #if defined(__clang__) || defined(__GNUC__)
@@ -1049,11 +867,8 @@ static const char *outcome_name(int8_t outcome) {
     return "LOSS";
 }
 
-static int command_exact_position(
-    const char *position_text,
-    int no_progress_plies,
-    int hash_power
-) {
+static int command_exact_position(const char *position_text, int no_progress_plies,
+                                  int hash_power) {
     Position position;
     if (!parse_position(position_text, &position)) {
         fprintf(stderr, "invalid position: %s\n", position_text);
@@ -1104,10 +919,8 @@ static int command_verify_one_vs_one(int no_progress_plies, int hash_power) {
                     continue;
                 }
                 for (int red_square = 0; red_square < 32; ++red_square) {
-                    if (
-                        black_square == red_square ||
-                        (!red_king && !valid_man_square(RED, red_square))
-                    ) {
+                    if (black_square == red_square ||
+                        (!red_king && !valid_man_square(RED, red_square))) {
                         continue;
                     }
                     for (uint8_t turn = RED; turn <= BLACK; ++turn) {
@@ -1115,17 +928,13 @@ static int command_verify_one_vs_one(int no_progress_plies, int hash_power) {
                         memset(&position, 0, sizeof(position));
                         position.black = bit_at(black_square);
                         position.red = bit_at(red_square);
-                        position.kings =
-                            (black_king ? bit_at(black_square) : 0) |
-                            (red_king ? bit_at(red_square) : 0);
+                        position.kings = (black_king ? bit_at(black_square) : 0) |
+                                         (red_king ? bit_at(red_square) : 0);
                         position.turn = turn;
                         ExactValue value;
                         if (!exact_solve(&context, position, 0, &value)) {
-                            fprintf(
-                                stderr,
-                                "exact solver capacity exceeded after %zu states\n",
-                                context.count
-                            );
+                            fprintf(stderr, "exact solver capacity exceeded after %zu states\n",
+                                    context.count);
                             exact_context_destroy(&context);
                             return 3;
                         }
@@ -1158,9 +967,7 @@ static bool solve_three_piece_roots(ExactContext *context, ExactCounts *counts) 
                 /* owner_mask has either one or two black pieces. */
                 for (int owner_mask = 1; owner_mask < 7; ++owner_mask) {
                     int black_count =
-                        ((owner_mask >> 0) & 1) +
-                        ((owner_mask >> 1) & 1) +
-                        ((owner_mask >> 2) & 1);
+                        ((owner_mask >> 0) & 1) + ((owner_mask >> 1) & 1) + ((owner_mask >> 2) & 1);
                     if (black_count != 1 && black_count != 2) {
                         continue;
                     }
@@ -1170,8 +977,7 @@ static bool solve_three_piece_roots(ExactContext *context, ExactCounts *counts) 
                         bool valid = true;
                         for (int piece_index = 0; piece_index < 3; ++piece_index) {
                             int square = squares[piece_index];
-                            uint8_t player =
-                                ((owner_mask >> piece_index) & 1) ? BLACK : RED;
+                            uint8_t player = ((owner_mask >> piece_index) & 1) ? BLACK : RED;
                             bool king = ((king_mask >> piece_index) & 1) != 0;
                             if (!king && !valid_man_square(player, square)) {
                                 valid = false;
@@ -1221,22 +1027,14 @@ static int command_verify_three_piece(int no_progress_plies, int hash_power) {
     }
     ExactCounts counts;
     if (!solve_three_piece_roots(&context, &counts)) {
-        fprintf(
-            stderr,
-            "exact solver capacity exceeded after %zu states and %" PRIu64 " roots\n",
-            context.count,
-            counts.roots
-        );
+        fprintf(stderr, "exact solver capacity exceeded after %zu states and %" PRIu64 " roots\n",
+                context.count, counts.roots);
         exact_context_destroy(&context);
         return 3;
     }
     printf("root positions: %" PRIu64 "\n", counts.roots);
-    printf(
-        "side-to-move W/D/L: %" PRIu64 "/%" PRIu64 "/%" PRIu64 "\n",
-        counts.wins,
-        counts.draws,
-        counts.losses
-    );
+    printf("side-to-move W/D/L: %" PRIu64 "/%" PRIu64 "/%" PRIu64 "\n", counts.wins, counts.draws,
+           counts.losses);
     printf("unique solved states: %zu\n", context.count);
     exact_context_destroy(&context);
     return 0;
@@ -1251,4 +1049,3 @@ static bool parse_bounded_int(const char *text, int minimum, int maximum, int *v
     *value = (int)parsed;
     return true;
 }
-

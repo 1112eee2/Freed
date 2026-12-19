@@ -2,21 +2,13 @@ static uint32_t search_elapsed_ms(const NativeSearchContext *context) {
     double elapsed = search_now_seconds() - context->start;
     if (elapsed <= 0) return 0;
     double milliseconds = elapsed * 1000.0;
-    return milliseconds >= (double)UINT32_MAX
-        ? UINT32_MAX
-        : (uint32_t)(milliseconds + 0.5);
+    return milliseconds >= (double)UINT32_MAX ? UINT32_MAX : (uint32_t)(milliseconds + 0.5);
 }
 
 #if MAKHOS_NATIVE_LAZY_SMP
-static bool allocate_native_search_entries(
-    NativeSearchContext *context,
-    size_t tt_count
-) {
+static bool allocate_native_search_entries(NativeSearchContext *context, size_t tt_count) {
 #else
-static bool allocate_native_search(
-    NativeSearchContext *context,
-    int hash_power
-) {
+static bool allocate_native_search(NativeSearchContext *context, int hash_power) {
 #endif
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
     if (native_nnue_model == NULL || !MAKHOS_NNUE_HOST_READY()) return false;
@@ -41,9 +33,8 @@ static bool allocate_native_search(
         memset(context, 0, sizeof(*context));
         return false;
     }
-    shared->entries = alloc_tt_large_or_aligned64(
-        context->tt_count, sizeof(*shared->entries), &shared->large_pages
-    );
+    shared->entries = alloc_tt_large_or_aligned64(context->tt_count, sizeof(*shared->entries),
+                                                  &shared->large_pages);
     if (shared->entries == NULL) {
         makhos_aligned_free64(shared);
         memset(context, 0, sizeof(*context));
@@ -55,9 +46,8 @@ static bool allocate_native_search(
     context->owns_shared_tt = true;
     context->tt = shared->entries;
 #else
-    context->tt = alloc_tt_large_or_aligned64(
-        context->tt_count, sizeof(*context->tt), &context->tt_is_large_pages
-    );
+    context->tt = alloc_tt_large_or_aligned64(context->tt_count, sizeof(*context->tt),
+                                              &context->tt_is_large_pages);
     if (context->tt == NULL) {
         memset(context, 0, sizeof(*context));
         return false;
@@ -68,19 +58,14 @@ static bool allocate_native_search(
 }
 
 #if MAKHOS_NATIVE_LAZY_SMP
-static bool allocate_native_search(
-    NativeSearchContext *context,
-    int hash_power
-) {
+static bool allocate_native_search(NativeSearchContext *context, int hash_power) {
     return allocate_native_search_entries(context, (size_t)1 << hash_power);
 }
 #endif
 
 #if MAKHOS_SHARED_TT
-static bool allocate_native_search_shared(
-    NativeSearchContext *context,
-    NativeSearchContext *owner
-) {
+static bool allocate_native_search_shared(NativeSearchContext *context,
+                                          NativeSearchContext *owner) {
     if (owner == NULL || owner->shared_tt == NULL) return false;
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
     if (native_nnue_model == NULL || !MAKHOS_NNUE_HOST_READY()) return false;
@@ -96,11 +81,7 @@ static bool allocate_native_search_shared(
     context->tt_power_of_two = owner->tt_power_of_two;
 #endif
     context->owns_shared_tt = false;
-    atomic_fetch_add_explicit(
-        &context->shared_tt->references,
-        1,
-        memory_order_relaxed
-    );
+    atomic_fetch_add_explicit(&context->shared_tt->references, 1, memory_order_relaxed);
     context->generation = 1;
     return true;
 }
@@ -122,9 +103,7 @@ static int *tunable_slot(const char *name) {
 /* Read "<this library>.tune" once per process; a missing file keeps the defaults. */
 static void load_tunables_body(void) {
     char path[4096];
-    size_t length = makhos_os_module_path(
-        &tunables_once, path, sizeof(path) - 6U
-    );
+    size_t length = makhos_os_module_path(&tunables_once, path, sizeof(path) - 6U);
     if (length == 0U || length + 6U > sizeof(path)) return;
     memcpy(path + length, ".tune", 6);
     FILE *file = fopen(path, "r");
@@ -148,9 +127,11 @@ static void load_tunables_body(void) {
     if (tune_lmr_base != 75 || tune_lmr_div != 225) {
         for (int depth = 0; depth < 64; ++depth) {
             for (int move = 0; move < 32; ++move) {
-                double reduction = depth < 1 || move < 1 ? 0.0 :
-                    tune_lmr_base / 100.0 +
-                    log((double)depth) * log((double)move) / (tune_lmr_div / 100.0);
+                double reduction = depth < 1 || move < 1
+                                       ? 0.0
+                                       : tune_lmr_base / 100.0 + log((double)depth) *
+                                                                     log((double)move) /
+                                                                     (tune_lmr_div / 100.0);
                 if (reduction < 0.0) reduction = 0.0;
                 if (reduction > 63.0) reduction = 63.0;
                 lmr_tuned_table[depth][move] = (uint8_t)floor(reduction);
@@ -168,14 +149,9 @@ static void ensure_tunables(void) {
 }
 #endif
 
-static void prepare_native_search(
-    NativeSearchContext *context,
-    int no_progress_plies,
-    int repetition_limit,
-    int time_ms,
-    const MakhosHistoryEntry *history,
-    uint32_t history_count
-) {
+static void prepare_native_search(NativeSearchContext *context, int no_progress_plies,
+                                  int repetition_limit, int time_ms,
+                                  const MakhosHistoryEntry *history, uint32_t history_count) {
 #if MAKHOS_TUNABLE
     ensure_tunables();
 #endif
@@ -189,25 +165,13 @@ static void prepare_native_search(
     memset(&context->telemetry, 0, sizeof(context->telemetry));
 #endif
 #if MAKHOS_IIR_CENSUS
-    memset(
-        &context->iir_census_telemetry,
-        0,
-        sizeof(context->iir_census_telemetry)
-    );
+    memset(&context->iir_census_telemetry, 0, sizeof(context->iir_census_telemetry));
 #endif
 #if MAKHOS_REPETITION_CENSUS
-    memset(
-        &context->repetition_census_telemetry,
-        0,
-        sizeof(context->repetition_census_telemetry)
-    );
+    memset(&context->repetition_census_telemetry, 0, sizeof(context->repetition_census_telemetry));
 #endif
 #if MAKHOS_RFP_CENSUS
-    memset(
-        &context->rfp_census_telemetry,
-        0,
-        sizeof(context->rfp_census_telemetry)
-    );
+    memset(&context->rfp_census_telemetry, 0, sizeof(context->rfp_census_telemetry));
 #endif
     context->stopped = false;
     context->allocation_failed = false;
@@ -220,8 +184,8 @@ static void prepare_native_search(
     makhos_ensure_qpc_freq();
     int64_t start_ticks = search_now_ticks();
     context->start = makhos_os_monotonic_freq() > 0
-        ? (double)start_ticks * makhos_os_monotonic_inv_freq()
-        : search_now_seconds();
+                         ? (double)start_ticks * makhos_os_monotonic_inv_freq()
+                         : search_now_seconds();
     context->deadline_ticks = 0;
     context->no_progress_plies = (uint8_t)no_progress_plies;
     context->repetition_limit = (uint8_t)repetition_limit;
@@ -238,9 +202,8 @@ static void prepare_native_search(
         context->deadline_ticks = search_deadline_ticks_from_now(start_ticks, time_ms);
     }
     if (context->pending_soft_time_ms > 0 && time_ms > 0) {
-        int capped = context->pending_soft_time_ms < time_ms
-            ? context->pending_soft_time_ms
-            : time_ms;
+        int capped =
+            context->pending_soft_time_ms < time_ms ? context->pending_soft_time_ms : time_ms;
         context->soft_time_sec = (double)capped / 1000.0;
     } else {
         context->soft_time_sec = 0.0;
@@ -249,38 +212,20 @@ static void prepare_native_search(
     atomic_store_explicit(&context->external_stop, false, memory_order_relaxed);
 }
 
-static bool initialize_native_search(
-    NativeSearchContext *context,
-    int hash_power,
-    int no_progress_plies,
-    int repetition_limit,
-    int time_ms,
-    const MakhosHistoryEntry *history,
-    uint32_t history_count
-) {
+static bool initialize_native_search(NativeSearchContext *context, int hash_power,
+                                     int no_progress_plies, int repetition_limit, int time_ms,
+                                     const MakhosHistoryEntry *history, uint32_t history_count) {
     if (!allocate_native_search(context, hash_power)) return false;
-    prepare_native_search(
-        context,
-        no_progress_plies,
-        repetition_limit,
-        time_ms,
-        history,
-        history_count
-    );
+    prepare_native_search(context, no_progress_plies, repetition_limit, time_ms, history,
+                          history_count);
     return true;
 }
 
 static void destroy_native_search(NativeSearchContext *context) {
 #if MAKHOS_SHARED_TT
     NativeSharedTT *shared = context->shared_tt;
-    if (
-        shared != NULL &&
-        atomic_fetch_sub_explicit(
-            &shared->references,
-            1,
-            memory_order_acq_rel
-        ) == 1
-    ) {
+    if (shared != NULL &&
+        atomic_fetch_sub_explicit(&shared->references, 1, memory_order_acq_rel) == 1) {
         free_tt_large_or_aligned64(shared->entries, shared->large_pages);
         makhos_aligned_free64(shared);
     }
@@ -321,44 +266,26 @@ static void destroy_native_search(NativeSearchContext *context) {
     context->workspace_count = 0;
 }
 
-static int validate_native_search_inputs(
-    uint32_t red,
-    uint32_t black,
-    uint32_t kings,
-    int turn,
-    int reversible_plies,
-    int max_depth,
-    int time_ms,
-    int no_progress_plies,
-    int repetition_limit,
-    const MakhosHistoryEntry *history,
-    uint32_t history_count,
-    MakhosSearchResult *result,
-    Position *root
-) {
+static int validate_native_search_inputs(uint32_t red, uint32_t black, uint32_t kings, int turn,
+                                         int reversible_plies, int max_depth, int time_ms,
+                                         int no_progress_plies, int repetition_limit,
+                                         const MakhosHistoryEntry *history, uint32_t history_count,
+                                         MakhosSearchResult *result, Position *root) {
     uint32_t all = red | black;
-    if (
-        result == NULL || root == NULL ||
-        (red & black) != 0 || (kings & ~all) != 0 ||
-        (turn != RED && turn != BLACK) ||
-        reversible_plies < 0 || reversible_plies > 255 ||
-        max_depth < 1 || max_depth >= MAKHOS_SEARCH_MAX_PLY - 1 ||
-        time_ms < 0 || time_ms > 3600000 ||
-        no_progress_plies < 1 || no_progress_plies > 255 ||
-        (repetition_limit != 0 &&
-         (repetition_limit < 2 || repetition_limit > 20)) ||
-        (history_count > 0 && history == NULL)
-    ) {
+    if (result == NULL || root == NULL || (red & black) != 0 || (kings & ~all) != 0 ||
+        (turn != RED && turn != BLACK) || reversible_plies < 0 || reversible_plies > 255 ||
+        max_depth < 1 || max_depth >= MAKHOS_SEARCH_MAX_PLY - 1 || time_ms < 0 ||
+        time_ms > 3600000 || no_progress_plies < 1 || no_progress_plies > 255 ||
+        (repetition_limit != 0 && (repetition_limit < 2 || repetition_limit > 20)) ||
+        (history_count > 0 && history == NULL)) {
         return 1;
     }
     for (uint32_t index = 0; index < history_count; ++index) {
         uint32_t history_all = history[index].red | history[index].black;
-        if (
-            (history[index].red & history[index].black) != 0 ||
+        if ((history[index].red & history[index].black) != 0 ||
             (history[index].kings & ~history_all) != 0 ||
             (history[index].turn != RED && history[index].turn != BLACK) ||
-            history[index].count == 0
-        ) {
+            history[index].count == 0) {
             return 1;
         }
     }
@@ -376,47 +303,32 @@ static int validate_native_search_inputs(
     return 0;
 }
 
-
 #if MAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH
 /* Stockfish's classic helper schedule: helper i skips the iterations where
  * (depth + phase) / size is odd, so helpers spread over the next depths
  * instead of repeating the leader's.  Worker zero searches every depth. */
-static const uint8_t lazy_smp_skip_size[20] = {
-    1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4
-};
-static const uint8_t lazy_smp_skip_phase[20] = {
-    0, 1, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7
-};
+static const uint8_t lazy_smp_skip_size[20] = {1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+                                               3, 3, 4, 4, 4, 4, 4, 4, 4, 4};
+static const uint8_t lazy_smp_skip_phase[20] = {0, 1, 0, 1, 2, 3, 0, 1, 2, 3,
+                                                4, 5, 0, 1, 2, 3, 4, 5, 6, 7};
 
 static bool lazy_smp_helper_skips_depth(uint32_t worker_index, int depth) {
     if (worker_index == 0) return false;
     uint32_t slot = (worker_index - 1) % 20;
-    return
-        ((depth + lazy_smp_skip_phase[slot]) / lazy_smp_skip_size[slot]) % 2
-        != 0;
+    return ((depth + lazy_smp_skip_phase[slot]) / lazy_smp_skip_size[slot]) % 2 != 0;
 }
 #endif
 
 #if MAKHOS_NMP_TAINT_VERIFY
-static int verify_root_tainted_draw(
-    NativeSearchContext *context,
-    Position root,
-    uint64_t root_key,
-    const Move *move,
-    int depth,
-    int score
-) {
+static int verify_root_tainted_draw(NativeSearchContext *context, Position root, uint64_t root_key,
+                                    const Move *move, int depth, int score) {
     if (context->stopped) return score;
 #if MAKHOS_NMP_TAINT_SMP_ONLY && MAKHOS_NATIVE_LAZY_SMP
     if (context->lazy_smp_control == NULL) return score;
 #endif
     uint32_t root_pieces = (uint32_t)native_count_bits(occupied(root));
-    if (
-        depth < MAKHOS_NMP_TAINT_MIN_DEPTH ||
-        root_pieces < MAKHOS_NMP_TAINT_MIN_PIECES ||
-        score < -MAKHOS_TAINT_DRAW_BAND ||
-        score > MAKHOS_TAINT_DRAW_BAND
-    ) {
+    if (depth < MAKHOS_NMP_TAINT_MIN_DEPTH || root_pieces < MAKHOS_NMP_TAINT_MIN_PIECES ||
+        score < -MAKHOS_TAINT_DRAW_BAND || score > MAKHOS_TAINT_DRAW_BAND) {
         return score;
     }
     int vdepth = depth - MAKHOS_NMP_TAINT_REDUCE;
@@ -424,11 +336,11 @@ static int verify_root_tainted_draw(
     if (vdepth > MAKHOS_NMP_TAINT_MAX_VDEPTH) vdepth = MAKHOS_NMP_TAINT_MAX_VDEPTH;
     if (vdepth > depth - 1) vdepth = depth - 1;
 
-    uint64_t move_tag = root_key ^
-        ((uint64_t)encode_tt16_move(move) * UINT64_C(0x9E3779B97F4A7C15));
+    uint64_t move_tag =
+        root_key ^ ((uint64_t)encode_tt16_move(move) * UINT64_C(0x9E3779B97F4A7C15));
     uint64_t tag_hi = move_tag & UINT64_C(0xFFFFFFFFFFFF0000);
     size_t slot = (size_t)((move_tag ^ (move_tag >> 16) ^ (move_tag >> 32)) &
-        (MAKHOS_ROOT_VERIFY_SLOTS - 1U));
+                           (MAKHOS_ROOT_VERIFY_SLOTS - 1U));
     NativeSharedTT *shared = context->shared_tt;
     if (shared != NULL) {
         uint64_t v = atomic_load_explicit(&shared->root_verify[slot].val, memory_order_acquire);
@@ -449,13 +361,14 @@ static int verify_root_tainted_draw(
     }
     uint64_t claim_tok = tag_hi | (uint64_t)((uint16_t)vdepth);
     if (shared != NULL) {
-        uint64_t prev = atomic_load_explicit(&shared->root_verify[slot].claim, memory_order_relaxed);
+        uint64_t prev =
+            atomic_load_explicit(&shared->root_verify[slot].claim, memory_order_relaxed);
         if ((prev & UINT64_C(0xFFFFFFFFFFFF0000)) == tag_hi && (int)(prev & 0xFFFFU) >= vdepth) {
             return score;
         }
-        if (!atomic_compare_exchange_strong_explicit(
-                &shared->root_verify[slot].claim, &prev, claim_tok,
-                memory_order_acq_rel, memory_order_relaxed)) {
+        if (!atomic_compare_exchange_strong_explicit(&shared->root_verify[slot].claim, &prev,
+                                                     claim_tok, memory_order_acq_rel,
+                                                     memory_order_relaxed)) {
             return score;
         }
     }
@@ -465,25 +378,9 @@ static int verify_root_tainted_draw(
     context->verify_nmp_min_ply = MAKHOS_NMP_TAINT_LOCK_PLY;
     context->verify_nmp_side = root.turn;
     context->verify_nmp_draw = true;
-    int vscore = -native_negamax(
-        context,
-        move->next,
-        vdepth,
-        0,
-        1,
-        1,
-        true
-    );
+    int vscore = -native_negamax(context, move->next, vdepth, 0, 1, 1, true);
     if (!context->stopped && vscore < 0) {
-        vscore = -native_negamax(
-            context,
-            move->next,
-            vdepth,
-            0,
-            MAKHOS_SEARCH_INFINITY,
-            1,
-            true
-        );
+        vscore = -native_negamax(context, move->next, vdepth, 0, MAKHOS_SEARCH_INFINITY, 1, true);
     }
     context->verify_nmp_min_ply = saved_min_ply;
     context->verify_nmp_side = saved_side;
@@ -491,16 +388,16 @@ static int verify_root_tainted_draw(
     if (context->stopped) {
         if (shared != NULL) {
             uint64_t cur = claim_tok;
-            (void)atomic_compare_exchange_strong_explicit(
-                &shared->root_verify[slot].claim, &cur, UINT64_C(0),
-                memory_order_release, memory_order_relaxed);
+            (void)atomic_compare_exchange_strong_explicit(&shared->root_verify[slot].claim, &cur,
+                                                          UINT64_C(0), memory_order_release,
+                                                          memory_order_relaxed);
         }
         return score;
     }
     if (shared != NULL) {
         int clamped_sc = vscore < -900000 ? -900000 : (vscore > 900000 ? 900000 : vscore);
-        uint64_t val = ((uint64_t)(uint32_t)(clamped_sc + 1000000) << 16) |
-            (uint64_t)((uint16_t)vdepth);
+        uint64_t val =
+            ((uint64_t)(uint32_t)(clamped_sc + 1000000) << 16) | (uint64_t)((uint16_t)vdepth);
         atomic_store_explicit(&shared->root_verify[slot].key, move_tag ^ val, memory_order_relaxed);
         atomic_store_explicit(&shared->root_verify[slot].val, val, memory_order_release);
     }
@@ -508,14 +405,9 @@ static int verify_root_tainted_draw(
 }
 #endif
 
-static int execute_native_search_impl(
-    NativeSearchContext *context,
-    Position root,
-    int start_depth,
-    int max_depth,
-    uint32_t lazy_worker_index,
-    MakhosSearchResult *result
-) {
+static int execute_native_search_impl(NativeSearchContext *context, Position root, int start_depth,
+                                      int max_depth, uint32_t lazy_worker_index,
+                                      MakhosSearchResult *result) {
     context->line[0] = root;
     prepare_root_history_filter(context, &root);
 #if MAKHOS_NMP_TAINT_VERIFY
@@ -533,12 +425,8 @@ static int execute_native_search_impl(
     Move completed_move = root_moves->moves[0];
     context->line[1] = completed_move.next;
     if (!native_search_prepare_child(context, completed_move.next, 1)) return 2;
-    int completed_score = -native_search_evaluate(
-        context,
-        completed_move.next,
-        completed_move.next.turn,
-        1
-    );
+    int completed_score =
+        -native_search_evaluate(context, completed_move.next, completed_move.next.turn, 1);
     NativePVMove completed_pv[MAKHOS_SEARCH_MAX_PLY];
     store_native_pv_move(&completed_pv[0], &completed_move);
     uint8_t completed_pv_length = 1;
@@ -551,11 +439,7 @@ static int execute_native_search_impl(
     int prev_completed_score = 0;
     bool has_prev_score = false;
     uint64_t root_key = SEARCH_KEY_FOR(search_clock_off(context), root);
-    if (
-        start_depth > 1 &&
-        context->has_cached_root_best &&
-        context->cached_root_key == root_key
-    ) {
+    if (start_depth > 1 && context->has_cached_root_best && context->cached_root_key == root_key) {
         previous_best = context->cached_root_best;
         completed_move = previous_best;
         has_previous_best = true;
@@ -565,14 +449,8 @@ static int execute_native_search_impl(
 #if MAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH
         if (lazy_smp_helper_skips_depth(lazy_worker_index, depth)) continue;
 #endif
-        order_search_moves(
-            context,
-            root,
-            root_moves->moves,
-            root_moves->count,
-            has_previous_best ? &previous_best : NULL,
-            0
-        );
+        order_search_moves(context, root, root_moves->moves, root_moves->count,
+                           has_previous_best ? &previous_best : NULL, 0);
 #if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_NATIVE_LAZY_SMP_ROOT_ROTATION
         /* Worker zero retains the ordinary root order.  Helpers use a small,
          * deterministic rotation only at the root to diversify TT discovery
@@ -581,11 +459,8 @@ static int execute_native_search_impl(
             uint32_t rotation = lazy_worker_index % root_moves->count;
             while (rotation-- > 0) {
                 Move first = root_moves->moves[0];
-                memmove(
-                    &root_moves->moves[0],
-                    &root_moves->moves[1],
-                    (size_t)(root_moves->count - 1) * sizeof(root_moves->moves[0])
-                );
+                memmove(&root_moves->moves[0], &root_moves->moves[1],
+                        (size_t)(root_moves->count - 1) * sizeof(root_moves->moves[0]));
                 root_moves->moves[root_moves->count - 1] = first;
             }
         }
@@ -600,9 +475,8 @@ static int execute_native_search_impl(
         uint8_t iteration_pv_length = 0;
         uint64_t iter_start_nodes = context->nodes;
         uint64_t iter_best_nodes = 0;
-        double iter_start_sec = (lazy_worker_index == 0 && context->soft_time_sec > 0.0)
-            ? search_now_seconds()
-            : 0.0;
+        double iter_start_sec =
+            (lazy_worker_index == 0 && context->soft_time_sec > 0.0) ? search_now_seconds() : 0.0;
         for (uint32_t index = 0; index < root_moves->count; ++index) {
             Move *move = &root_moves->moves[index];
             context->line[1] = move->next;
@@ -610,36 +484,15 @@ static int execute_native_search_impl(
             uint64_t move_start_nodes = context->nodes;
             int score;
             if (index == 0) {
-                score = -native_negamax(
-                    context,
-                    move->next,
-                    depth - 1,
-                    -MAKHOS_SEARCH_INFINITY,
-                    -alpha,
-                    1,
-                    true
-                );
+                score = -native_negamax(context, move->next, depth - 1, -MAKHOS_SEARCH_INFINITY,
+                                        -alpha, 1, true);
             } else {
-                score = -native_negamax(
-                    context,
-                    move->next,
-                    depth - 1,
-                    -alpha - 1,
-                    -alpha,
-                    1,
-                    true
-                );
+                score =
+                    -native_negamax(context, move->next, depth - 1, -alpha - 1, -alpha, 1, true);
                 if (!context->stopped && score > alpha) {
                     SEARCH_TELEMETRY_INC(context, pvs_researches);
-                    score = -native_negamax(
-                        context,
-                        move->next,
-                        depth - 1,
-                        -MAKHOS_SEARCH_INFINITY,
-                        -alpha,
-                        1,
-                        true
-                    );
+                    score = -native_negamax(context, move->next, depth - 1, -MAKHOS_SEARCH_INFINITY,
+                                            -alpha, 1, true);
                 }
             }
             if (context->stopped) break;
@@ -659,11 +512,8 @@ static int execute_native_search_impl(
                     child_length = MAKHOS_SEARCH_MAX_PLY - 1;
                 }
                 if (child_length > 0) {
-                    memcpy(
-                        &iteration_pv[1],
-                        &context->pv[1][0],
-                        (size_t)child_length * sizeof(NativePVMove)
-                    );
+                    memcpy(&iteration_pv[1], &context->pv[1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
                 }
                 iteration_pv_length = (uint8_t)(child_length + 1);
             }
@@ -674,11 +524,7 @@ static int execute_native_search_impl(
         completed_move = iteration_move;
         completed_score = iteration_score;
         completed_pv_length = iteration_pv_length;
-        memcpy(
-            completed_pv,
-            iteration_pv,
-            (size_t)iteration_pv_length * sizeof(NativePVMove)
-        );
+        memcpy(completed_pv, iteration_pv, (size_t)iteration_pv_length * sizeof(NativePVMove));
         completed_depth = (uint32_t)depth;
         bool best_changed = has_previous_best && !same_move(&iteration_move, &previous_best);
         previous_best = iteration_move;
@@ -687,15 +533,9 @@ static int execute_native_search_impl(
         context->cached_root_best = iteration_move;
         context->has_cached_root_best = true;
         if (lazy_worker_index == 0 && context->info_callback != NULL) {
-            context->info_callback(
-                (int)completed_depth,
-                completed_score,
-                context->nodes,
-                search_elapsed_ms(context),
-                completed_pv,
-                completed_pv_length,
-                context->info_user_data
-            );
+            context->info_callback((int)completed_depth, completed_score, context->nodes,
+                                   search_elapsed_ms(context), completed_pv, completed_pv_length,
+                                   context->info_user_data);
         }
         if (atomic_load_explicit(&context->external_stop, memory_order_relaxed)) {
             context->stopped = true;
@@ -703,16 +543,11 @@ static int execute_native_search_impl(
         }
         if (lazy_worker_index == 0 && context->soft_time_sec > 0.0) {
             double elapsed = search_now_seconds() - context->start;
-            double max_sec = context->has_deadline
-                ? (context->deadline - context->start)
-                : context->soft_time_sec;
+            double max_sec = context->has_deadline ? (context->deadline - context->start)
+                                                   : context->soft_time_sec;
             int abs_score = completed_score >= 0 ? completed_score : -completed_score;
             /* 1. Proven TB win/loss or forced mate: bank remaining clock quickly */
-            if (
-                depth >= 8 &&
-                abs_score >= 400000 &&
-                elapsed >= context->soft_time_sec * 0.08
-            ) {
+            if (depth >= 8 && abs_score >= 400000 && elapsed >= context->soft_time_sec * 0.08) {
                 break;
             }
             /* 2. Root best-move instability & falling-eval extension */
@@ -725,12 +560,8 @@ static int execute_native_search_impl(
                 }
             }
             double falling = 1.0;
-            if (
-                has_prev_score && depth >= 6 &&
-                abs_score < 300000 &&
-                prev_completed_score > -300000 &&
-                prev_completed_score < 300000
-            ) {
+            if (has_prev_score && depth >= 6 && abs_score < 300000 &&
+                prev_completed_score > -300000 && prev_completed_score < 300000) {
                 int drop = prev_completed_score - completed_score;
                 if (drop > 12) {
                     falling = 1.0 + (double)(drop - 12) / 80.0;
@@ -743,9 +574,7 @@ static int execute_native_search_impl(
                 double cur_frac = (double)iter_best_nodes / (double)iter_nodes;
                 best_frac_ema = 0.50 * best_frac_ema + 0.50 * cur_frac;
             }
-            double nodetm = depth >= 10
-                ? (1.42 - 0.85 * best_frac_ema)
-                : 1.0;
+            double nodetm = depth >= 10 ? (1.42 - 0.85 * best_frac_ema) : 1.0;
             if (nodetm < 0.55) nodetm = 0.55;
             if (nodetm > 1.35) nodetm = 1.35;
             double scale = nodetm * falling * (1.0 + instability);
@@ -755,11 +584,8 @@ static int execute_native_search_impl(
             if (eff_soft > max_sec) eff_soft = max_sec;
             prev_completed_score = completed_score;
             has_prev_score = true;
-            if (
-                depth >= 12 && best_frac_ema > 0.90 &&
-                instability < 0.05 && falling <= 1.0 &&
-                elapsed >= eff_soft * 0.78
-            ) {
+            if (depth >= 12 && best_frac_ema > 0.90 && instability < 0.05 && falling <= 1.0 &&
+                elapsed >= eff_soft * 0.78) {
                 break;
             }
             if (depth >= 8 && iter_start_sec > 0.0) {
@@ -790,22 +616,11 @@ static int execute_native_search_impl(
     return 0;
 }
 
-static int execute_native_search(
-    NativeSearchContext *context,
-    Position root,
-    int start_depth,
-    int max_depth,
-    uint32_t lazy_worker_index,
-    MakhosSearchResult *result
-) {
-    return execute_native_search_impl(
-        context,
-        root,
-        start_depth,
-        max_depth,
-        lazy_worker_index,
-        result
-    );
+static int execute_native_search(NativeSearchContext *context, Position root, int start_depth,
+                                 int max_depth, uint32_t lazy_worker_index,
+                                 MakhosSearchResult *result) {
+    return execute_native_search_impl(context, root, start_depth, max_depth, lazy_worker_index,
+                                      result);
 }
 
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -848,14 +663,8 @@ static MAKHOS_OS_THREAD_RET run_persistent_lazy_smp_helper(void *argument) {
         makhos_os_mutex_unlock(&lazy->pool_lock);
 
         NativeSearchContext *context = job->context;
-        prepare_native_search(
-            context,
-            no_progress_plies,
-            repetition_limit,
-            0,
-            history,
-            history_count
-        );
+        prepare_native_search(context, no_progress_plies, repetition_limit, 0, history,
+                              history_count);
         context->start = common_start;
         context->has_deadline = lazy->control.has_deadline;
         context->deadline = lazy->control.deadline;
@@ -872,18 +681,10 @@ static MAKHOS_OS_THREAD_RET run_persistent_lazy_smp_helper(void *argument) {
         if (atomic_load_explicit(&lazy->control.stop, memory_order_relaxed)) {
             job->status = 0;
         } else {
-            job->status = execute_native_search(
-                context,
-                root,
-                1,
-                max_depth,
-                job->worker_index,
-                &job->result
-            );
+            job->status =
+                execute_native_search(context, root, 1, max_depth, job->worker_index, &job->result);
             if (job->status == 2) {
-                atomic_store_explicit(
-                    &lazy->control.stop, true, memory_order_release
-                );
+                atomic_store_explicit(&lazy->control.stop, true, memory_order_release);
             }
         }
 
@@ -901,45 +702,25 @@ static MAKHOS_OS_THREAD_RET run_native_lazy_smp_worker(void *argument) {
         int start_wait = makhos_os_event_wait_ms(job->start_event, 25U);
         if (start_wait == 1) break;
         if (start_wait == 0) {
-            if (atomic_load_explicit(
-                &job->context->lazy_smp_control->stop,
-                memory_order_acquire
-            )) {
+            if (atomic_load_explicit(&job->context->lazy_smp_control->stop, memory_order_acquire)) {
                 job->status = 0;
                 MAKHOS_OS_THREAD_RETURN_ZERO;
             }
             continue;
         }
         job->status = 2;
-        atomic_store_explicit(
-            &job->context->lazy_smp_control->stop,
-            true,
-            memory_order_release
-        );
+        atomic_store_explicit(&job->context->lazy_smp_control->stop, true, memory_order_release);
         MAKHOS_OS_THREAD_RETURN_ZERO;
     }
-    if (atomic_load_explicit(
-        &job->context->lazy_smp_control->stop,
-        memory_order_acquire
-    )) {
+    if (atomic_load_explicit(&job->context->lazy_smp_control->stop, memory_order_acquire)) {
         job->status = 0;
         MAKHOS_OS_THREAD_RETURN_ZERO;
     }
-    job->status = execute_native_search(
-        job->context,
-        job->root,
-        1,
-        job->max_depth,
-        job->worker_index,
-        &job->result
-    );
+    job->status = execute_native_search(job->context, job->root, 1, job->max_depth,
+                                        job->worker_index, &job->result);
     /* Only worker zero's result is returned, so its end ends the search. */
     if (job->status == 2 || job->worker_index == 0) {
-        atomic_store_explicit(
-            &job->context->lazy_smp_control->stop,
-            true,
-            memory_order_release
-        );
+        atomic_store_explicit(&job->context->lazy_smp_control->stop, true, memory_order_release);
     }
     MAKHOS_OS_THREAD_RETURN_ZERO;
 }
@@ -950,65 +731,42 @@ static MAKHOS_OS_THREAD_RET run_native_lazy_smp_worker(void *argument) {
 /* A session advances the ordinary iterative root loop one completed depth at a
  * time without rebuilding earlier layers.  It is candidate-only: the public
  * one-shot search path above remains the production reference. */
-static bool copy_session_history(
-    NativeSearchContext *context,
-    const MakhosHistoryEntry *history,
-    uint32_t history_count
-) {
+static bool copy_session_history(NativeSearchContext *context, const MakhosHistoryEntry *history,
+                                 uint32_t history_count) {
     if ((size_t)history_count > SIZE_MAX / sizeof(*context->session_history)) {
         return false;
     }
     if ((size_t)history_count > context->session_history_capacity) {
-        MakhosHistoryEntry *resized = realloc(
-            context->session_history,
-            (size_t)history_count * sizeof(*resized)
-        );
+        MakhosHistoryEntry *resized =
+            realloc(context->session_history, (size_t)history_count * sizeof(*resized));
         if (resized == NULL) return false;
         context->session_history = resized;
         context->session_history_capacity = history_count;
     }
     if (history_count > 0) {
-        memcpy(
-            context->session_history,
-            history,
-            (size_t)history_count * sizeof(*history)
-        );
+        memcpy(context->session_history, history, (size_t)history_count * sizeof(*history));
     }
     context->session_history_count = history_count;
     return true;
 }
 
-static void write_native_session_result(
-    const NativeSearchContext *context,
-    MakhosSearchResult *result
-) {
+static void write_native_session_result(const NativeSearchContext *context,
+                                        MakhosSearchResult *result) {
     result->score = context->session_completed_score;
     result->depth = context->session_completed_depth;
     result->nodes = context->nodes;
     result->elapsed_ms = search_elapsed_ms(context);
     result->pv_len = context->session_completed_pv_length;
     pack_move(&result->best_move, &context->session_completed_move);
-    for (
-        uint8_t index = 0;
-        index < context->session_completed_pv_length;
-        ++index
-    ) {
-        pack_native_pv_move(
-            &result->pv[index],
-            &context->session_completed_pv[index]
-        );
+    for (uint8_t index = 0; index < context->session_completed_pv_length; ++index) {
+        pack_native_pv_move(&result->pv[index], &context->session_completed_pv[index]);
     }
 }
 
-static int advance_native_search_session(
-    NativeSearchContext *context,
-    int max_depth,
-    MakhosSearchResult *result
-) {
-    if (
-        result == NULL || !context->session_active ||
-        max_depth < 1 || max_depth >= MAKHOS_SEARCH_MAX_PLY - 1
-    ) {
+static int advance_native_search_session(NativeSearchContext *context, int max_depth,
+                                         MakhosSearchResult *result) {
+    if (result == NULL || !context->session_active || max_depth < 1 ||
+        max_depth >= MAKHOS_SEARCH_MAX_PLY - 1) {
         return 1;
     }
     memset(result, 0, sizeof(*result));
@@ -1017,21 +775,10 @@ static int advance_native_search_session(
     context->line[0] = context->session_root;
     if (!native_search_refresh_root(context, context->session_root)) return 2;
 
-    for (
-        int depth = (int)context->session_completed_depth + 1;
-        depth <= max_depth;
-        ++depth
-    ) {
+    for (int depth = (int)context->session_completed_depth + 1; depth <= max_depth; ++depth) {
         order_search_moves(
-            context,
-            context->session_root,
-            root_moves->moves,
-            root_moves->count,
-            context->session_has_previous_best
-                ? &context->session_previous_best
-                : NULL,
-            0
-        );
+            context, context->session_root, root_moves->moves, root_moves->count,
+            context->session_has_previous_best ? &context->session_previous_best : NULL, 0);
         int alpha = -MAKHOS_SEARCH_INFINITY;
         int iteration_score = -MAKHOS_SEARCH_INFINITY;
         Move iteration_move = root_moves->moves[0];
@@ -1043,44 +790,22 @@ static int advance_native_search_session(
             if (!native_search_prepare_child(context, move->next, 1)) return 2;
             int score;
             if (index == 0) {
-                score = -native_negamax(
-                    context,
-                    move->next,
-                    depth - 1,
-                    -MAKHOS_SEARCH_INFINITY,
-                    -alpha,
-                    1,
-                    true
-                );
+                score = -native_negamax(context, move->next, depth - 1, -MAKHOS_SEARCH_INFINITY,
+                                        -alpha, 1, true);
             } else {
-                score = -native_negamax(
-                    context,
-                    move->next,
-                    depth - 1,
-                    -alpha - 1,
-                    -alpha,
-                    1,
-                    true
-                );
+                score =
+                    -native_negamax(context, move->next, depth - 1, -alpha - 1, -alpha, 1, true);
                 if (!context->stopped && score > alpha) {
                     SEARCH_TELEMETRY_INC(context, pvs_researches);
-                    score = -native_negamax(
-                        context,
-                        move->next,
-                        depth - 1,
-                        -MAKHOS_SEARCH_INFINITY,
-                        -alpha,
-                        1,
-                        true
-                    );
+                    score = -native_negamax(context, move->next, depth - 1, -MAKHOS_SEARCH_INFINITY,
+                                            -alpha, 1, true);
                 }
             }
             if (context->stopped) break;
 #if MAKHOS_NMP_TAINT_VERIFY
             if (index == 0 || score > alpha) {
-                score = verify_root_tainted_draw(
-                    context, context->session_root, context->session_root_key, move, depth, score
-                );
+                score = verify_root_tainted_draw(context, context->session_root,
+                                                 context->session_root_key, move, depth, score);
                 if (context->stopped) break;
             }
 #endif
@@ -1093,11 +818,8 @@ static int advance_native_search_session(
                     child_length = MAKHOS_SEARCH_MAX_PLY - 1;
                 }
                 if (child_length > 0) {
-                    memcpy(
-                        &iteration_pv[1],
-                        &context->pv[1][0],
-                        (size_t)child_length * sizeof(NativePVMove)
-                    );
+                    memcpy(&iteration_pv[1], &context->pv[1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
                 }
                 iteration_pv_length = (uint8_t)(child_length + 1);
             }
@@ -1107,11 +829,8 @@ static int advance_native_search_session(
         context->session_completed_move = iteration_move;
         context->session_completed_score = iteration_score;
         context->session_completed_pv_length = iteration_pv_length;
-        memcpy(
-            context->session_completed_pv,
-            iteration_pv,
-            (size_t)iteration_pv_length * sizeof(NativePVMove)
-        );
+        memcpy(context->session_completed_pv, iteration_pv,
+               (size_t)iteration_pv_length * sizeof(NativePVMove));
         context->session_completed_depth = (uint32_t)depth;
         context->session_previous_best = iteration_move;
         context->session_has_previous_best = true;
@@ -1125,30 +844,16 @@ static int advance_native_search_session(
     return 0;
 }
 
-static int begin_native_search_session(
-    NativeSearchContext *context,
-    Position root,
-    int max_depth,
-    int time_ms,
-    int no_progress_plies,
-    int repetition_limit,
-    const MakhosHistoryEntry *history,
-    uint32_t history_count,
-    MakhosSearchResult *result
-) {
+static int begin_native_search_session(NativeSearchContext *context, Position root, int max_depth,
+                                       int time_ms, int no_progress_plies, int repetition_limit,
+                                       const MakhosHistoryEntry *history, uint32_t history_count,
+                                       MakhosSearchResult *result) {
     if (!copy_session_history(context, history, history_count)) return 2;
-    prepare_native_search(
-        context,
-        no_progress_plies,
-        repetition_limit,
-        time_ms,
-        history_count > 0 ? context->session_history : NULL,
-        history_count
-    );
+    prepare_native_search(context, no_progress_plies, repetition_limit, time_ms,
+                          history_count > 0 ? context->session_history : NULL, history_count);
     context->session_active = false;
     context->session_root = root;
-    context->session_root_key =
-        SEARCH_KEY_FOR(search_clock_off(context), root);
+    context->session_root_key = SEARCH_KEY_FOR(search_clock_off(context), root);
     context->line[0] = root;
     prepare_root_history_filter(context, &root);
 #if MAKHOS_NMP_TAINT_VERIFY
@@ -1162,18 +867,11 @@ static int begin_native_search_session(
     if (root_moves->count == 0) return 4;
     context->session_completed_move = root_moves->moves[0];
     context->line[1] = context->session_completed_move.next;
-    if (!native_search_prepare_child(
-            context, context->session_completed_move.next, 1)) return 2;
-    context->session_completed_score = -native_search_evaluate(
-        context,
-        context->session_completed_move.next,
-        context->session_completed_move.next.turn,
-        1
-    );
-    store_native_pv_move(
-        &context->session_completed_pv[0],
-        &context->session_completed_move
-    );
+    if (!native_search_prepare_child(context, context->session_completed_move.next, 1)) return 2;
+    context->session_completed_score =
+        -native_search_evaluate(context, context->session_completed_move.next,
+                                context->session_completed_move.next.turn, 1);
+    store_native_pv_move(&context->session_completed_pv[0], &context->session_completed_move);
     context->session_completed_pv_length = 1;
     context->session_completed_depth = 0;
     memset(&context->session_previous_best, 0, sizeof(context->session_previous_best));
@@ -1185,34 +883,19 @@ static int begin_native_search_session(
 /* Attach after an ordinary completed iterative search on the same persistent
  * context.  That preserves its warmed TT/killer/history state and uses the
  * cached completed root move only as the next iteration's ordering hint. */
-static int attach_native_search_session(
-    NativeSearchContext *context,
-    Position root,
-    int completed_depth,
-    int max_depth,
-    int time_ms,
-    int no_progress_plies,
-    int repetition_limit,
-    const MakhosHistoryEntry *history,
-    uint32_t history_count,
-    MakhosSearchResult *result
-) {
+static int attach_native_search_session(NativeSearchContext *context, Position root,
+                                        int completed_depth, int max_depth, int time_ms,
+                                        int no_progress_plies, int repetition_limit,
+                                        const MakhosHistoryEntry *history, uint32_t history_count,
+                                        MakhosSearchResult *result) {
     if (completed_depth < 1 || completed_depth >= max_depth) return 1;
-    uint64_t root_key = SEARCH_KEY_FOR(
-        no_progress_plies == MAKHOS_NO_PROGRESS_OFF, root);
-    bool has_cached_best =
-        context->has_cached_root_best && context->cached_root_key == root_key;
+    uint64_t root_key = SEARCH_KEY_FOR(no_progress_plies == MAKHOS_NO_PROGRESS_OFF, root);
+    bool has_cached_best = context->has_cached_root_best && context->cached_root_key == root_key;
     Move cached_best;
     if (has_cached_best) cached_best = context->cached_root_best;
     if (!copy_session_history(context, history, history_count)) return 2;
-    prepare_native_search(
-        context,
-        no_progress_plies,
-        repetition_limit,
-        time_ms,
-        history_count > 0 ? context->session_history : NULL,
-        history_count
-    );
+    prepare_native_search(context, no_progress_plies, repetition_limit, time_ms,
+                          history_count > 0 ? context->session_history : NULL, history_count);
     context->session_active = false;
     context->session_root = root;
     context->session_root_key = root_key;
@@ -1227,22 +910,13 @@ static int attach_native_search_session(
     MoveList *root_moves;
     if (!generate_search_moves(context, root, 0, &root_moves)) return 2;
     if (root_moves->count == 0) return 4;
-    context->session_completed_move = has_cached_best
-        ? cached_best
-        : root_moves->moves[0];
+    context->session_completed_move = has_cached_best ? cached_best : root_moves->moves[0];
     context->line[1] = context->session_completed_move.next;
-    if (!native_search_prepare_child(
-            context, context->session_completed_move.next, 1)) return 2;
-    context->session_completed_score = -native_search_evaluate(
-        context,
-        context->session_completed_move.next,
-        context->session_completed_move.next.turn,
-        1
-    );
-    store_native_pv_move(
-        &context->session_completed_pv[0],
-        &context->session_completed_move
-    );
+    if (!native_search_prepare_child(context, context->session_completed_move.next, 1)) return 2;
+    context->session_completed_score =
+        -native_search_evaluate(context, context->session_completed_move.next,
+                                context->session_completed_move.next.turn, 1);
+    store_native_pv_move(&context->session_completed_pv[0], &context->session_completed_move);
     context->session_completed_pv_length = 1;
     context->session_completed_depth = (uint32_t)completed_depth;
     context->session_previous_best = context->session_completed_move;
@@ -1263,14 +937,8 @@ static void end_native_search_session(NativeSearchContext *context) {
 }
 #endif
 
-static int execute_native_window_search(
-    NativeSearchContext *context,
-    Position root,
-    int depth,
-    int alpha,
-    int beta,
-    MakhosSearchResult *result
-) {
+static int execute_native_window_search(NativeSearchContext *context, Position root, int depth,
+                                        int alpha, int beta, MakhosSearchResult *result) {
     context->line[0] = root;
     prepare_root_history_filter(context, &root);
 #if MAKHOS_NMP_TAINT_VERIFY
@@ -1279,8 +947,7 @@ static int execute_native_window_search(
     context->verify_nmp_draw = false;
 #endif
     if (!native_search_refresh_root(context, root)) return 2;
-    int score = native_negamax(context, root, depth, alpha, beta, 0, true
-    );
+    int score = native_negamax(context, root, depth, alpha, beta, 0, true);
     if (context->allocation_failed) return 2;
     if (context->stopped) return 5;
 
@@ -1305,4 +972,3 @@ static int execute_native_window_search(
     result->elapsed_ms = search_elapsed_ms(context);
     return 0;
 }
-

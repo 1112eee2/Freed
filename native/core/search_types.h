@@ -25,11 +25,11 @@
 #define MAKHOS_TUNABLE 0
 #endif
 #if MAKHOS_TUNABLE
-static int tune_lmr_base = 75;          /* LMR: floor(base/100 + ln d ln m / (div/100)) */
+static int tune_lmr_base = 75; /* LMR: floor(base/100 + ln d ln m / (div/100)) */
 static int tune_lmr_div = 225;
 static int tune_null_deep_reduction = 3;
 static int tune_null_deep_depth = 6;
-static int tune_history_bonus = 32;     /* quiet history bonus per depth squared */
+static int tune_history_bonus = 32; /* quiet history bonus per depth squared */
 #define NULL_DEEP_REDUCTION tune_null_deep_reduction
 #define NULL_DEEP_DEPTH tune_null_deep_depth
 #define HISTORY_BONUS_SCALE tune_history_bonus
@@ -95,13 +95,13 @@ static int tune_history_bonus = 32;     /* quiet history bonus per depth squared
 #define MAKHOS_NNUE_ALLOW_NON_AVX2 0
 #endif
 #if (defined(__clang__) || defined(__GNUC__))
-#define MAKHOS_LIKELY(x)   __builtin_expect(!!(x), 1)
+#define MAKHOS_LIKELY(x) __builtin_expect(!!(x), 1)
 #define MAKHOS_UNLIKELY(x) __builtin_expect(!!(x), 0)
-#define MAKHOS_COLD        __attribute__((cold))
-#define MAKHOS_NOINLINE    __attribute__((noinline))
-#define MAKHOS_RESTRICT    restrict
+#define MAKHOS_COLD __attribute__((cold))
+#define MAKHOS_NOINLINE __attribute__((noinline))
+#define MAKHOS_RESTRICT restrict
 #else
-#define MAKHOS_LIKELY(x)   (x)
+#define MAKHOS_LIKELY(x) (x)
 #define MAKHOS_UNLIKELY(x) (x)
 #define MAKHOS_COLD
 #define MAKHOS_NOINLINE
@@ -272,11 +272,9 @@ static void makhos_aligned_free64(void *ptr) {
  * library.  Its owner keeps one set reference and the library loaded for as
  * long as any search context stays attached. */
 #include "../makhos_endgame_tb.h"
-typedef int32_t (*NativeSearchTBProbe)(
-    const MakhosTBSet *set,
-    const MakhosEndgamePosition *position,
-    MakhosTBProbe *output
-);
+typedef int32_t (*NativeSearchTBProbe)(const MakhosTBSet *set,
+                                       const MakhosEndgamePosition *position,
+                                       MakhosTBProbe *output);
 #endif
 #if MAKHOS_REVERSE_FUTILITY && MAKHOS_RFP_CENSUS
 #error "MAKHOS_RFP_CENSUS measures the unpruned search"
@@ -289,70 +287,134 @@ typedef int32_t (*NativeSearchTBProbe)(
  * precomputed so every platform reduces identically.
  */
 static const uint8_t lmr_log_table[64][32] = {
-    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-    {0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
-    {0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
-    {0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
-    {0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3},
-    {0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
-    {0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6},
-    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6},
-    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6},
-    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6},
-    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
-    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
-    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7},
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+    {0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2,
+     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
+    {0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2,
+     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
+    {0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+     2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3},
+    {0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+     2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
+    {0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3,
+     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
+    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3,
+     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
+    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3,
+     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3,
+     3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3,
+     3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3,
+     3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3,
+     3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+     4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+     4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+     4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+     4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+     4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+     4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+     4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+     4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6},
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6},
+    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6},
+    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6},
+    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6},
+    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
+    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
+    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7},
 };
 #if MAKHOS_TUNABLE
 static uint8_t lmr_tuned_table[64][32];
@@ -363,13 +425,7 @@ static bool lmr_tuned;
 #endif
 #endif
 
-enum {
-    SEARCH_TT_EMPTY = 0,
-    SEARCH_TT_EXACT = 1,
-    SEARCH_TT_LOWER = 2,
-    SEARCH_TT_UPPER = 3
-};
-
+enum { SEARCH_TT_EMPTY = 0, SEARCH_TT_EXACT = 1, SEARCH_TT_LOWER = 2, SEARCH_TT_UPPER = 3 };
 
 #if MAKHOS_TT_CLUSTER16
 #define NATIVE_TT_WORDS 2
@@ -519,7 +575,6 @@ typedef struct {
 } MakhosRfpCensusTelemetry;
 #endif
 
-
 /*
  * PV lines never need Move.next.  MakhosPackedMove keeps the path bytes in a
  * directly copyable form, avoiding the bit-packing cost that is worthwhile in
@@ -527,15 +582,9 @@ typedef struct {
  */
 typedef MakhosPackedMove NativePVMove;
 
-typedef void (*MakhosSearchInfoCallback)(
-    int depth,
-    int score,
-    uint64_t nodes,
-    uint32_t elapsed_ms,
-    const MakhosPackedMove *pv,
-    uint8_t pv_length,
-    void *user_data
-);
+typedef void (*MakhosSearchInfoCallback)(int depth, int score, uint64_t nodes, uint32_t elapsed_ms,
+                                         const MakhosPackedMove *pv, uint8_t pv_length,
+                                         void *user_data);
 
 #if MAKHOS_TT_CLUSTER16
 _Static_assert(sizeof(NativeTTEntry) == 16, "TT16 cluster entry must be 16 bytes");
@@ -681,41 +730,37 @@ enum {
     MAKHOS_NNUE_CP_CLIP = 2000
 };
 
-static const uint8_t U3_PAIR_A[49] = {
-    0, 0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
-    12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 21,
-    22, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27
-};
-static const uint8_t U3_PAIR_B[49] = {
-    4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 12, 13, 13, 14, 14, 15,
-    15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 21, 22, 22, 23, 23, 24, 24,
-    25, 25, 26, 26, 27, 28, 29, 29, 30, 30, 31, 31
-};
-static const uint8_t U3_CSQ_EDGE_COUNT[32] = {
-    2, 2, 2, 1, 2, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 4,
-    4, 4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 2, 1, 2, 2, 2
-};
+static const uint8_t U3_PAIR_A[49] = {0,  0,  1,  1,  2,  2,  3,  4,  5,  5,  6,  6,  7,
+                                      7,  8,  8,  9,  9,  10, 10, 11, 12, 13, 13, 14, 14,
+                                      15, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 21, 22,
+                                      22, 23, 23, 24, 24, 25, 25, 26, 26, 27};
+static const uint8_t U3_PAIR_B[49] = {4,  5,  5,  6,  6,  7,  7,  8,  8,  9,  9,  10, 10,
+                                      11, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18,
+                                      18, 19, 20, 21, 21, 22, 22, 23, 23, 24, 24, 25, 25,
+                                      26, 26, 27, 28, 29, 29, 30, 30, 31, 31};
+static const uint8_t U3_CSQ_EDGE_COUNT[32] = {2, 2, 2, 1, 2, 4, 4, 4, 4, 4, 4, 2, 2, 4, 4, 4,
+                                              4, 4, 4, 2, 2, 4, 4, 4, 4, 4, 4, 2, 1, 2, 2, 2};
 static const uint8_t U3_CSQ_EDGES[32][4] = {
-    {0, 1, 0, 0}, {2, 3, 0, 0}, {4, 5, 0, 0}, {6, 0, 0, 0},
-    {0, 7, 0, 0}, {1, 2, 8, 9}, {3, 4, 10, 11}, {5, 6, 12, 13},
-    {7, 8, 14, 15}, {9, 10, 16, 17}, {11, 12, 18, 19}, {13, 20, 0, 0},
-    {14, 21, 0, 0}, {15, 16, 22, 23}, {17, 18, 24, 25}, {19, 20, 26, 27},
-    {21, 22, 28, 29}, {23, 24, 30, 31}, {25, 26, 32, 33}, {27, 34, 0, 0},
-    {28, 35, 0, 0}, {29, 30, 36, 37}, {31, 32, 38, 39}, {33, 34, 40, 41},
-    {35, 36, 42, 43}, {37, 38, 44, 45}, {39, 40, 46, 47}, {41, 48, 0, 0},
-    {42, 0, 0, 0}, {43, 44, 0, 0}, {45, 46, 0, 0}, {47, 48, 0, 0}
-};
+    {0, 1, 0, 0},     {2, 3, 0, 0},     {4, 5, 0, 0},     {6, 0, 0, 0},     {0, 7, 0, 0},
+    {1, 2, 8, 9},     {3, 4, 10, 11},   {5, 6, 12, 13},   {7, 8, 14, 15},   {9, 10, 16, 17},
+    {11, 12, 18, 19}, {13, 20, 0, 0},   {14, 21, 0, 0},   {15, 16, 22, 23}, {17, 18, 24, 25},
+    {19, 20, 26, 27}, {21, 22, 28, 29}, {23, 24, 30, 31}, {25, 26, 32, 33}, {27, 34, 0, 0},
+    {28, 35, 0, 0},   {29, 30, 36, 37}, {31, 32, 38, 39}, {33, 34, 40, 41}, {35, 36, 42, 43},
+    {37, 38, 44, 45}, {39, 40, 46, 47}, {41, 48, 0, 0},   {42, 0, 0, 0},    {43, 44, 0, 0},
+    {45, 46, 0, 0},   {47, 48, 0, 0}};
 
 static const uint64_t U3_SQ_EDGE_MASK[32] = {
-    UINT64_C(0x0000000000003), UINT64_C(0x000000000000C), UINT64_C(0x0000000000030), UINT64_C(0x0000000000040),
-    UINT64_C(0x0000000000081), UINT64_C(0x0000000000306), UINT64_C(0x0000000000C18), UINT64_C(0x0000000003060),
-    UINT64_C(0x000000000C180), UINT64_C(0x0000000030600), UINT64_C(0x00000000C1800), UINT64_C(0x0000000102000),
-    UINT64_C(0x0000000204000), UINT64_C(0x0000000C18000), UINT64_C(0x0000003060000), UINT64_C(0x000000C180000),
-    UINT64_C(0x0000030600000), UINT64_C(0x00000C1800000), UINT64_C(0x0000306000000), UINT64_C(0x0000408000000),
-    UINT64_C(0x0000810000000), UINT64_C(0x0003060000000), UINT64_C(0x000C180000000), UINT64_C(0x0030600000000),
-    UINT64_C(0x00C1800000000), UINT64_C(0x0306000000000), UINT64_C(0x0C18000000000), UINT64_C(0x1020000000000),
-    UINT64_C(0x0040000000000), UINT64_C(0x0180000000000), UINT64_C(0x0600000000000), UINT64_C(0x1800000000000)
-};
+    UINT64_C(0x0000000000003), UINT64_C(0x000000000000C), UINT64_C(0x0000000000030),
+    UINT64_C(0x0000000000040), UINT64_C(0x0000000000081), UINT64_C(0x0000000000306),
+    UINT64_C(0x0000000000C18), UINT64_C(0x0000000003060), UINT64_C(0x000000000C180),
+    UINT64_C(0x0000000030600), UINT64_C(0x00000000C1800), UINT64_C(0x0000000102000),
+    UINT64_C(0x0000000204000), UINT64_C(0x0000000C18000), UINT64_C(0x0000003060000),
+    UINT64_C(0x000000C180000), UINT64_C(0x0000030600000), UINT64_C(0x00000C1800000),
+    UINT64_C(0x0000306000000), UINT64_C(0x0000408000000), UINT64_C(0x0000810000000),
+    UINT64_C(0x0003060000000), UINT64_C(0x000C180000000), UINT64_C(0x0030600000000),
+    UINT64_C(0x00C1800000000), UINT64_C(0x0306000000000), UINT64_C(0x0C18000000000),
+    UINT64_C(0x1020000000000), UINT64_C(0x0040000000000), UINT64_C(0x0180000000000),
+    UINT64_C(0x0600000000000), UINT64_C(0x1800000000000)};
 
 static inline uint16_t u3_black_cat(Position position, int square) {
     uint32_t bit = UINT32_C(1) << square;
@@ -725,31 +770,20 @@ static inline uint16_t u3_black_cat(Position position, int square) {
 }
 
 static const uint8_t U3_CLK_BUCKET[80] = {
-    0U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U,
-    2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U,
-    3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U,
-    4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U,
-    5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U,
-    6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U,
-    7U, 7U, 7U, 7U, 7U, 7U, 7U, 7U, 7U, 7U,
-    8U, 8U, 8U, 8U, 8U, 8U, 8U, 8U, 8U, 8U
-};
+    0U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 1U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U, 2U,
+    3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 3U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U, 4U,
+    5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 5U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U,
+    7U, 7U, 7U, 7U, 7U, 7U, 7U, 7U, 7U, 7U, 8U, 8U, 8U, 8U, 8U, 8U, 8U, 8U, 8U, 8U};
 
-static const uint8_t U3_EDGE_IDX_4[28] = {
-     0U,  2U,  4U,  6U,  7U,  9U, 11U, 13U, 14U, 16U, 18U, 20U, 21U, 23U,
-    25U, 27U, 28U, 30U, 32U, 34U, 35U, 37U, 39U, 41U, 42U, 44U, 46U, 48U
-};
-static const uint8_t U3_EDGE_IDX_5[28] = {
-     1U,  3U,  5U, 255U, 255U, 255U, 255U, 255U,
-    15U, 17U, 19U, 255U, 255U, 255U, 255U, 255U,
-    29U, 31U, 33U, 255U, 255U, 255U, 255U, 255U,
-    43U, 45U, 47U, 255U
-};
-static const uint8_t U3_EDGE_IDX_3[24] = {
-    255U, 255U, 255U, 255U, 255U,  8U, 10U, 12U,
-    255U, 255U, 255U, 255U, 255U, 22U, 24U, 26U,
-    255U, 255U, 255U, 255U, 255U, 36U, 38U, 40U
-};
+static const uint8_t U3_EDGE_IDX_4[28] = {0U,  2U,  4U,  6U,  7U,  9U,  11U, 13U, 14U, 16U,
+                                          18U, 20U, 21U, 23U, 25U, 27U, 28U, 30U, 32U, 34U,
+                                          35U, 37U, 39U, 41U, 42U, 44U, 46U, 48U};
+static const uint8_t U3_EDGE_IDX_5[28] = {1U,   3U,   5U,   255U, 255U, 255U, 255U, 255U, 15U, 17U,
+                                          19U,  255U, 255U, 255U, 255U, 255U, 29U,  31U,  33U, 255U,
+                                          255U, 255U, 255U, 255U, 43U,  45U,  47U,  255U};
+static const uint8_t U3_EDGE_IDX_3[24] = {255U, 255U, 255U, 255U, 255U, 8U,  10U, 12U,
+                                          255U, 255U, 255U, 255U, 255U, 22U, 24U, 26U,
+                                          255U, 255U, 255U, 255U, 255U, 36U, 38U, 40U};
 
 static inline uint16_t u3_black_cat_ptr(const Position *position, int square) {
     uint32_t bit = UINT32_C(1) << square;
@@ -758,21 +792,12 @@ static inline uint16_t u3_black_cat_ptr(const Position *position, int square) {
     return (uint16_t)(is_red | is_king);
 }
 
-static inline void u3_emit_edge_delta(
-    const Position *MAKHOS_RESTRICT parent,
-    const Position *MAKHOS_RESTRICT child,
-    uint32_t parent_occ,
-    uint32_t child_occ,
-    int pa,
-    int pb,
-    uint32_t e,
-    uint16_t *MAKHOS_RESTRICT rem_r,
-    uint16_t *MAKHOS_RESTRICT rem_b,
-    uint32_t *MAKHOS_RESTRICT rc_io,
-    uint16_t *MAKHOS_RESTRICT add_r,
-    uint16_t *MAKHOS_RESTRICT add_b,
-    uint32_t *MAKHOS_RESTRICT ac_io
-) {
+static inline void
+u3_emit_edge_delta(const Position *MAKHOS_RESTRICT parent, const Position *MAKHOS_RESTRICT child,
+                   uint32_t parent_occ, uint32_t child_occ, int pa, int pb, uint32_t e,
+                   uint16_t *MAKHOS_RESTRICT rem_r, uint16_t *MAKHOS_RESTRICT rem_b,
+                   uint32_t *MAKHOS_RESTRICT rc_io, uint16_t *MAKHOS_RESTRICT add_r,
+                   uint16_t *MAKHOS_RESTRICT add_b, uint32_t *MAKHOS_RESTRICT ac_io) {
     uint32_t ba = UINT32_C(1) << pa;
     uint32_t bb = UINT32_C(1) << pb;
     bool had_old = ((parent_occ & ba) != 0U) && ((parent_occ & bb) != 0U);
@@ -803,24 +828,18 @@ static inline void u3_emit_edge_delta(
     }
 }
 
-static inline void u3_compute_dual_delta(
-    const Position *MAKHOS_RESTRICT parent,
-    const Position *MAKHOS_RESTRICT child,
-    uint16_t rem_r[MAKHOS_NNUE_MAX_ACTIVE],
-    uint16_t rem_b[MAKHOS_NNUE_MAX_ACTIVE],
-    uint32_t *MAKHOS_RESTRICT rc_out,
-    uint16_t add_r[MAKHOS_NNUE_MAX_ACTIVE],
-    uint16_t add_b[MAKHOS_NNUE_MAX_ACTIVE],
-    uint32_t *MAKHOS_RESTRICT ac_out,
-    uint32_t *MAKHOS_RESTRICT child_occ_out
-) {
+static inline void
+u3_compute_dual_delta(const Position *MAKHOS_RESTRICT parent, const Position *MAKHOS_RESTRICT child,
+                      uint16_t rem_r[MAKHOS_NNUE_MAX_ACTIVE],
+                      uint16_t rem_b[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *MAKHOS_RESTRICT rc_out,
+                      uint16_t add_r[MAKHOS_NNUE_MAX_ACTIVE],
+                      uint16_t add_b[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *MAKHOS_RESTRICT ac_out,
+                      uint32_t *MAKHOS_RESTRICT child_occ_out) {
     uint32_t parent_occ = parent->red | parent->black;
     uint32_t child_occ = child->red | child->black;
     *child_occ_out = child_occ;
-    uint32_t changed =
-        (parent->red ^ child->red) |
-        (parent->black ^ child->black) |
-        (parent->kings ^ child->kings);
+    uint32_t changed = (parent->red ^ child->red) | (parent->black ^ child->black) |
+                       (parent->kings ^ child->kings);
     uint32_t rc = 0U;
     uint32_t ac = 0U;
     uint32_t ch = changed;
@@ -854,34 +873,25 @@ static inline void u3_compute_dual_delta(
     }
     if (changed != 0U) {
         uint32_t m4 = (changed | (changed >> 4)) & UINT32_C(0x0FFFFFFF) &
-            ((parent_occ & (parent_occ >> 4)) | (child_occ & (child_occ >> 4)));
+                      ((parent_occ & (parent_occ >> 4)) | (child_occ & (child_occ >> 4)));
         while (m4 != 0U) {
             int pa = pop_lsb(&m4);
-            u3_emit_edge_delta(
-                parent, child, parent_occ, child_occ, pa, pa + 4,
-                (uint32_t)U3_EDGE_IDX_4[pa],
-                rem_r, rem_b, &rc, add_r, add_b, &ac
-            );
+            u3_emit_edge_delta(parent, child, parent_occ, child_occ, pa, pa + 4,
+                               (uint32_t)U3_EDGE_IDX_4[pa], rem_r, rem_b, &rc, add_r, add_b, &ac);
         }
         uint32_t m5 = (changed | (changed >> 5)) & UINT32_C(0x07070707) &
-            ((parent_occ & (parent_occ >> 5)) | (child_occ & (child_occ >> 5)));
+                      ((parent_occ & (parent_occ >> 5)) | (child_occ & (child_occ >> 5)));
         while (m5 != 0U) {
             int pa = pop_lsb(&m5);
-            u3_emit_edge_delta(
-                parent, child, parent_occ, child_occ, pa, pa + 5,
-                (uint32_t)U3_EDGE_IDX_5[pa],
-                rem_r, rem_b, &rc, add_r, add_b, &ac
-            );
+            u3_emit_edge_delta(parent, child, parent_occ, child_occ, pa, pa + 5,
+                               (uint32_t)U3_EDGE_IDX_5[pa], rem_r, rem_b, &rc, add_r, add_b, &ac);
         }
         uint32_t m3 = (changed | (changed >> 3)) & UINT32_C(0x00E0E0E0) &
-            ((parent_occ & (parent_occ >> 3)) | (child_occ & (child_occ >> 3)));
+                      ((parent_occ & (parent_occ >> 3)) | (child_occ & (child_occ >> 3)));
         while (m3 != 0U) {
             int pa = pop_lsb(&m3);
-            u3_emit_edge_delta(
-                parent, child, parent_occ, child_occ, pa, pa + 3,
-                (uint32_t)U3_EDGE_IDX_3[pa],
-                rem_r, rem_b, &rc, add_r, add_b, &ac
-            );
+            u3_emit_edge_delta(parent, child, parent_occ, child_occ, pa, pa + 3,
+                               (uint32_t)U3_EDGE_IDX_3[pa], rem_r, rem_b, &rc, add_r, add_b, &ac);
         }
     }
     *rc_out = rc;
@@ -894,11 +904,8 @@ static inline uint32_t u3_pop_lsb64(uint64_t *mask) {
     return bit;
 }
 
-static inline uint16_t native_nnue_piece_category(
-    Position position,
-    int square,
-    uint8_t perspective
-) {
+static inline uint16_t native_nnue_piece_category(Position position, int square,
+                                                  uint8_t perspective) {
     uint32_t bit = UINT32_C(1) << square;
     bool red_piece = (position.red & bit) != 0U;
     bool own_piece = perspective == RED ? red_piece : !red_piece;
@@ -917,11 +924,7 @@ enum {
 };
 #endif
 
-static uint16_t native_nnue_piece_feature(
-    Position position,
-    int square,
-    uint8_t perspective
-) {
+static uint16_t native_nnue_piece_feature(Position position, int square, uint8_t perspective) {
     uint32_t bit = UINT32_C(1) << square;
     bool red_piece = (position.red & bit) != 0U;
     bool own_piece = perspective == RED ? red_piece : !red_piece;
@@ -932,23 +935,14 @@ static uint16_t native_nnue_piece_feature(
     } else {
         category = king ? 3U : 2U;
     }
-    uint16_t canonical = perspective == BLACK
-        ? (uint16_t)square
-        : (uint16_t)(31 - square);
+    uint16_t canonical = perspective == BLACK ? (uint16_t)square : (uint16_t)(31 - square);
     return (uint16_t)(category * 32U + canonical);
 }
 
-static bool native_nnue_features(
-    Position position,
-    uint8_t perspective,
-    uint16_t output[MAKHOS_NNUE_MAX_ACTIVE],
-    uint32_t *count
-) {
-    if (
-        output == NULL || count == NULL ||
-        (perspective != RED && perspective != BLACK) ||
-        position.reversible_plies >= 80
-    ) {
+static bool native_nnue_features(Position position, uint8_t perspective,
+                                 uint16_t output[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *count) {
+    if (output == NULL || count == NULL || (perspective != RED && perspective != BLACK) ||
+        position.reversible_plies >= 80) {
         set_error("NNUE position cannot be encoded");
         return false;
     }
@@ -967,9 +961,8 @@ static bool native_nnue_features(
         output[used++] = feat;
         ccat[feat & 31U] = (uint8_t)((feat >> 5U) + 1U);
     }
-    uint16_t bucket = position.reversible_plies == 0
-        ? 0U
-        : (uint16_t)(1U + position.reversible_plies / 10U);
+    uint16_t bucket =
+        position.reversible_plies == 0 ? 0U : (uint16_t)(1U + position.reversible_plies / 10U);
     output[used++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + bucket);
     for (uint32_t e = 0U; e < 49U; ++e) {
         uint8_t ca = ccat[U3_PAIR_A[e]];
@@ -979,9 +972,8 @@ static bool native_nnue_features(
                 set_error("NNUE active pair count exceeds u3 contract");
                 return false;
             }
-            output[used++] = (uint16_t)(
-                MAKHOS_NNUE_PAIR_OFFSET + e * 16U
-                + (uint32_t)(ca - 1U) * 4U + (uint32_t)(cb - 1U));
+            output[used++] = (uint16_t)(MAKHOS_NNUE_PAIR_OFFSET + e * 16U +
+                                        (uint32_t)(ca - 1U) * 4U + (uint32_t)(cb - 1U));
         }
     }
 #else
@@ -991,12 +983,10 @@ static bool native_nnue_features(
             set_error("NNUE active feature count exceeds v1 contract");
             return false;
         }
-        output[used++] = native_nnue_piece_feature(
-            position, square, perspective);
+        output[used++] = native_nnue_piece_feature(position, square, perspective);
     }
-    uint16_t bucket = position.reversible_plies == 0
-        ? 0U
-        : (uint16_t)(1U + position.reversible_plies / 10U);
+    uint16_t bucket =
+        position.reversible_plies == 0 ? 0U : (uint16_t)(1U + position.reversible_plies / 10U);
     output[used++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + bucket);
 #endif
     *count = used;
@@ -1015,10 +1005,7 @@ static void native_nnue_initialize_stack(NativeSearchContext *context) {
 #endif
 }
 
-static bool native_nnue_refresh_root(
-    NativeSearchContext *context,
-    Position root
-) {
+static bool native_nnue_refresh_root(NativeSearchContext *context, Position root) {
     uint16_t red[MAKHOS_NNUE_MAX_ACTIVE];
     uint16_t black[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t red_count = 0U;
@@ -1027,21 +1014,11 @@ static bool native_nnue_refresh_root(
     MakhosNnueAccumulator root_acc;
     memset(&root_acc, 0, sizeof(root_acc));
     root_acc.magic = INCREMENTAL_ACCUMULATOR_MAGIC;
-    if (
-        MAKHOS_UNLIKELY(
-            native_nnue_model == NULL ||
-            !native_nnue_features(root, RED, red, &red_count) ||
-            !native_nnue_features(root, BLACK, black, &black_count) ||
-            !makhos_nnue_incremental_refresh(
-                native_nnue_model,
-                &root_acc,
-                red,
-                red_count,
-                black,
-                black_count
-            )
-        )
-    ) {
+    if (MAKHOS_UNLIKELY(native_nnue_model == NULL ||
+                        !native_nnue_features(root, RED, red, &red_count) ||
+                        !native_nnue_features(root, BLACK, black, &black_count) ||
+                        !makhos_nnue_incremental_refresh(native_nnue_model, &root_acc, red,
+                                                         red_count, black, black_count))) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
@@ -1053,19 +1030,10 @@ static bool native_nnue_refresh_root(
     context->nnue_pc[0][1] = root_acc.piece_count[1];
 #endif
 #else
-    if (
-        native_nnue_model == NULL ||
-        !native_nnue_features(root, RED, red, &red_count) ||
+    if (native_nnue_model == NULL || !native_nnue_features(root, RED, red, &red_count) ||
         !native_nnue_features(root, BLACK, black, &black_count) ||
-        !makhos_nnue_incremental_refresh(
-            native_nnue_model,
-            &context->nnue_stack[0],
-            red,
-            red_count,
-            black,
-            black_count
-        )
-    ) {
+        !makhos_nnue_incremental_refresh(native_nnue_model, &context->nnue_stack[0], red, red_count,
+                                         black, black_count)) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
@@ -1080,19 +1048,13 @@ static bool native_nnue_refresh_root(
     return true;
 }
 
-static bool native_nnue_perspective_delta(
-    Position parent,
-    Position child,
-    uint8_t perspective,
-    uint16_t removed[MAKHOS_NNUE_MAX_ACTIVE],
-    uint32_t *removed_count,
-    uint16_t added[MAKHOS_NNUE_MAX_ACTIVE],
-    uint32_t *added_count
-) {
-    if (
-        (perspective != RED && perspective != BLACK) ||
-        parent.reversible_plies >= 80 || child.reversible_plies >= 80
-    ) {
+static bool native_nnue_perspective_delta(Position parent, Position child, uint8_t perspective,
+                                          uint16_t removed[MAKHOS_NNUE_MAX_ACTIVE],
+                                          uint32_t *removed_count,
+                                          uint16_t added[MAKHOS_NNUE_MAX_ACTIVE],
+                                          uint32_t *added_count) {
+    if ((perspective != RED && perspective != BLACK) || parent.reversible_plies >= 80 ||
+        child.reversible_plies >= 80) {
         set_error("NNUE delta position cannot be encoded");
         return false;
     }
@@ -1101,9 +1063,7 @@ static bool native_nnue_perspective_delta(
     uint32_t parent_occupied = parent.red | parent.black;
     uint32_t child_occupied = child.red | child.black;
     uint32_t changed =
-        (parent.red ^ child.red) |
-        (parent.black ^ child.black) |
-        (parent.kings ^ child.kings);
+        (parent.red ^ child.red) | (parent.black ^ child.black) | (parent.kings ^ child.kings);
 #if MAKHOS_NNUE_U3
     uint32_t changed_orig = changed;
 #endif
@@ -1111,25 +1071,19 @@ static bool native_nnue_perspective_delta(
         int square = pop_lsb(&changed);
         uint32_t bit = UINT32_C(1) << square;
         if ((parent_occupied & bit) != 0U) {
-            removed[(*removed_count)++] = native_nnue_piece_feature(
-                parent, square, perspective);
+            removed[(*removed_count)++] = native_nnue_piece_feature(parent, square, perspective);
         }
         if ((child_occupied & bit) != 0U) {
-            added[(*added_count)++] = native_nnue_piece_feature(
-                child, square, perspective);
+            added[(*added_count)++] = native_nnue_piece_feature(child, square, perspective);
         }
     }
-    uint16_t parent_bucket = parent.reversible_plies == 0
-        ? 0U
-        : (uint16_t)(1U + parent.reversible_plies / 10U);
-    uint16_t child_bucket = child.reversible_plies == 0
-        ? 0U
-        : (uint16_t)(1U + child.reversible_plies / 10U);
+    uint16_t parent_bucket =
+        parent.reversible_plies == 0 ? 0U : (uint16_t)(1U + parent.reversible_plies / 10U);
+    uint16_t child_bucket =
+        child.reversible_plies == 0 ? 0U : (uint16_t)(1U + child.reversible_plies / 10U);
     if (parent_bucket != child_bucket) {
-        removed[(*removed_count)++] = (uint16_t)(
-            MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
-        added[(*added_count)++] = (uint16_t)(
-            MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
+        removed[(*removed_count)++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
+        added[(*added_count)++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
     }
 #if MAKHOS_NNUE_U3
     uint64_t seen_edges = 0U;
@@ -1170,11 +1124,8 @@ static bool native_nnue_perspective_delta(
     return true;
 }
 
-static bool native_nnue_materialize_child(
-    NativeSearchContext *context,
-    Position child,
-    int child_ply
-) {
+static bool native_nnue_materialize_child(NativeSearchContext *context, Position child,
+                                          int child_ply) {
     if (MAKHOS_UNLIKELY(child_ply < 1 || child_ply > MAKHOS_SEARCH_MAX_PLY)) {
         set_error("NNUE child ply is invalid");
         context->allocation_failed = true;
@@ -1223,13 +1174,8 @@ static bool native_nnue_materialize_child(
     uint32_t rc = 0U;
     uint32_t ac = 0U;
     uint32_t child_occ = 0U;
-    u3_compute_dual_delta(
-        &context->line[child_ply - 1],
-        &child,
-        rem_r, rem_b, &rc,
-        add_r, add_b, &ac,
-        &child_occ
-    );
+    u3_compute_dual_delta(&context->line[child_ply - 1], &child, rem_r, rem_b, &rc, add_r, add_b,
+                          &ac, &child_occ);
     if (rc == 0U && ac == 0U) {
         context->nnue_slot[child_ply] = parent_slot;
         context->nnue_valid[child_ply] = 1U;
@@ -1237,23 +1183,14 @@ static bool native_nnue_materialize_child(
         return true;
     }
 #if defined(MAKHOS_HAS_NNUE_DUAL_UPDATE) && MAKHOS_HAS_NNUE_DUAL_UPDATE
-    update_accumulator_dual_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_sums_r, child_sums_r,
-        parent_sums_b, child_sums_b,
-        rem_r, rem_b, rc,
-        add_r, add_b, ac,
-        parent_psqt_r, child_psqt_r,
-        parent_psqt_b, child_psqt_b);
+    update_accumulator_dual_fast_avx2(&native_nnue_model->scalar, parent_sums_r, child_sums_r,
+                                      parent_sums_b, child_sums_b, rem_r, rem_b, rc, add_r, add_b,
+                                      ac, parent_psqt_r, child_psqt_r, parent_psqt_b, child_psqt_b);
 #else
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_sums_r, child_sums_r,
-        rem_r, rc, add_r, ac);
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_sums_b, child_sums_b,
-        rem_b, rc, add_b, ac);
+    update_accumulator_sums_fast_avx2(&native_nnue_model->scalar, parent_sums_r, child_sums_r,
+                                      rem_r, rc, add_r, ac);
+    update_accumulator_sums_fast_avx2(&native_nnue_model->scalar, parent_sums_b, child_sums_b,
+                                      rem_b, rc, add_b, ac);
     for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
         int32_t psqt0 = parent_psqt_r[b];
         int32_t psqt1 = parent_psqt_b[b];
@@ -1277,74 +1214,48 @@ static bool native_nnue_materialize_child(
     uint16_t added[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t removed_count;
     uint32_t added_count;
-    if (
-        !native_nnue_perspective_delta(
-            parent,
-            child,
-            RED,
-            removed,
-            &removed_count,
-            added,
-            &added_count
-        )
-    ) {
+    if (!native_nnue_perspective_delta(parent, child, RED, removed, &removed_count, added,
+                                       &added_count)) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
     }
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_sums_r,
-        child_sums_r,
-        removed,
-        removed_count,
-        added,
-        added_count
-    );
+    update_accumulator_sums_fast_avx2(&native_nnue_model->scalar, parent_sums_r, child_sums_r,
+                                      removed, removed_count, added, added_count);
 #if MAKHOS_NNUE_U2
     {
         for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
             int32_t psqt0 = parent_psqt_r[b];
-            for (uint32_t i = 0U; i < removed_count; ++i) psqt0 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
-            for (uint32_t i = 0U; i < added_count; ++i) psqt0 += native_nnue_model->scalar.psqt_weights[added[i]][b];
+            for (uint32_t i = 0U; i < removed_count; ++i)
+                psqt0 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
+            for (uint32_t i = 0U; i < added_count; ++i)
+                psqt0 += native_nnue_model->scalar.psqt_weights[added[i]][b];
             child_psqt_r[b] = psqt0;
         }
-        context->nnue_pc[child_ply][0] = (uint8_t)((int)context->nnue_pc[parent_slot][0] + (int)added_count - (int)removed_count);
+        context->nnue_pc[child_ply][0] = (uint8_t)((int)context->nnue_pc[parent_slot][0] +
+                                                   (int)added_count - (int)removed_count);
     }
 #endif
-    if (
-        !native_nnue_perspective_delta(
-            parent,
-            child,
-            BLACK,
-            removed,
-            &removed_count,
-            added,
-            &added_count
-        )
-    ) {
+    if (!native_nnue_perspective_delta(parent, child, BLACK, removed, &removed_count, added,
+                                       &added_count)) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
     }
-    update_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        parent_sums_b,
-        child_sums_b,
-        removed,
-        removed_count,
-        added,
-        added_count
-    );
+    update_accumulator_sums_fast_avx2(&native_nnue_model->scalar, parent_sums_b, child_sums_b,
+                                      removed, removed_count, added, added_count);
 #if MAKHOS_NNUE_U2
     {
         for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
             int32_t psqt1 = parent_psqt_b[b];
-            for (uint32_t i = 0U; i < removed_count; ++i) psqt1 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
-            for (uint32_t i = 0U; i < added_count; ++i) psqt1 += native_nnue_model->scalar.psqt_weights[added[i]][b];
+            for (uint32_t i = 0U; i < removed_count; ++i)
+                psqt1 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
+            for (uint32_t i = 0U; i < added_count; ++i)
+                psqt1 += native_nnue_model->scalar.psqt_weights[added[i]][b];
             child_psqt_b[b] = psqt1;
         }
-        context->nnue_pc[child_ply][1] = (uint8_t)((int)context->nnue_pc[parent_slot][1] + (int)added_count - (int)removed_count);
+        context->nnue_pc[child_ply][1] = (uint8_t)((int)context->nnue_pc[parent_slot][1] +
+                                                   (int)added_count - (int)removed_count);
     }
 #endif
 #endif
@@ -1359,44 +1270,14 @@ static bool native_nnue_materialize_child(
     uint16_t added[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t removed_count;
     uint32_t added_count;
-    if (
-        !native_nnue_perspective_delta(
-            parent,
-            child,
-            RED,
-            removed,
-            &removed_count,
-            added,
-            &added_count
-        ) ||
-        !makhos_nnue_avx2_update(
-            native_nnue_model,
-            &candidate,
-            RED,
-            removed,
-            removed_count,
-            added,
-            added_count
-        ) ||
-        !native_nnue_perspective_delta(
-            parent,
-            child,
-            BLACK,
-            removed,
-            &removed_count,
-            added,
-            &added_count
-        ) ||
-        !makhos_nnue_avx2_update(
-            native_nnue_model,
-            &candidate,
-            BLACK,
-            removed,
-            removed_count,
-            added,
-            added_count
-        )
-    ) {
+    if (!native_nnue_perspective_delta(parent, child, RED, removed, &removed_count, added,
+                                       &added_count) ||
+        !makhos_nnue_avx2_update(native_nnue_model, &candidate, RED, removed, removed_count, added,
+                                 added_count) ||
+        !native_nnue_perspective_delta(parent, child, BLACK, removed, &removed_count, added,
+                                       &added_count) ||
+        !makhos_nnue_avx2_update(native_nnue_model, &candidate, BLACK, removed, removed_count,
+                                 added, added_count)) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
@@ -1408,10 +1289,8 @@ static bool native_nnue_materialize_child(
 #endif
 }
 
-static MAKHOS_NOINLINE bool native_nnue_ensure_accumulator_slow(
-    NativeSearchContext *context,
-    int ply
-) {
+static MAKHOS_NOINLINE bool native_nnue_ensure_accumulator_slow(NativeSearchContext *context,
+                                                                int ply) {
     if (MAKHOS_UNLIKELY(ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY)) {
         set_error("NNUE accumulator ply is invalid");
         context->allocation_failed = true;
@@ -1437,21 +1316,14 @@ static MAKHOS_NOINLINE bool native_nnue_ensure_accumulator_slow(
     return true;
 }
 
-static inline bool native_nnue_ensure_accumulator(
-    NativeSearchContext *context,
-    int ply
-) {
+static inline bool native_nnue_ensure_accumulator(NativeSearchContext *context, int ply) {
     if (MAKHOS_LIKELY(ply >= 0 && ply <= MAKHOS_SEARCH_MAX_PLY && context->nnue_valid[ply])) {
         return true;
     }
     return native_nnue_ensure_accumulator_slow(context, ply);
 }
 
-static bool native_nnue_prepare_child(
-    NativeSearchContext *context,
-    Position child,
-    int child_ply
-) {
+static bool native_nnue_prepare_child(NativeSearchContext *context, Position child, int child_ply) {
     (void)child;
     if (child_ply < 1 || child_ply > MAKHOS_SEARCH_MAX_PLY) {
         set_error("NNUE child ply is invalid");
@@ -1484,9 +1356,8 @@ static void native_nnue_init_atanh_lut(void) {
 static inline int native_nnue_score_from_sum(int32_t output_sum) {
     if (output_sum >= MAKHOS_NNUE_ATANH_LUT_SIZE) return MAKHOS_NNUE_CP_CLIP;
     if (output_sum <= -MAKHOS_NNUE_ATANH_LUT_SIZE) return -MAKHOS_NNUE_CP_CLIP;
-    return output_sum >= 0
-        ? (int)native_nnue_atanh_lut[output_sum]
-        : -(int)native_nnue_atanh_lut[-output_sum];
+    return output_sum >= 0 ? (int)native_nnue_atanh_lut[output_sum]
+                           : -(int)native_nnue_atanh_lut[-output_sum];
 }
 #else
 static int native_nnue_score_from_sum(int32_t output_sum) {
@@ -1499,28 +1370,18 @@ static int native_nnue_score_from_sum(int32_t output_sum) {
     if (normalized >= normalized_clip) return MAKHOS_NNUE_CP_CLIP;
     if (normalized <= -normalized_clip) return -MAKHOS_NNUE_CP_CLIP;
     const double centipawns = 600.0 * atanh(normalized);
-    return centipawns >= 0.0
-        ? (int)floor(centipawns + 0.5)
-        : (int)ceil(centipawns - 0.5);
+    return centipawns >= 0.0 ? (int)floor(centipawns + 0.5) : (int)ceil(centipawns - 0.5);
 }
 #endif
 
-static int native_nnue_evaluate(
-    NativeSearchContext *context,
-    Position position,
-    uint8_t perspective,
-    int ply
-) {
+static int native_nnue_evaluate(NativeSearchContext *context, Position position,
+                                uint8_t perspective, int ply) {
     if (position.reversible_plies >= 80) return 0;
     int32_t output_sum = 0;
 #if MAKHOS_NNUE_FAST_AVX2
-    if (
-        MAKHOS_UNLIKELY(
-            context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
-            (perspective != RED && perspective != BLACK) ||
-            !native_nnue_ensure_accumulator(context, ply)
-        )
-    ) {
+    if (MAKHOS_UNLIKELY(context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
+                        (perspective != RED && perspective != BLACK) ||
+                        !native_nnue_ensure_accumulator(context, ply))) {
         if (context != NULL) {
             context->allocation_failed = true;
             context->stopped = true;
@@ -1535,37 +1396,25 @@ static int native_nnue_evaluate(
 #endif
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
     output_sum = evaluate_accumulator_sums_sparse_avx2(
-        native_nnue_model,
-        context->nnue_sums[eval_slot][first],
-        context->nnue_sums[eval_slot][second],
-        bucket,
-        context->nnue_psqt[eval_slot][first][bucket],
-        context->nnue_psqt[eval_slot][second][bucket]
-    );
+        native_nnue_model, context->nnue_sums[eval_slot][first],
+        context->nnue_sums[eval_slot][second], bucket, context->nnue_psqt[eval_slot][first][bucket],
+        context->nnue_psqt[eval_slot][second][bucket]);
 #else
     output_sum = evaluate_accumulator_sums_fast_avx2(
-        &native_nnue_model->scalar,
-        context->nnue_sums[eval_slot][first],
+        &native_nnue_model->scalar, context->nnue_sums[eval_slot][first],
         context->nnue_sums[eval_slot][second]
 #if MAKHOS_NNUE_U2
         ,
-        bucket,
-        context->nnue_psqt[eval_slot][first][bucket],
+        bucket, context->nnue_psqt[eval_slot][first][bucket],
         context->nnue_psqt[eval_slot][second][bucket]
 #endif
     );
 #endif
 #else
-    if (
-        context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
+    if (context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
         !native_nnue_ensure_accumulator(context, ply) ||
-        !makhos_nnue_avx2_eval(
-            native_nnue_model,
-            &context->nnue_stack[ply],
-            perspective,
-            &output_sum
-        )
-    ) {
+        !makhos_nnue_avx2_eval(native_nnue_model, &context->nnue_stack[ply], perspective,
+                               &output_sum)) {
         if (context != NULL) {
             context->allocation_failed = true;
             context->stopped = true;
@@ -1579,20 +1428,11 @@ static int native_nnue_evaluate(
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
     int32_t refreshed_sum = 0;
-    if (
-        !native_nnue_features(position, RED, red, &red_count) ||
+    if (!native_nnue_features(position, RED, red, &red_count) ||
         !native_nnue_features(position, BLACK, black, &black_count) ||
-        !makhos_nnue_incremental_eval_full(
-            native_nnue_model,
-            red,
-            red_count,
-            black,
-            black_count,
-            perspective,
-            &refreshed_sum
-        ) ||
-        refreshed_sum != output_sum
-    ) {
+        !makhos_nnue_incremental_eval_full(native_nnue_model, red, red_count, black, black_count,
+                                           perspective, &refreshed_sum) ||
+        refreshed_sum != output_sum) {
         set_error("NNUE search accumulator differs from full refresh");
         context->allocation_failed = true;
         context->stopped = true;
@@ -1603,20 +1443,13 @@ static int native_nnue_evaluate(
     return native_nnue_score_from_sum(output_sum);
 }
 
-static int native_nnue_evaluate_leaf_ptr(
-    NativeSearchContext *context,
-    const Position *position,
-    uint8_t perspective,
-    int ply
-) {
-#if defined(MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL) && MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL && MAKHOS_NNUE_FAST_AVX2 && MAKHOS_NNUE_U3 && MAKHOS_NNUE_U2 && MAKHOS_NNUE_SPARSE_L1
+static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Position *position,
+                                         uint8_t perspective, int ply) {
+#if defined(MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL) && MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL &&                 \
+    MAKHOS_NNUE_FAST_AVX2 && MAKHOS_NNUE_U3 && MAKHOS_NNUE_U2 && MAKHOS_NNUE_SPARSE_L1
     if (position->reversible_plies >= 80) return 0;
-    if (
-        MAKHOS_UNLIKELY(
-            context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
-            (perspective != RED && perspective != BLACK)
-        )
-    ) {
+    if (MAKHOS_UNLIKELY(context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
+                        (perspective != RED && perspective != BLACK))) {
         if (context != NULL) {
             context->allocation_failed = true;
             context->stopped = true;
@@ -1630,13 +1463,9 @@ static int native_nnue_evaluate_leaf_ptr(
         const uint8_t slot = context->nnue_slot[ply];
         const size_t bucket = u2_piece_bucket(context->nnue_pc[slot][first]);
         output_sum = evaluate_accumulator_sums_sparse_avx2(
-            native_nnue_model,
-            context->nnue_sums[slot][first],
-            context->nnue_sums[slot][second],
-            bucket,
-            context->nnue_psqt[slot][first][bucket],
-            context->nnue_psqt[slot][second][bucket]
-        );
+            native_nnue_model, context->nnue_sums[slot][first], context->nnue_sums[slot][second],
+            bucket, context->nnue_psqt[slot][first][bucket],
+            context->nnue_psqt[slot][second][bucket]);
     } else {
         if (MAKHOS_UNLIKELY(ply == 0 || !native_nnue_ensure_accumulator(context, ply - 1))) {
             context->allocation_failed = true;
@@ -1657,39 +1486,24 @@ static int native_nnue_evaluate_leaf_ptr(
         uint32_t rc = 0U;
         uint32_t ac = 0U;
         uint32_t child_occ = 0U;
-        u3_compute_dual_delta(
-            parent,
-            position,
-            rem_r, rem_b, &rc,
-            add_r, add_b, &ac,
-            &child_occ
-        );
+        u3_compute_dual_delta(parent, position, rem_r, rem_b, &rc, add_r, add_b, &ac, &child_occ);
         const uint8_t pslot = context->nnue_slot[ply - 1];
         const size_t bucket = u2_piece_bucket((uint8_t)count_bits(child_occ));
         if (rc == 0U && ac == 0U) {
             output_sum = evaluate_accumulator_sums_sparse_avx2(
-                native_nnue_model,
-                context->nnue_sums[pslot][first],
-                context->nnue_sums[pslot][second],
-                bucket,
-                context->nnue_psqt[pslot][first][bucket],
-                context->nnue_psqt[pslot][second][bucket]
-            );
+                native_nnue_model, context->nnue_sums[pslot][first],
+                context->nnue_sums[pslot][second], bucket, context->nnue_psqt[pslot][first][bucket],
+                context->nnue_psqt[pslot][second][bucket]);
         } else {
             const uint16_t *rem_first = first == 0 ? rem_r : rem_b;
             const uint16_t *add_first = first == 0 ? add_r : add_b;
             const uint16_t *rem_second = first == 0 ? rem_b : rem_r;
             const uint16_t *add_second = first == 0 ? add_b : add_r;
             output_sum = evaluate_leaf_delta_fast_avx2(
-                native_nnue_model,
-                context->nnue_sums[pslot][first],
-                context->nnue_sums[pslot][second],
-                rem_first, rc, add_first, ac,
-                rem_second, rc, add_second, ac,
-                bucket,
-                context->nnue_psqt[pslot][first][bucket],
-                context->nnue_psqt[pslot][second][bucket]
-            );
+                native_nnue_model, context->nnue_sums[pslot][first],
+                context->nnue_sums[pslot][second], rem_first, rc, add_first, ac, rem_second, rc,
+                add_second, ac, bucket, context->nnue_psqt[pslot][first][bucket],
+                context->nnue_psqt[pslot][second][bucket]);
             ++context->nnue_updates;
         }
     }
@@ -1699,20 +1513,11 @@ static int native_nnue_evaluate_leaf_ptr(
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
     int32_t refreshed_sum = 0;
-    if (
-        !native_nnue_features(*position, RED, red, &red_count) ||
+    if (!native_nnue_features(*position, RED, red, &red_count) ||
         !native_nnue_features(*position, BLACK, black, &black_count) ||
-        !makhos_nnue_incremental_eval_full(
-            native_nnue_model,
-            red,
-            red_count,
-            black,
-            black_count,
-            perspective,
-            &refreshed_sum
-        ) ||
-        refreshed_sum != output_sum
-    ) {
+        !makhos_nnue_incremental_eval_full(native_nnue_model, red, red_count, black, black_count,
+                                           perspective, &refreshed_sum) ||
+        refreshed_sum != output_sum) {
         set_error("NNUE leaf evaluator differs from full refresh");
         context->allocation_failed = true;
         context->stopped = true;
@@ -1726,7 +1531,6 @@ static int native_nnue_evaluate_leaf_ptr(
 #endif
 }
 #endif
-
 
 #if MAKHOS_NATIVE_LAZY_SMP
 struct NativeLazySmpControl {
@@ -1795,7 +1599,7 @@ typedef struct {
 
 #if MAKHOS_SEARCH_TELEMETRY
 #define SEARCH_TELEMETRY_INC(context, field) (++(context)->telemetry.field)
-#define SEARCH_TELEMETRY_ADD(context, field, value) \
+#define SEARCH_TELEMETRY_ADD(context, field, value)                                                \
     ((context)->telemetry.field += (uint64_t)(value))
 #else
 #define SEARCH_TELEMETRY_INC(context, field) ((void)0)
@@ -1803,15 +1607,8 @@ typedef struct {
 #endif
 
 #if MAKHOS_IIR_CENSUS
-static void record_iir_census(
-    NativeSearchContext *context,
-    int depth,
-    int alpha,
-    int beta,
-    int ply,
-    const Move *tt_move,
-    bool has_capture
-) {
+static void record_iir_census(NativeSearchContext *context, int depth, int alpha, int beta, int ply,
+                              const Move *tt_move, bool has_capture) {
     MakhosIirCensusTelemetry *telemetry = &context->iir_census_telemetry;
     ++telemetry->post_tt_nodes;
     if (ply <= 0 || depth < 4) return;
@@ -1840,19 +1637,13 @@ static void record_iir_census(
 }
 #endif
 
-static inline size_t native_tt_index(
-    const NativeSearchContext *context,
-    uint64_t key
-) {
+static inline size_t native_tt_index(const NativeSearchContext *context, uint64_t key) {
 #if MAKHOS_TT_CLUSTER16
     size_t clusters = context->tt_count >> 2;
     size_t cluster;
 #if MAKHOS_NATIVE_LAZY_SMP
     if (!context->tt_power_of_two) {
-        cluster = (size_t)(
-            ((unsigned __int128)key * (unsigned __int128)clusters)
-            >> 64
-        );
+        cluster = (size_t)(((unsigned __int128)key * (unsigned __int128)clusters) >> 64);
     } else
 #endif
     {
@@ -1865,10 +1656,7 @@ static inline size_t native_tt_index(
      * power-of-two Hash keeps the mask, so one thread replays the private-TT
      * search node for node. */
     if (!context->tt_power_of_two) {
-        return (size_t)(
-            ((unsigned __int128)key * (unsigned __int128)context->tt_count)
-            >> 64
-        );
+        return (size_t)(((unsigned __int128)key * (unsigned __int128)context->tt_count) >> 64);
     }
 #endif
     return (size_t)(key & (context->tt_count - 1));
@@ -1894,11 +1682,7 @@ static inline uint16_t encode_tt16_move(const Move *move) {
 static INIT_ONCE makhos_lp_once = INIT_ONCE_STATIC_INIT;
 static size_t makhos_lp_min_bytes = 0U;
 
-static BOOL CALLBACK makhos_init_large_pages_cb(
-    PINIT_ONCE once,
-    PVOID param,
-    PVOID *ctx
-) {
+static BOOL CALLBACK makhos_init_large_pages_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
     (void)once;
     (void)param;
     (void)ctx;
@@ -1907,11 +1691,10 @@ static BOOL CALLBACK makhos_init_large_pages_cb(
     /* Load advapi32 dynamically so static DLL imports stay KERNEL32.dll-only. */
     HMODULE advapi = LoadLibraryA("advapi32.dll");
     if (advapi == NULL) return TRUE;
-    typedef BOOL (WINAPI *OpenProcessTokenFn)(HANDLE, DWORD, PHANDLE);
-    typedef BOOL (WINAPI *LookupPrivilegeValueAFn)(LPCSTR, LPCSTR, PLUID);
-    typedef BOOL (WINAPI *AdjustTokenPrivilegesFn)(
-        HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD
-    );
+    typedef BOOL(WINAPI * OpenProcessTokenFn)(HANDLE, DWORD, PHANDLE);
+    typedef BOOL(WINAPI * LookupPrivilegeValueAFn)(LPCSTR, LPCSTR, PLUID);
+    typedef BOOL(WINAPI * AdjustTokenPrivilegesFn)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD,
+                                                   PTOKEN_PRIVILEGES, PDWORD);
     OpenProcessTokenFn pOpenProcessToken = NULL;
     LookupPrivilegeValueAFn pLookupPrivilegeValueA = NULL;
     AdjustTokenPrivilegesFn pAdjustTokenPrivileges = NULL;
@@ -1923,21 +1706,15 @@ static BOOL CALLBACK makhos_init_large_pages_cb(
     memcpy(&pAdjustTokenPrivileges, &fp_adjust, sizeof(pAdjustTokenPrivileges));
     if (pOpenProcessToken && pLookupPrivilegeValueA && pAdjustTokenPrivileges) {
         HANDLE token = NULL;
-        if (pOpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
-            &token
-        )) {
+        if (pOpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
             TOKEN_PRIVILEGES tp;
             memset(&tp, 0, sizeof(tp));
             tp.PrivilegeCount = 1;
             tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
             if (pLookupPrivilegeValueA(NULL, "SeLockMemoryPrivilege", &tp.Privileges[0].Luid)) {
                 SetLastError(0);
-                if (
-                    pAdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL) &&
-                    GetLastError() == ERROR_SUCCESS
-                ) {
+                if (pAdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL) &&
+                    GetLastError() == ERROR_SUCCESS) {
                     makhos_lp_min_bytes = (size_t)min_lp;
                 }
             }
@@ -1948,11 +1725,7 @@ static BOOL CALLBACK makhos_init_large_pages_cb(
     return TRUE;
 }
 
-static void *alloc_tt_large_or_aligned64(
-    size_t count,
-    size_t elem_size,
-    bool *used_large_pages
-) {
+static void *alloc_tt_large_or_aligned64(size_t count, size_t elem_size, bool *used_large_pages) {
     *used_large_pages = false;
     if (elem_size != 0U && count > SIZE_MAX / elem_size) return NULL;
     size_t bytes = count * elem_size;
@@ -1962,12 +1735,8 @@ static void *alloc_tt_large_or_aligned64(
         size_t lp = makhos_lp_min_bytes;
         if (bytes <= SIZE_MAX - (lp - 1U)) {
             size_t rounded = ((bytes + lp - 1U) / lp) * lp;
-            void *ptr = VirtualAlloc(
-                NULL,
-                rounded,
-                MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
-                PAGE_READWRITE
-            );
+            void *ptr = VirtualAlloc(NULL, rounded, MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES,
+                                     PAGE_READWRITE);
             if (ptr != NULL) {
                 *used_large_pages = true;
                 return ptr;
@@ -1988,11 +1757,7 @@ static void free_tt_large_or_aligned64(void *ptr, bool used_large_pages) {
     }
 }
 #else
-static void *alloc_tt_large_or_aligned64(
-    size_t count,
-    size_t elem_size,
-    bool *used_large_pages
-) {
+static void *alloc_tt_large_or_aligned64(size_t count, size_t elem_size, bool *used_large_pages) {
     *used_large_pages = false;
     if (elem_size != 0U && count > SIZE_MAX / elem_size) return NULL;
     size_t bytes = count * elem_size;
@@ -2055,15 +1820,10 @@ static void free_tt_aligned64(void *ptr) {
  * race. Word 0 stores the key XOR the payload words. A reader that mixes words
  * from two stores decodes a key no probe asks for, so a torn entry is a miss.
  */
-_Static_assert(
-    sizeof(NativeTTEntry) == NATIVE_TT_WORDS * sizeof(uint64_t),
-    "lockless TT entry must be exact 64-bit words"
-);
+_Static_assert(sizeof(NativeTTEntry) == NATIVE_TT_WORDS * sizeof(uint64_t),
+               "lockless TT entry must be exact 64-bit words");
 
-static inline uint64_t native_tt_load_word(
-    const NativeTTEntry *slot,
-    size_t word
-) {
+static inline uint64_t native_tt_load_word(const NativeTTEntry *slot, size_t word) {
 #if defined(__clang__) || defined(__GNUC__)
     return __atomic_load_n(&slot->words[word], __ATOMIC_RELAXED);
 #elif defined(_MSC_VER)
@@ -2073,11 +1833,7 @@ static inline uint64_t native_tt_load_word(
 #endif
 }
 
-static inline void native_tt_store_word(
-    NativeTTEntry *slot,
-    size_t word,
-    uint64_t value
-) {
+static inline void native_tt_store_word(NativeTTEntry *slot, size_t word, uint64_t value) {
 #if defined(__clang__) || defined(__GNUC__)
     __atomic_store_n(&slot->words[word], value, __ATOMIC_RELAXED);
 #elif defined(_MSC_VER)
@@ -2087,11 +1843,8 @@ static inline void native_tt_store_word(
 #endif
 }
 
-static void load_native_tt_entry(
-    NativeSearchContext *context,
-    size_t index,
-    NativeTTEntry *output
-) {
+static void load_native_tt_entry(NativeSearchContext *context, size_t index,
+                                 NativeTTEntry *output) {
     const NativeTTEntry *slot = &context->tt[index];
     uint64_t w0 = native_tt_load_word(slot, 0);
     for (size_t word = 1; word < NATIVE_TT_WORDS; ++word) {
@@ -2102,11 +1855,8 @@ static void load_native_tt_entry(
     output->words[0] = w0;
 }
 
-static void publish_native_tt_entry(
-    NativeSearchContext *context,
-    size_t index,
-    const NativeTTEntry *entry
-) {
+static void publish_native_tt_entry(NativeSearchContext *context, size_t index,
+                                    const NativeTTEntry *entry) {
     NativeTTEntry *slot = &context->tt[index];
     uint64_t w0 = entry->words[0];
     for (size_t word = 1; word < NATIVE_TT_WORDS; ++word) {
@@ -2119,9 +1869,7 @@ static void publish_native_tt_entry(
 #elif MAKHOS_SHARED_TT
 static void lock_native_tt(NativeSearchContext *context, size_t index) {
     if (!context->tt_requires_lock) return;
-    atomic_flag *lock = &context->shared_tt->locks[
-        index & (MAKHOS_SHARED_TT_LOCKS - 1)
-    ].flag;
+    atomic_flag *lock = &context->shared_tt->locks[index & (MAKHOS_SHARED_TT_LOCKS - 1)].flag;
     while (atomic_flag_test_and_set_explicit(lock, memory_order_acquire)) {
         /* TT critical sections only copy or replace one 40-byte entry. */
     }
@@ -2130,18 +1878,12 @@ static void lock_native_tt(NativeSearchContext *context, size_t index) {
 static void unlock_native_tt(NativeSearchContext *context, size_t index) {
     if (!context->tt_requires_lock) return;
     atomic_flag_clear_explicit(
-        &context->shared_tt->locks[
-            index & (MAKHOS_SHARED_TT_LOCKS - 1)
-        ].flag,
-        memory_order_release
-    );
+        &context->shared_tt->locks[index & (MAKHOS_SHARED_TT_LOCKS - 1)].flag,
+        memory_order_release);
 }
 
-static void load_native_tt_entry(
-    NativeSearchContext *context,
-    size_t index,
-    NativeTTEntry *output
-) {
+static void load_native_tt_entry(NativeSearchContext *context, size_t index,
+                                 NativeTTEntry *output) {
     lock_native_tt(context, index);
     *output = context->tt[index];
     unlock_native_tt(context, index);
@@ -2159,30 +1901,19 @@ static int native_count_bits(uint32_t bits) {
 }
 
 static bool same_search_position(Position left, Position right) {
-    return
-        left.red == right.red &&
-        left.black == right.black &&
-        left.kings == right.kings &&
-        left.turn == right.turn;
+    return left.red == right.red && left.black == right.black && left.kings == right.kings &&
+           left.turn == right.turn;
 }
 
 static inline bool same_search_position_ptr(const Position *left, const Position *right) {
-    return
-        left->red == right->red &&
-        left->black == right->black &&
-        left->kings == right->kings &&
-        left->turn == right->turn;
+    return left->red == right->red && left->black == right->black && left->kings == right->kings &&
+           left->turn == right->turn;
 }
 
-static inline bool same_history_entry_ptr(
-    const MakhosHistoryEntry *entry,
-    const Position *position
-) {
-    return
-        entry->red == position->red &&
-        entry->black == position->black &&
-        entry->kings == position->kings &&
-        entry->turn == position->turn;
+static inline bool same_history_entry_ptr(const MakhosHistoryEntry *entry,
+                                          const Position *position) {
+    return entry->red == position->red && entry->black == position->black &&
+           entry->kings == position->kings && entry->turn == position->turn;
 }
 
 /* The clock rule is off for this search (MAKHOS_NO_PROGRESS_OFF). */
@@ -2194,149 +1925,103 @@ static inline bool search_clock_off(const NativeSearchContext *context) {
  * With the clock off (MAKHOS_NO_PROGRESS_OFF, 255) no line reaches it, because
  * the clock-horizon leaf (search_clock_horizon) comes first.
  * One king against one king is an ordinary position under both rules. */
-static inline bool search_rules_draw(
-    const NativeSearchContext *context,
-    Position position
-) {
+static inline bool search_rules_draw(const NativeSearchContext *context, Position position) {
     return position.reversible_plies >= context->no_progress_plies;
 }
 
 /* Clock off: a line this many quiet plies deep ends as a leaf. */
-static inline bool search_clock_horizon(
-    const NativeSearchContext *context,
-    Position position
-) {
-    return
-        search_clock_off(context) &&
-        position.reversible_plies >= MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON;
+static inline bool search_clock_horizon(const NativeSearchContext *context, Position position) {
+    return search_clock_off(context) &&
+           position.reversible_plies >= MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON;
 }
 
-static inline bool search_rules_draw_ptr(
-    const NativeSearchContext *context,
-    const Position *position
-) {
+static inline bool search_rules_draw_ptr(const NativeSearchContext *context,
+                                         const Position *position) {
     return position->reversible_plies >= context->no_progress_plies;
 }
 
-static inline bool search_clock_horizon_ptr(
-    const NativeSearchContext *context,
-    const Position *position
-) {
-    return
-        search_clock_off(context) &&
-        position->reversible_plies >= MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON;
+static inline bool search_clock_horizon_ptr(const NativeSearchContext *context,
+                                            const Position *position) {
+    return search_clock_off(context) &&
+           position->reversible_plies >= MAKHOS_NO_PROGRESS_OFF_LINE_HORIZON;
 }
 
 static bool same_move(const Move *left, const Move *right) {
-    return
-        left->path_len == right->path_len &&
-        left->capture_count == right->capture_count &&
-        left->promotes == right->promotes &&
-        memcmp(left->path, right->path, left->path_len) == 0 &&
-        memcmp(left->captured, right->captured, left->capture_count) == 0;
+    return left->path_len == right->path_len && left->capture_count == right->capture_count &&
+           left->promotes == right->promotes &&
+           memcmp(left->path, right->path, left->path_len) == 0 &&
+           memcmp(left->captured, right->captured, left->capture_count) == 0;
 }
 
-static bool same_packed_killer(
-    const Move *move,
-    const MakhosPackedMove *packed
-) {
-    return
-        move->path_len == packed->path_len &&
-        move->capture_count == packed->capture_count &&
-        move->promotes == packed->promotes &&
-        memcmp(move->path, packed->path, move->path_len) == 0 &&
-        memcmp(move->captured, packed->captured, move->capture_count) == 0;
+static bool same_packed_killer(const Move *move, const MakhosPackedMove *packed) {
+    return move->path_len == packed->path_len && move->capture_count == packed->capture_count &&
+           move->promotes == packed->promotes &&
+           memcmp(move->path, packed->path, move->path_len) == 0 &&
+           memcmp(move->captured, packed->captured, move->capture_count) == 0;
 }
 
 static void compact_tt_move(NativeCompactMove *output, const Move *move) {
     memset(output, 0, sizeof(*output));
     uint8_t low_path_count = move->path_len < 12 ? move->path_len : 12;
     for (uint8_t index = 0; index < low_path_count; ++index) {
-        output->path_low |=
-            (uint64_t)(move->path[index] & 31) << (index * 5);
+        output->path_low |= (uint64_t)(move->path[index] & 31) << (index * 5);
     }
     for (uint8_t index = 12; index < move->path_len; ++index) {
-        output->path_high_meta |=
-            (uint32_t)(move->path[index] & 31) << ((index - 12) * 5);
+        output->path_high_meta |= (uint32_t)(move->path[index] & 31) << ((index - 12) * 5);
     }
-    uint8_t low_capture_count =
-        move->capture_count < 12 ? move->capture_count : 12;
+    uint8_t low_capture_count = move->capture_count < 12 ? move->capture_count : 12;
     for (uint8_t index = 0; index < low_capture_count; ++index) {
-        output->captured_low |=
-            (uint64_t)(move->captured[index] & 31) << (index * 5);
+        output->captured_low |= (uint64_t)(move->captured[index] & 31) << (index * 5);
     }
     for (uint8_t index = 12; index < move->capture_count; ++index) {
-        output->captured_high_meta |=
-            (uint32_t)(move->captured[index] & 31) << ((index - 12) * 5);
+        output->captured_high_meta |= (uint32_t)(move->captured[index] & 31) << ((index - 12) * 5);
     }
     output->path_high_meta |= (uint32_t)move->path_len << 25;
     output->path_high_meta |= (uint32_t)(move->promotes != 0) << 30;
     output->captured_high_meta |= (uint32_t)move->capture_count << 20;
 }
 
-static bool same_compact_tt_move(
-    const Move *move,
-    const NativeCompactMove *compact
-) {
+static bool same_compact_tt_move(const Move *move, const NativeCompactMove *compact) {
     uint8_t path_len = (uint8_t)((compact->path_high_meta >> 25) & 31);
-    uint8_t capture_count =
-        (uint8_t)((compact->captured_high_meta >> 20) & 31);
+    uint8_t capture_count = (uint8_t)((compact->captured_high_meta >> 20) & 31);
     uint8_t promotes = (uint8_t)((compact->path_high_meta >> 30) & 1);
-    if (
-        move->path_len != path_len ||
-        move->capture_count != capture_count ||
-        move->promotes != promotes
-    ) {
+    if (move->path_len != path_len || move->capture_count != capture_count ||
+        move->promotes != promotes) {
         return false;
     }
     for (uint8_t index = 0; index < move->path_len; ++index) {
         uint8_t square = index < 12
-            ? (uint8_t)((compact->path_low >> (index * 5)) & 31)
-            : (uint8_t)(
-                (compact->path_high_meta >> ((index - 12) * 5)) & 31
-            );
+                             ? (uint8_t)((compact->path_low >> (index * 5)) & 31)
+                             : (uint8_t)((compact->path_high_meta >> ((index - 12) * 5)) & 31);
         if (move->path[index] != square) return false;
     }
     for (uint8_t index = 0; index < move->capture_count; ++index) {
         uint8_t square = index < 12
-            ? (uint8_t)((compact->captured_low >> (index * 5)) & 31)
-            : (uint8_t)(
-                (compact->captured_high_meta >> ((index - 12) * 5)) & 31
-            );
+                             ? (uint8_t)((compact->captured_low >> (index * 5)) & 31)
+                             : (uint8_t)((compact->captured_high_meta >> ((index - 12) * 5)) & 31);
         if (move->captured[index] != square) return false;
     }
     return true;
 }
 
-static void expand_compact_tt_move(
-    Move *output,
-    const NativeCompactMove *compact
-) {
+static void expand_compact_tt_move(Move *output, const NativeCompactMove *compact) {
     memset(&output->next, 0, sizeof(output->next));
     output->path_len = (uint8_t)((compact->path_high_meta >> 25) & 31);
-    output->capture_count =
-        (uint8_t)((compact->captured_high_meta >> 20) & 31);
+    output->capture_count = (uint8_t)((compact->captured_high_meta >> 20) & 31);
     output->promotes = (uint8_t)((compact->path_high_meta >> 30) & 1);
     uint8_t low_path_count = output->path_len < 12 ? output->path_len : 12;
     for (uint8_t index = 0; index < low_path_count; ++index) {
-        output->path[index] =
-            (uint8_t)((compact->path_low >> (index * 5)) & 31);
+        output->path[index] = (uint8_t)((compact->path_low >> (index * 5)) & 31);
     }
     for (uint8_t index = 12; index < output->path_len; ++index) {
-        output->path[index] = (uint8_t)(
-            (compact->path_high_meta >> ((index - 12) * 5)) & 31
-        );
+        output->path[index] = (uint8_t)((compact->path_high_meta >> ((index - 12) * 5)) & 31);
     }
-    uint8_t low_capture_count =
-        output->capture_count < 12 ? output->capture_count : 12;
+    uint8_t low_capture_count = output->capture_count < 12 ? output->capture_count : 12;
     for (uint8_t index = 0; index < low_capture_count; ++index) {
-        output->captured[index] =
-            (uint8_t)((compact->captured_low >> (index * 5)) & 31);
+        output->captured[index] = (uint8_t)((compact->captured_low >> (index * 5)) & 31);
     }
     for (uint8_t index = 12; index < output->capture_count; ++index) {
-        output->captured[index] = (uint8_t)(
-            (compact->captured_high_meta >> ((index - 12) * 5)) & 31
-        );
+        output->captured[index] =
+            (uint8_t)((compact->captured_high_meta >> ((index - 12) * 5)) & 31);
     }
 }
-

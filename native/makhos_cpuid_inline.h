@@ -15,12 +15,13 @@
 #include <intrin.h>
 #endif
 
-#if (defined(__clang__) || defined(__GNUC__)) && \
+#if (defined(__clang__) || defined(__GNUC__)) &&                                                   \
     (defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86))
-#define MAKHOS_NO_AVX_TARGET \
-    __attribute__((target("no-avx,no-avx2,no-avx512f,no-bmi,no-bmi2,no-fma,no-popcnt,no-lzcnt,no-movbe,no-sse4.1,no-sse4.2")))
+#define MAKHOS_NO_AVX_TARGET                                                                       \
+    __attribute__((target("no-avx,no-avx2,no-avx512f,no-bmi,no-bmi2,no-fma,no-popcnt,no-lzcnt,no-" \
+                          "movbe,no-sse4.1,no-sse4.2")))
 #define MAKHOS_CPUID_NOINLINE __attribute__((noinline))
-#define MAKHOS_CPUID_UNUSED   __attribute__((unused))
+#define MAKHOS_CPUID_UNUSED __attribute__((unused))
 #elif defined(_MSC_VER)
 #define MAKHOS_NO_AVX_TARGET
 #define MAKHOS_CPUID_NOINLINE __declspec(noinline)
@@ -33,86 +34,60 @@
 
 /* Hardware + OS-validated feature bits (ABI-stable with makhos_cpuid.dll). */
 enum {
-    MAKHOS_CPU_FEAT_SSE41         = 1u << 0,
-    MAKHOS_CPU_FEAT_POPCNT        = 1u << 1,
-    MAKHOS_CPU_FEAT_V2_MISC       = 1u << 2, /* SSE3 + SSSE3 + SSE4.2 + CMPXCHG16B + LAHF_LM */
-    MAKHOS_CPU_FEAT_AVX           = 1u << 3,
-    MAKHOS_CPU_FEAT_FMA           = 1u << 4,
-    MAKHOS_CPU_FEAT_AVX2          = 1u << 5,
-    MAKHOS_CPU_FEAT_BMI1          = 1u << 6,
-    MAKHOS_CPU_FEAT_BMI2          = 1u << 7,
-    MAKHOS_CPU_FEAT_FAST_BMI2     = 1u << 8, /* BMI2 and not AMD slow-PEXT (family < 0x19) */
-    MAKHOS_CPU_FEAT_LZCNT         = 1u << 9,
-    MAKHOS_CPU_FEAT_MOVBE         = 1u << 10,
-    MAKHOS_CPU_FEAT_AVXVNNI       = 1u << 11,
-    MAKHOS_CPU_FEAT_AVX512F       = 1u << 12,
-    MAKHOS_CPU_FEAT_AVX512DQ      = 1u << 13,
-    MAKHOS_CPU_FEAT_AVX512CD      = 1u << 14,
-    MAKHOS_CPU_FEAT_AVX512BW      = 1u << 15,
-    MAKHOS_CPU_FEAT_AVX512VL      = 1u << 16,
-    MAKHOS_CPU_FEAT_AVX512VNNI    = 1u << 17,
+    MAKHOS_CPU_FEAT_SSE41 = 1u << 0,
+    MAKHOS_CPU_FEAT_POPCNT = 1u << 1,
+    MAKHOS_CPU_FEAT_V2_MISC = 1u << 2, /* SSE3 + SSSE3 + SSE4.2 + CMPXCHG16B + LAHF_LM */
+    MAKHOS_CPU_FEAT_AVX = 1u << 3,
+    MAKHOS_CPU_FEAT_FMA = 1u << 4,
+    MAKHOS_CPU_FEAT_AVX2 = 1u << 5,
+    MAKHOS_CPU_FEAT_BMI1 = 1u << 6,
+    MAKHOS_CPU_FEAT_BMI2 = 1u << 7,
+    MAKHOS_CPU_FEAT_FAST_BMI2 = 1u << 8, /* BMI2 and not AMD slow-PEXT (family < 0x19) */
+    MAKHOS_CPU_FEAT_LZCNT = 1u << 9,
+    MAKHOS_CPU_FEAT_MOVBE = 1u << 10,
+    MAKHOS_CPU_FEAT_AVXVNNI = 1u << 11,
+    MAKHOS_CPU_FEAT_AVX512F = 1u << 12,
+    MAKHOS_CPU_FEAT_AVX512DQ = 1u << 13,
+    MAKHOS_CPU_FEAT_AVX512CD = 1u << 14,
+    MAKHOS_CPU_FEAT_AVX512BW = 1u << 15,
+    MAKHOS_CPU_FEAT_AVX512VL = 1u << 16,
+    MAKHOS_CPU_FEAT_AVX512VNNI = 1u << 17,
     MAKHOS_CPU_FEAT_AMD_SLOW_PEXT = 1u << 18
 };
 
 enum {
     MAKHOS_CPU_REQ_SSE41_POPCNT =
-        MAKHOS_CPU_FEAT_SSE41 |
-        MAKHOS_CPU_FEAT_POPCNT |
-        MAKHOS_CPU_FEAT_V2_MISC,
+        MAKHOS_CPU_FEAT_SSE41 | MAKHOS_CPU_FEAT_POPCNT | MAKHOS_CPU_FEAT_V2_MISC,
 
-    MAKHOS_CPU_REQ_AVX2 =
-        MAKHOS_CPU_REQ_SSE41_POPCNT |
-        MAKHOS_CPU_FEAT_AVX |
-        MAKHOS_CPU_FEAT_FMA |
-        MAKHOS_CPU_FEAT_AVX2 |
-        MAKHOS_CPU_FEAT_BMI1 |
-        MAKHOS_CPU_FEAT_LZCNT |
-        MAKHOS_CPU_FEAT_MOVBE,
+    MAKHOS_CPU_REQ_AVX2 = MAKHOS_CPU_REQ_SSE41_POPCNT | MAKHOS_CPU_FEAT_AVX | MAKHOS_CPU_FEAT_FMA |
+                          MAKHOS_CPU_FEAT_AVX2 | MAKHOS_CPU_FEAT_BMI1 | MAKHOS_CPU_FEAT_LZCNT |
+                          MAKHOS_CPU_FEAT_MOVBE,
 
     /* Hardware ISA capability for BMI2 (no SIGILL even if forced on Zen 1/2). */
-    MAKHOS_CPU_REQ_BMI2_ISA =
-        MAKHOS_CPU_REQ_AVX2 |
-        MAKHOS_CPU_FEAT_BMI2,
+    MAKHOS_CPU_REQ_BMI2_ISA = MAKHOS_CPU_REQ_AVX2 | MAKHOS_CPU_FEAT_BMI2,
 
     /* Auto-dispatch requirement for BMI2 (guards against Zen 1/+/2 slow PEXT). */
-    MAKHOS_CPU_REQ_BMI2 =
-        MAKHOS_CPU_REQ_BMI2_ISA |
-        MAKHOS_CPU_FEAT_FAST_BMI2,
+    MAKHOS_CPU_REQ_BMI2 = MAKHOS_CPU_REQ_BMI2_ISA | MAKHOS_CPU_FEAT_FAST_BMI2,
 
-    MAKHOS_CPU_REQ_AVXVNNI_ISA =
-        MAKHOS_CPU_REQ_BMI2_ISA |
-        MAKHOS_CPU_FEAT_AVXVNNI,
+    MAKHOS_CPU_REQ_AVXVNNI_ISA = MAKHOS_CPU_REQ_BMI2_ISA | MAKHOS_CPU_FEAT_AVXVNNI,
 
-    MAKHOS_CPU_REQ_AVXVNNI =
-        MAKHOS_CPU_REQ_BMI2 |
-        MAKHOS_CPU_FEAT_AVXVNNI,
+    MAKHOS_CPU_REQ_AVXVNNI = MAKHOS_CPU_REQ_BMI2 | MAKHOS_CPU_FEAT_AVXVNNI,
 
-    MAKHOS_CPU_REQ_AVX512VNNI_ISA =
-        MAKHOS_CPU_REQ_BMI2_ISA |
-        MAKHOS_CPU_FEAT_AVX512F |
-        MAKHOS_CPU_FEAT_AVX512DQ |
-        MAKHOS_CPU_FEAT_AVX512CD |
-        MAKHOS_CPU_FEAT_AVX512BW |
-        MAKHOS_CPU_FEAT_AVX512VL |
-        MAKHOS_CPU_FEAT_AVX512VNNI,
+    MAKHOS_CPU_REQ_AVX512VNNI_ISA = MAKHOS_CPU_REQ_BMI2_ISA | MAKHOS_CPU_FEAT_AVX512F |
+                                    MAKHOS_CPU_FEAT_AVX512DQ | MAKHOS_CPU_FEAT_AVX512CD |
+                                    MAKHOS_CPU_FEAT_AVX512BW | MAKHOS_CPU_FEAT_AVX512VL |
+                                    MAKHOS_CPU_FEAT_AVX512VNNI,
 
-    MAKHOS_CPU_REQ_AVX512VNNI =
-        MAKHOS_CPU_REQ_BMI2 |
-        MAKHOS_CPU_FEAT_AVX512F |
-        MAKHOS_CPU_FEAT_AVX512DQ |
-        MAKHOS_CPU_FEAT_AVX512CD |
-        MAKHOS_CPU_FEAT_AVX512BW |
-        MAKHOS_CPU_FEAT_AVX512VL |
-        MAKHOS_CPU_FEAT_AVX512VNNI
+    MAKHOS_CPU_REQ_AVX512VNNI = MAKHOS_CPU_REQ_BMI2 | MAKHOS_CPU_FEAT_AVX512F |
+                                MAKHOS_CPU_FEAT_AVX512DQ | MAKHOS_CPU_FEAT_AVX512CD |
+                                MAKHOS_CPU_FEAT_AVX512BW | MAKHOS_CPU_FEAT_AVX512VL |
+                                MAKHOS_CPU_FEAT_AVX512VNNI
 };
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 
-static inline MAKHOS_NO_AVX_TARGET void makhos_cpuid_query(
-    uint32_t leaf,
-    uint32_t subleaf,
-    uint32_t out[4]
-) {
+static inline MAKHOS_NO_AVX_TARGET void makhos_cpuid_query(uint32_t leaf, uint32_t subleaf,
+                                                           uint32_t out[4]) {
 #if defined(_MSC_VER) && !defined(__clang__)
     int regs[4];
     __cpuidex(regs, (int)leaf, (int)subleaf);
@@ -122,11 +97,9 @@ static inline MAKHOS_NO_AVX_TARGET void makhos_cpuid_query(
     out[3] = (uint32_t)regs[3];
 #else
     uint32_t eax = 0u, ebx = 0u, ecx = 0u, edx = 0u;
-    __asm__ __volatile__(
-        "cpuid"
-        : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
-        : "a"(leaf), "c"(subleaf)
-    );
+    __asm__ __volatile__("cpuid"
+                         : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                         : "a"(leaf), "c"(subleaf));
     out[0] = eax;
     out[1] = ebx;
     out[2] = ecx;
@@ -139,26 +112,21 @@ static inline MAKHOS_NO_AVX_TARGET uint64_t makhos_cpuid_read_xcr0(void) {
     return _xgetbv(0u);
 #else
     uint32_t eax = 0u, edx = 0u;
-    __asm__ __volatile__(
-        "xgetbv"
-        : "=a"(eax), "=d"(edx)
-        : "c"(0u)
-    );
+    __asm__ __volatile__("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0u));
     return ((uint64_t)edx << 32) | (uint64_t)eax;
 #endif
 }
 
-static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED MAKHOS_NO_AVX_TARGET
-uint32_t makhos_cpuid_detect_features(void) {
+static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED MAKHOS_NO_AVX_TARGET uint32_t
+makhos_cpuid_detect_features(void) {
     uint32_t regs[4] = {0u, 0u, 0u, 0u};
     uint32_t features = 0u;
 
     makhos_cpuid_query(0u, 0u, regs);
     uint32_t max_leaf = regs[0];
-    int is_amd =
-        (regs[1] == 0x68747541u) && /* "Auth" */
-        (regs[3] == 0x69746E65u) && /* "enti" */
-        (regs[2] == 0x444D4163u);   /* "cAMD" */
+    int is_amd = (regs[1] == 0x68747541u) && /* "Auth" */
+                 (regs[3] == 0x69746E65u) && /* "enti" */
+                 (regs[2] == 0x444D4163u); /* "cAMD" */
 
     uint32_t display_family = 0u;
     int os_avx = 0;
@@ -251,33 +219,39 @@ uint32_t makhos_cpuid_detect_features(void) {
 
 #else
 
-static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED
-uint32_t makhos_cpuid_detect_features(void) {
+static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED uint32_t makhos_cpuid_detect_features(void) {
     return 0u;
 }
 
 #endif
 
-static inline MAKHOS_NO_AVX_TARGET
-const char *makhos_cpuid_tier_from_features(uint32_t features) {
+static inline MAKHOS_NO_AVX_TARGET const char *makhos_cpuid_tier_from_features(uint32_t features) {
     if ((features & MAKHOS_CPU_REQ_AVX512VNNI) == MAKHOS_CPU_REQ_AVX512VNNI) return "avx512vnni";
     if ((features & MAKHOS_CPU_REQ_AVXVNNI) == MAKHOS_CPU_REQ_AVXVNNI) return "avxvnni";
     if ((features & MAKHOS_CPU_REQ_BMI2) == MAKHOS_CPU_REQ_BMI2) return "bmi2";
     if ((features & MAKHOS_CPU_REQ_AVX2) == MAKHOS_CPU_REQ_AVX2) return "avx2";
-    if ((features & MAKHOS_CPU_REQ_SSE41_POPCNT) == MAKHOS_CPU_REQ_SSE41_POPCNT) return "sse41-popcnt";
+    if ((features & MAKHOS_CPU_REQ_SSE41_POPCNT) == MAKHOS_CPU_REQ_SSE41_POPCNT)
+        return "sse41-popcnt";
     return "x86-64";
 }
 
-static inline MAKHOS_NO_AVX_TARGET
-int makhos_cpuid_tier_id_supported(uint32_t features, int tier_id) {
+static inline MAKHOS_NO_AVX_TARGET int makhos_cpuid_tier_id_supported(uint32_t features,
+                                                                      int tier_id) {
     switch (tier_id) {
-        case 0: return 1;
-        case 1: return (features & MAKHOS_CPU_REQ_SSE41_POPCNT) == MAKHOS_CPU_REQ_SSE41_POPCNT;
-        case 2: return (features & MAKHOS_CPU_REQ_AVX2) == MAKHOS_CPU_REQ_AVX2;
-        case 3: return (features & MAKHOS_CPU_REQ_BMI2_ISA) == MAKHOS_CPU_REQ_BMI2_ISA;
-        case 4: return (features & MAKHOS_CPU_REQ_AVXVNNI_ISA) == MAKHOS_CPU_REQ_AVXVNNI_ISA;
-        case 5: return (features & MAKHOS_CPU_REQ_AVX512VNNI_ISA) == MAKHOS_CPU_REQ_AVX512VNNI_ISA;
-        default: return 0;
+    case 0:
+        return 1;
+    case 1:
+        return (features & MAKHOS_CPU_REQ_SSE41_POPCNT) == MAKHOS_CPU_REQ_SSE41_POPCNT;
+    case 2:
+        return (features & MAKHOS_CPU_REQ_AVX2) == MAKHOS_CPU_REQ_AVX2;
+    case 3:
+        return (features & MAKHOS_CPU_REQ_BMI2_ISA) == MAKHOS_CPU_REQ_BMI2_ISA;
+    case 4:
+        return (features & MAKHOS_CPU_REQ_AVXVNNI_ISA) == MAKHOS_CPU_REQ_AVXVNNI_ISA;
+    case 5:
+        return (features & MAKHOS_CPU_REQ_AVX512VNNI_ISA) == MAKHOS_CPU_REQ_AVX512VNNI_ISA;
+    default:
+        return 0;
     }
 }
 
