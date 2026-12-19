@@ -110,7 +110,7 @@ Full hashes and generator bindings are recorded in [TABLEBASE_PROVENANCE.json](T
 | `tests/` | Unit, parity, release, UCI, and native verification suite (source-only safe) |
 | `tools/` | Reproducible Windows build orchestrator, Linux/Windows Universal bundlers, and tablebase/NNUE utilities |
 | `config/`, `releases/` | Hash-bound release pointers, manifests, and promotion attestations |
-| `docs/` | Architecture documentation ([NNUE](docs/NNUE.md), [UCI protocol](docs/PROTOCOL.md)) |
+| `docs/` | Architecture & engineering guides ([NNUE](docs/NNUE.md), [Protocol](docs/PROTOCOL.md), [Training](docs/TRAINING.md), [Testing & SPRT](docs/TESTING.md)) |
 
 Research notes, experiment logs, and SPRT records live on the [`research-archive`](https://github.com/1112eee2/Freed/tree/research-archive) branch.
 
