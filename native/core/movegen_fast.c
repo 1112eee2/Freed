@@ -289,7 +289,7 @@ static inline void v3b_ensure_king_tables(void) {
     makhos_os_call_once(&v3b_king_init_once, v3b_init_king_tables_cb);
 }
 
-#if defined(__clang__) || defined(__GNUC__)
+#if (defined(__clang__) || defined(__GNUC__)) && !defined(MAKHOS_STATIC_DISPATCH)
 __attribute__((constructor)) static void v3b_king_tables_ctor(void) {
     v3b_ensure_king_tables();
 }
@@ -1344,6 +1344,15 @@ static bool search_time_expired(NativeSearchContext *context) {
 #if MAKHOS_PERSISTENT_SMP_POOL
     if (MAKHOS_UNLIKELY(context->stopped)) return true;
     if (MAKHOS_UNLIKELY((context->nodes & UINT64_C(1023)) == 0)) {
+        if (MAKHOS_UNLIKELY(context->max_nodes != 0U && context->nodes >= context->max_nodes)) {
+            context->stopped = true;
+#if MAKHOS_NATIVE_LAZY_SMP
+            if (context->lazy_smp_control != NULL) {
+                atomic_store_explicit(&context->lazy_smp_control->stop, true, memory_order_release);
+            }
+#endif
+            return true;
+        }
         if (MAKHOS_UNLIKELY(atomic_load_explicit(&context->external_stop, memory_order_relaxed))) {
             context->stopped = true;
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -1376,6 +1385,16 @@ static bool search_time_expired(NativeSearchContext *context) {
     return false;
 #else
     if (context->stopped) return true;
+    if ((context->nodes & UINT64_C(1023)) == 0 && context->max_nodes != 0U &&
+        context->nodes >= context->max_nodes) {
+        context->stopped = true;
+#if MAKHOS_NATIVE_LAZY_SMP
+        if (context->lazy_smp_control != NULL) {
+            atomic_store_explicit(&context->lazy_smp_control->stop, true, memory_order_release);
+        }
+#endif
+        return true;
+    }
     if ((context->nodes & UINT64_C(1023)) == 0 &&
         atomic_load_explicit(&context->external_stop, memory_order_relaxed)) {
         context->stopped = true;

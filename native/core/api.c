@@ -1,7 +1,9 @@
+#ifndef MAKHOS_API
 #if defined(_WIN32)
 #define MAKHOS_API __declspec(dllexport)
 #else
 #define MAKHOS_API __attribute__((visibility("default")))
+#endif
 #endif
 
 #if MAKHOS_TUNABLE
@@ -1115,6 +1117,13 @@ MAKHOS_API int makhos_search_set_soft_time_ms(void *handle, int soft_time_ms) {
     return 0;
 }
 
+MAKHOS_API int makhos_search_set_max_nodes(void *handle, uint64_t max_nodes) {
+    if (handle == NULL) return 1;
+    NativeSearchContext *context = handle;
+    context->pending_max_nodes = max_nodes;
+    return 0;
+}
+
 MAKHOS_API int makhos_smart_time_v2_available(void) {
     return 1;
 }
@@ -1141,6 +1150,14 @@ MAKHOS_API int makhos_lazy_smp_set_soft_time_ms(void *handle, int soft_time_ms) 
     NativeLazySmpHandle *lazy = handle;
     if (lazy->running) return 1;
     lazy->workers[0].pending_soft_time_ms = soft_time_ms;
+    return 0;
+}
+
+MAKHOS_API int makhos_lazy_smp_set_max_nodes(void *handle, uint64_t max_nodes) {
+    if (handle == NULL) return 1;
+    NativeLazySmpHandle *lazy = handle;
+    if (lazy->running) return 1;
+    lazy->workers[0].pending_max_nodes = max_nodes;
     return 0;
 }
 

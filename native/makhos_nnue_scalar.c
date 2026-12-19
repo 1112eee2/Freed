@@ -15,10 +15,12 @@
 #endif
 #endif
 
+#ifndef MAKHOS_API
 #if defined(_WIN32)
 #define MAKHOS_API __declspec(dllexport)
 #else
 #define MAKHOS_API __attribute__((visibility("default")))
+#endif
 #endif
 
 #ifndef MAKHOS_NNUE_U2
