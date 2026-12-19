@@ -11,6 +11,9 @@ BUILD_DIR       ?= build
 UNIVERSAL_TIERS ?= x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni
 NNUE_FT         ?= 256
 NNUE_H          ?= 32
+CLANG_FORMAT    ?= clang-format
+LLVM_PROFDATA   ?= llvm-profdata
+BENCH_DEPTH     ?= 16
 EXTRA_CFLAGS    ?=
 EXTRA_LDFLAGS   ?=
 
@@ -82,10 +85,24 @@ NATIVE_BIN  := $(BUILD_DIR)/makhos_native$(EXT)
 NATIVE_LIB  := $(BUILD_DIR)/makhos_native$(SHLIB_EXT)
 SAN_BIN     := $(BUILD_DIR)/makhos_native_san$(EXT)
 SAN_NNUE    := $(BUILD_DIR)/makhos_nnue_scalar_san$(SHLIB_EXT)
+PGO_DIR     := $(BUILD_DIR)/pgo
+PIC_FLAG    := $(filter -fPIC,$(SHLIB_CFLAGS))
+IS_CLANG    := $(findstring clang,$(shell $(CC) --version 2>/dev/null | head -n 1))
+
+# Exclude auto-generated and SHA-256 provenance-bound files from clang-format
+FORMAT_EXCLUDE := native/makhos_nnue_known_hashes.h \
+                  native/makhos_native.c \
+                  native/makhos_tb4.c \
+                  native/makhos_tb5.c \
+                  native/makhos_tb6.c \
+                  native/makhos_tb_clockless.c \
+                  native/makhos_types.h \
+                  native/makhos_format.h
+FORMAT_FILES   := $(filter-out $(FORMAT_EXCLUDE),$(sort $(wildcard native/*.c native/*.h native/core/*.c native/core/*.h tests/*.c)))
 
 RUN_BIN = $(if $(findstring /,$(1)),$(1),./$(1))
 
-.PHONY: all build perft verify sanitize universal test check-nnue clean help
+.PHONY: all build profile-build bench perft verify sanitize universal format format-check test check-nnue clean help
 
 all: build
 
@@ -95,10 +112,14 @@ help:
 	@echo "  make build [ARCH=...]     Build native CLI + shared library (default ARCH=native, PROFILE=v2)"
 	@echo "                            ARCH: native | x86-64 | sse41-popcnt | avx2 | bmi2 | avxvnni | avx512vnni | znver3"
 	@echo "                            PROFILE: v2 (SpeedPackV3B + PersistentSmpPool + Lazy SMP) | baseline (plain HCE)"
+	@echo "  make profile-build        Build PGO-optimized native CLI + shared library using the fixed bench suite"
+	@echo "  make bench [BENCH_DEPTH=] Run the locked multi-phase benchmark suite (default depth $(BENCH_DEPTH))"
 	@echo "  make perft                Build and verify Perft(1..10) == 861842812"
 	@echo "  make verify               Differential movegen verification against makhos/core.py"
 	@echo "  make sanitize             ASan + UBSan build and Perft(8) + NNUE scalar smoke"
 	@echo "  make universal            Build 6-tier Universal Multi-ISA bundle (tools/build/build_universal.sh)"
+	@echo "  make format               Format eligible C/H sources in place with clang-format"
+	@echo "  make format-check         Verify eligible C/H sources match .clang-format"
 	@echo "  make test                 Run Python & native unittest suite"
 	@echo "  make check-nnue           Verify generated NNUE SHA-256 header"
 	@echo "  make clean                Remove build/ artifacts created by this Makefile"
@@ -114,6 +135,29 @@ $(NATIVE_LIB): $(NATIVE_DEPS)
 	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 $(NATIVE_SRC) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
 build: $(NATIVE_BIN) $(NATIVE_LIB)
+
+bench: $(NATIVE_BIN)
+	$(call RUN_BIN,$(NATIVE_BIN)) bench $(BENCH_DEPTH)
+
+profile-build: $(NATIVE_DEPS)
+	@rm -rf $(PGO_DIR)
+	@mkdir -p $(PGO_DIR) $(dir $(NATIVE_BIN)) $(dir $(NATIVE_LIB))
+ifneq ($(IS_CLANG),)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) -fprofile-generate=$(PGO_DIR) $(NATIVE_SRC) -o $(PGO_DIR)/makhos_native_pgo_gen$(EXT) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	LLVM_PROFILE_FILE="$(PGO_DIR)/freed-%p.profraw" $(call RUN_BIN,$(PGO_DIR)/makhos_native_pgo_gen$(EXT)) bench $(BENCH_DEPTH)
+	$(LLVM_PROFDATA) merge -output=$(PGO_DIR)/freed.profdata $(PGO_DIR)/freed-*.profraw
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) -fprofile-use=$(PGO_DIR)/freed.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date $(NATIVE_SRC) -o $(NATIVE_BIN) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(SHLIB_CFLAGS) -DMAKHOS_NO_MAIN=1 -fprofile-use=$(PGO_DIR)/freed.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin $(NATIVE_SRC) -o $(NATIVE_LIB) $(LDFLAGS) $(EXTRA_LDFLAGS)
+else
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(PIC_FLAG) -fprofile-generate=$(PGO_DIR) -c $(NATIVE_SRC) -o $(PGO_DIR)/makhos_native_pgo.o
+	$(CC) $(OPT_CFLAGS) $(PGO_DIR)/makhos_native_pgo.o -fprofile-generate=$(PGO_DIR) -o $(PGO_DIR)/makhos_native_pgo_gen$(EXT) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(call RUN_BIN,$(PGO_DIR)/makhos_native_pgo_gen$(EXT)) bench $(BENCH_DEPTH)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(PIC_FLAG) -fprofile-use=$(PGO_DIR) -fprofile-correction -Wno-missing-profile -c $(NATIVE_SRC) -o $(PGO_DIR)/makhos_native_pgo.o
+	$(CC) $(OPT_CFLAGS) $(PGO_DIR)/makhos_native_pgo.o -o $(NATIVE_BIN) $(LDFLAGS) $(EXTRA_LDFLAGS)
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) $(PROFILE_CFLAGS) $(PIC_FLAG) -DMAKHOS_NO_MAIN=1 -fprofile-use=$(PGO_DIR) -fprofile-correction -Wno-missing-profile -c $(NATIVE_SRC) -o $(PGO_DIR)/makhos_native_pgo.o
+	$(CC) $(OPT_CFLAGS) $(SHLIB_CFLAGS) $(PGO_DIR)/makhos_native_pgo.o -o $(NATIVE_LIB) $(LDFLAGS) $(EXTRA_LDFLAGS)
+endif
+	@rm -rf $(PGO_DIR)
 
 perft: $(NATIVE_BIN)
 	@mkdir -p $(BUILD_DIR)
@@ -150,9 +194,17 @@ universal:
 check-nnue:
 	$(PYTHON) -B tools/nnue2/gen_nnue_sha_header.py --check
 
+format:
+	@test -n "$(FORMAT_FILES)"
+	$(CLANG_FORMAT) -i --style=file $(FORMAT_FILES)
+
+format-check:
+	@test -n "$(FORMAT_FILES)"
+	$(CLANG_FORMAT) --dry-run --Werror --style=file $(FORMAT_FILES)
+
 test:
 	$(PYTHON) -B -m unittest discover -s tests -p "test_*.py" -v
 
 clean:
 	rm -f $(NATIVE_BIN) $(NATIVE_LIB) $(SAN_BIN) $(SAN_NNUE) $(BUILD_DIR)/perft10.txt $(BUILD_DIR)/perft8_san.txt
-	rm -rf $(BUILD_DIR)/universal
+	rm -rf $(BUILD_DIR)/universal $(PGO_DIR)

@@ -17,8 +17,10 @@ static bool export_board(const int *squares, int pieces) {
             uint8_t owner = (type & 1u) ? BLACK : RED;
             bool king = (type & 2u) != 0;
             if (!king && !valid_man_square(owner, squares[i])) valid = false;
-            if (owner == BLACK) p.black |= bit_at(squares[i]);
-            else p.red |= bit_at(squares[i]);
+            if (owner == BLACK)
+                p.black |= bit_at(squares[i]);
+            else
+                p.red |= bit_at(squares[i]);
             if (king) p.kings |= bit_at(squares[i]);
         }
         for (p.turn = RED; p.turn <= BLACK; ++p.turn) {
@@ -29,9 +31,10 @@ static bool export_board(const int *squares, int pieces) {
                     ExactValue value;
                     if (!exact_solve(&export_context, p, 0, &value)) return false;
                     if (value.distance >= 16384) return false;
-                    encoded = value.outcome == OUTCOME_DRAW ? 0 :
-                        (uint16_t)((value.outcome == OUTCOME_WIN ? 0x8000 : 0x4000)
-                                   | value.distance);
+                    encoded = value.outcome == OUTCOME_DRAW
+                                  ? 0
+                                  : (uint16_t)((value.outcome == OUTCOME_WIN ? 0x8000 : 0x4000) |
+                                               value.distance);
                 }
                 uint8_t bytes[2] = {(uint8_t)encoded, (uint8_t)(encoded >> 8)};
                 if (fwrite(bytes, 1, 2, output_file) != 2) return false;
@@ -54,22 +57,25 @@ static bool export_combinations(int *squares, int left, int limit, int pieces) {
 
 int main(int argc, char **argv) {
     int hash_power;
-    if (argc != 4 || !parse_bounded_int(argv[2], 1, 200, &export_clock)
-            || !parse_bounded_int(argv[3], 16, 28, &hash_power)) {
+    if (argc != 4 || !parse_bounded_int(argv[2], 1, 200, &export_clock) ||
+        !parse_bounded_int(argv[3], 16, 28, &hash_power)) {
         fprintf(stderr, "usage: makhos_tb3_export RAW_OUTPUT NO_PROGRESS HASH_POWER\n");
         return 1;
     }
     if (!exact_context_init(&export_context, export_clock, hash_power, 3)) return 2;
     output_file = fopen(argv[1], "wb");
-    if (!output_file) { exact_context_destroy(&export_context); return 2; }
+    if (!output_file) {
+        exact_context_destroy(&export_context);
+        return 2;
+    }
     bool ok = true;
     int squares[3];
     for (int pieces = 1; ok && pieces <= 3; ++pieces) {
         ok = export_combinations(squares, pieces, 32, pieces);
     }
     if (fclose(output_file) != 0) ok = false;
-    fprintf(stderr, "boards=%" PRIu64 " solved_states=%zu complete=%d\n",
-            exported_boards, export_context.count, (int)ok);
+    fprintf(stderr, "boards=%" PRIu64 " solved_states=%zu complete=%d\n", exported_boards,
+            export_context.count, (int)ok);
     exact_context_destroy(&export_context);
     return ok ? 0 : 3;
 }

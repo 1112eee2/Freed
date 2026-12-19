@@ -1,0 +1,5 @@
+# Bulk formatting commits excluded from `git blame`.
+# Configure locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Initial clang-format pass over non-hash-bound native C17 and C test sources
+1ceb23e8f9091f8cf00bcf3ce642f7a6834aede6

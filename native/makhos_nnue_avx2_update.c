@@ -2,31 +2,23 @@
 
 #if !MAKHOS_NNUE_EXTENDED_ISA
 
-static MAKHOS_AVX2_TARGET int update_accumulator_sums_avx2(
-    const MakhosNnueScalar *model,
-    const int16_t current[FEATURE_WIDTH],
-    const uint16_t *removed,
-    uint32_t removed_count,
-    const uint16_t *added,
-    uint32_t added_count,
-    int16_t output[FEATURE_WIDTH]
-) {
+static MAKHOS_AVX2_TARGET int
+update_accumulator_sums_avx2(const MakhosNnueScalar *model, const int16_t current[FEATURE_WIDTH],
+                             const uint16_t *removed, uint32_t removed_count, const uint16_t *added,
+                             uint32_t added_count, int16_t output[FEATURE_WIDTH]) {
     const __m256i maximum = _mm256_set1_epi32(INT16_MAX);
     const __m256i minimum = _mm256_set1_epi32(INT16_MIN);
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 8U) {
-        __m128i encoded = _mm_loadu_si128(
-            (const __m128i *)(const void *)(current + column));
+        __m128i encoded = _mm_loadu_si128((const __m128i *)(const void *)(current + column));
         __m256i sums = _mm256_cvtepi16_epi32(encoded);
         for (uint32_t index = 0U; index < removed_count; ++index) {
             __m128i weight = _mm_loadu_si128(
-                (const __m128i *)(const void *)(
-                    model->feature_weights[removed[index]] + column));
+                (const __m128i *)(const void *)(model->feature_weights[removed[index]] + column));
             sums = _mm256_sub_epi32(sums, _mm256_cvtepi16_epi32(weight));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
             __m128i weight = _mm_loadu_si128(
-                (const __m128i *)(const void *)(
-                    model->feature_weights[added[index]] + column));
+                (const __m128i *)(const void *)(model->feature_weights[added[index]] + column));
             sums = _mm256_add_epi32(sums, _mm256_cvtepi16_epi32(weight));
         }
         __m256i above = _mm256_cmpgt_epi32(sums, maximum);
@@ -35,31 +27,24 @@ static MAKHOS_AVX2_TARGET int update_accumulator_sums_avx2(
             set_error("AVX2 incremental feature update overflow");
             return 0;
         }
-        __m128i packed = _mm_packs_epi32(
-            _mm256_castsi256_si128(sums),
-            _mm256_extracti128_si256(sums, 1));
+        __m128i packed =
+            _mm_packs_epi32(_mm256_castsi256_si128(sums), _mm256_extracti128_si256(sums, 1));
         _mm_storeu_si128((__m128i *)(void *)(output + column), packed);
     }
     return 1;
 }
 
-MAKHOS_API int makhos_nnue_avx2_update(
-    const void *opaque_model,
-    void *opaque_accumulator,
-    int perspective,
-    const uint16_t *removed,
-    uint32_t removed_count,
-    const uint16_t *added,
-    uint32_t added_count
-) {
+MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_accumulator,
+                                       int perspective, const uint16_t *removed,
+                                       uint32_t removed_count, const uint16_t *added,
+                                       uint32_t added_count) {
     last_error[0] = '\0';
     if (!avx2_supported_cached()) {
         set_error("AVX2 accumulator update is unavailable on this host");
         return 0;
     }
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
-    MakhosNnueAccumulator *accumulator =
-        checked_accumulator(opaque_accumulator);
+    MakhosNnueAccumulator *accumulator = checked_accumulator(opaque_accumulator);
     int slot = perspective_slot(perspective);
     if (model == NULL || accumulator == NULL || slot < 0) return 0;
     if (!accumulator->valid || accumulator->model_instance != model->instance) {
@@ -89,14 +74,8 @@ MAKHOS_API int makhos_nnue_avx2_update(
         }
     }
     int16_t sums[FEATURE_WIDTH];
-    if (!update_accumulator_sums_avx2(
-            &model->scalar,
-            accumulator->sums[slot],
-            removed,
-            removed_count,
-            added,
-            added_count,
-            sums)) {
+    if (!update_accumulator_sums_avx2(&model->scalar, accumulator->sums[slot], removed,
+                                      removed_count, added, added_count, sums)) {
         return 0;
     }
     memcpy(accumulator->sums[slot], sums, sizeof(sums));
@@ -118,13 +97,12 @@ MAKHOS_API int makhos_nnue_avx2_update(
     }
 #if MAKHOS_NNUE_U2
 #if MAKHOS_NNUE_U3
-    accumulator->piece_count[slot] = (uint8_t)(
-        (int)accumulator->piece_count[slot]
-        + (int)u3_count_pieces(added, added_count)
-        - (int)u3_count_pieces(removed, removed_count));
+    accumulator->piece_count[slot] =
+        (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
+                  (int)u3_count_pieces(removed, removed_count));
 #else
-    accumulator->piece_count[slot] = (uint8_t)(
-        (int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
+    accumulator->piece_count[slot] =
+        (uint8_t)((int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
 #endif
 #endif
     return 1;
@@ -136,14 +114,8 @@ MAKHOS_API int makhos_nnue_avx2_update(
  * sum fits in [-INT16_MAX, +INT16_MAX], and two's-complement int16 add/sub is
  * exact modulo 2^16 regardless of intermediate ordering. */
 static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
-    const MakhosNnueScalar *model,
-    const int16_t src[FEATURE_WIDTH],
-    int16_t dst[FEATURE_WIDTH],
-    const uint16_t *removed,
-    uint32_t removed_count,
-    const uint16_t *added,
-    uint32_t added_count
-) {
+    const MakhosNnueScalar *model, const int16_t src[FEATURE_WIDTH], int16_t dst[FEATURE_WIDTH],
+    const uint16_t *removed, uint32_t removed_count, const uint16_t *added, uint32_t added_count) {
 #if MAKHOS_NNUE_U3 && ((MAKHOS_NNUE_FEATURE_WIDTH % 128) == 0)
     for (size_t base = 0U; base < FEATURE_WIDTH; base += 128U) {
         __m256i r0 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 0U));
@@ -163,7 +135,8 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             r4 = _mm256_sub_epi16(r4, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
             r5 = _mm256_sub_epi16(r5, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
             r6 = _mm256_sub_epi16(r6, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
-            r7 = _mm256_sub_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+            r7 =
+                _mm256_sub_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
             const int16_t *w = model->feature_weights[added[index]] + base;
@@ -174,7 +147,8 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             r4 = _mm256_add_epi16(r4, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
             r5 = _mm256_add_epi16(r5, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
             r6 = _mm256_add_epi16(r6, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
-            r7 = _mm256_add_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+            r7 =
+                _mm256_add_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
         }
         _mm256_storeu_si256((__m256i *)(void *)(dst + base + 0U), r0);
         _mm256_storeu_si256((__m256i *)(void *)(dst + base + 16U), r1);
@@ -187,18 +161,15 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
     }
 #else
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 16U) {
-        __m256i sums = _mm256_loadu_si256(
-            (const __m256i *)(const void *)(src + column));
+        __m256i sums = _mm256_loadu_si256((const __m256i *)(const void *)(src + column));
         for (uint32_t index = 0U; index < removed_count; ++index) {
             __m256i w = _mm256_loadu_si256(
-                (const __m256i *)(const void *)(
-                    model->feature_weights[removed[index]] + column));
+                (const __m256i *)(const void *)(model->feature_weights[removed[index]] + column));
             sums = _mm256_sub_epi16(sums, w);
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
             __m256i w = _mm256_loadu_si256(
-                (const __m256i *)(const void *)(
-                    model->feature_weights[added[index]] + column));
+                (const __m256i *)(const void *)(model->feature_weights[added[index]] + column));
             sums = _mm256_add_epi16(sums, w);
         }
         _mm256_storeu_si256((__m256i *)(void *)(dst + column), sums);
@@ -210,36 +181,22 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #else /* MAKHOS_NNUE_EXTENDED_ISA */
 
 #if MAKHOS_NNUE_BACKEND_SCALAR
-MAKHOS_API int makhos_nnue_avx2_update(
-    const void *opaque_model,
-    void *opaque_accumulator,
-    int perspective,
-    const uint16_t *removed,
-    uint32_t removed_count,
-    const uint16_t *added,
-    uint32_t added_count
-) {
-    return makhos_nnue_incremental_update(
-        opaque_model,
-        opaque_accumulator,
-        perspective,
-        removed,
-        removed_count,
-        added,
-        added_count
-    );
+MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_accumulator,
+                                       int perspective, const uint16_t *removed,
+                                       uint32_t removed_count, const uint16_t *added,
+                                       uint32_t added_count) {
+    return makhos_nnue_incremental_update(opaque_model, opaque_accumulator, perspective, removed,
+                                          removed_count, added, added_count);
 }
 #else
 #if MAKHOS_NNUE_BACKEND_SSE41
-static int update_accumulator_sums_avx2(
-    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
-    const int16_t * MAKHOS_NNUE_RESTRICT current,
-    const uint16_t * MAKHOS_NNUE_RESTRICT removed,
-    uint32_t removed_count,
-    const uint16_t * MAKHOS_NNUE_RESTRICT added,
-    uint32_t added_count,
-    int16_t * MAKHOS_NNUE_RESTRICT output
-) {
+static int update_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model,
+                                        const int16_t *MAKHOS_NNUE_RESTRICT current,
+                                        const uint16_t *MAKHOS_NNUE_RESTRICT removed,
+                                        uint32_t removed_count,
+                                        const uint16_t *MAKHOS_NNUE_RESTRICT added,
+                                        uint32_t added_count,
+                                        int16_t *MAKHOS_NNUE_RESTRICT output) {
     const __m128i maximum = _mm_set1_epi32(INT16_MAX);
     const __m128i minimum = _mm_set1_epi32(INT16_MIN);
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 8U) {
@@ -247,12 +204,14 @@ static int update_accumulator_sums_avx2(
         __m128i lo = _mm_cvtepi16_epi32(encoded);
         __m128i hi = _mm_cvtepi16_epi32(_mm_srli_si128(encoded, 8));
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            __m128i w = _mm_loadu_si128((const __m128i *)(const void *)(model->feature_weights[removed[index]] + column));
+            __m128i w = _mm_loadu_si128(
+                (const __m128i *)(const void *)(model->feature_weights[removed[index]] + column));
             lo = _mm_sub_epi32(lo, _mm_cvtepi16_epi32(w));
             hi = _mm_sub_epi32(hi, _mm_cvtepi16_epi32(_mm_srli_si128(w, 8)));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-            __m128i w = _mm_loadu_si128((const __m128i *)(const void *)(model->feature_weights[added[index]] + column));
+            __m128i w = _mm_loadu_si128(
+                (const __m128i *)(const void *)(model->feature_weights[added[index]] + column));
             lo = _mm_add_epi32(lo, _mm_cvtepi16_epi32(w));
             hi = _mm_add_epi32(hi, _mm_cvtepi16_epi32(_mm_srli_si128(w, 8)));
         }
@@ -267,31 +226,25 @@ static int update_accumulator_sums_avx2(
     return 1;
 }
 #else
-static MAKHOS_AVX2_TARGET int update_accumulator_sums_avx2(
-    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
-    const int16_t * MAKHOS_NNUE_RESTRICT current,
-    const uint16_t * MAKHOS_NNUE_RESTRICT removed,
-    uint32_t removed_count,
-    const uint16_t * MAKHOS_NNUE_RESTRICT added,
-    uint32_t added_count,
-    int16_t * MAKHOS_NNUE_RESTRICT output
-) {
+static MAKHOS_AVX2_TARGET int
+update_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model,
+                             const int16_t *MAKHOS_NNUE_RESTRICT current,
+                             const uint16_t *MAKHOS_NNUE_RESTRICT removed, uint32_t removed_count,
+                             const uint16_t *MAKHOS_NNUE_RESTRICT added, uint32_t added_count,
+                             int16_t *MAKHOS_NNUE_RESTRICT output) {
     const __m256i maximum = _mm256_set1_epi32(INT16_MAX);
     const __m256i minimum = _mm256_set1_epi32(INT16_MIN);
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 8U) {
-        __m128i encoded = _mm_loadu_si128(
-            (const __m128i *)(const void *)(current + column));
+        __m128i encoded = _mm_loadu_si128((const __m128i *)(const void *)(current + column));
         __m256i sums = _mm256_cvtepi16_epi32(encoded);
         for (uint32_t index = 0U; index < removed_count; ++index) {
             __m128i weight = _mm_loadu_si128(
-                (const __m128i *)(const void *)(
-                    model->feature_weights[removed[index]] + column));
+                (const __m128i *)(const void *)(model->feature_weights[removed[index]] + column));
             sums = _mm256_sub_epi32(sums, _mm256_cvtepi16_epi32(weight));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
             __m128i weight = _mm_loadu_si128(
-                (const __m128i *)(const void *)(
-                    model->feature_weights[added[index]] + column));
+                (const __m128i *)(const void *)(model->feature_weights[added[index]] + column));
             sums = _mm256_add_epi32(sums, _mm256_cvtepi16_epi32(weight));
         }
         __m256i above = _mm256_cmpgt_epi32(sums, maximum);
@@ -300,32 +253,25 @@ static MAKHOS_AVX2_TARGET int update_accumulator_sums_avx2(
             set_error("AVX2 incremental feature update overflow");
             return 0;
         }
-        __m128i packed = _mm_packs_epi32(
-            _mm256_castsi256_si128(sums),
-            _mm256_extracti128_si256(sums, 1));
+        __m128i packed =
+            _mm_packs_epi32(_mm256_castsi256_si128(sums), _mm256_extracti128_si256(sums, 1));
         _mm_storeu_si128((__m128i *)(void *)(output + column), packed);
     }
     return 1;
 }
 #endif
 
-MAKHOS_API int makhos_nnue_avx2_update(
-    const void *opaque_model,
-    void *opaque_accumulator,
-    int perspective,
-    const uint16_t *removed,
-    uint32_t removed_count,
-    const uint16_t *added,
-    uint32_t added_count
-) {
+MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_accumulator,
+                                       int perspective, const uint16_t *removed,
+                                       uint32_t removed_count, const uint16_t *added,
+                                       uint32_t added_count) {
     last_error[0] = '\0';
     if (!native_nnue_isa_host_supported()) {
         set_error("NNUE compiled ISA accumulator update is unavailable on this host");
         return 0;
     }
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
-    MakhosNnueAccumulator *accumulator =
-        checked_accumulator(opaque_accumulator);
+    MakhosNnueAccumulator *accumulator = checked_accumulator(opaque_accumulator);
     int slot = perspective_slot(perspective);
     if (model == NULL || accumulator == NULL || slot < 0) return 0;
     if (!accumulator->valid || accumulator->model_instance != model->instance) {
@@ -355,14 +301,8 @@ MAKHOS_API int makhos_nnue_avx2_update(
         }
     }
     int16_t sums[FEATURE_WIDTH];
-    if (!update_accumulator_sums_avx2(
-            &model->scalar,
-            accumulator->sums[slot],
-            removed,
-            removed_count,
-            added,
-            added_count,
-            sums)) {
+    if (!update_accumulator_sums_avx2(&model->scalar, accumulator->sums[slot], removed,
+                                      removed_count, added, added_count, sums)) {
         return 0;
     }
     memcpy(accumulator->sums[slot], sums, sizeof(sums));
@@ -384,13 +324,12 @@ MAKHOS_API int makhos_nnue_avx2_update(
     }
 #if MAKHOS_NNUE_U2
 #if MAKHOS_NNUE_U3
-    accumulator->piece_count[slot] = (uint8_t)(
-        (int)accumulator->piece_count[slot]
-        + (int)u3_count_pieces(added, added_count)
-        - (int)u3_count_pieces(removed, removed_count));
+    accumulator->piece_count[slot] =
+        (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
+                  (int)u3_count_pieces(removed, removed_count));
 #else
-    accumulator->piece_count[slot] = (uint8_t)(
-        (int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
+    accumulator->piece_count[slot] =
+        (uint8_t)((int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
 #endif
 #endif
     return 1;
@@ -399,24 +338,19 @@ MAKHOS_API int makhos_nnue_avx2_update(
 
 #if MAKHOS_NNUE_FAST_AVX2
 static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
-    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
-    const int16_t * MAKHOS_NNUE_RESTRICT src,
-    int16_t * MAKHOS_NNUE_RESTRICT dst,
-    const uint16_t * MAKHOS_NNUE_RESTRICT removed,
-    uint32_t removed_count,
-    const uint16_t * MAKHOS_NNUE_RESTRICT added,
-    uint32_t added_count
-) {
+    const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model, const int16_t *MAKHOS_NNUE_RESTRICT src,
+    int16_t *MAKHOS_NNUE_RESTRICT dst, const uint16_t *MAKHOS_NNUE_RESTRICT removed,
+    uint32_t removed_count, const uint16_t *MAKHOS_NNUE_RESTRICT added, uint32_t added_count) {
 #if MAKHOS_NNUE_BACKEND_SCALAR
     memcpy(dst, src, sizeof(int16_t) * FEATURE_WIDTH);
     for (uint32_t index = 0U; index < removed_count; ++index) {
-        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]];
+        const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]];
         for (size_t column = 0U; column < FEATURE_WIDTH; ++column) {
             dst[column] = (int16_t)((uint16_t)dst[column] - (uint16_t)w[column]);
         }
     }
     for (uint32_t index = 0U; index < added_count; ++index) {
-        const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]];
+        const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]];
         for (size_t column = 0U; column < FEATURE_WIDTH; ++column) {
             dst[column] = (int16_t)((uint16_t)dst[column] + (uint16_t)w[column]);
         }
@@ -424,16 +358,16 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #elif MAKHOS_NNUE_BACKEND_SSE41
 #if (MAKHOS_NNUE_FEATURE_WIDTH % 128) == 0
     for (size_t base = 0U; base < FEATURE_WIDTH; base += 128U) {
-        __m128i r0  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 0U));
-        __m128i r1  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 8U));
-        __m128i r2  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 16U));
-        __m128i r3  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 24U));
-        __m128i r4  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 32U));
-        __m128i r5  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 40U));
-        __m128i r6  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 48U));
-        __m128i r7  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 56U));
-        __m128i r8  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 64U));
-        __m128i r9  = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 72U));
+        __m128i r0 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 0U));
+        __m128i r1 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 8U));
+        __m128i r2 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 16U));
+        __m128i r3 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 24U));
+        __m128i r4 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 32U));
+        __m128i r5 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 40U));
+        __m128i r6 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 48U));
+        __m128i r7 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 56U));
+        __m128i r8 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 64U));
+        __m128i r9 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 72U));
         __m128i r10 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 80U));
         __m128i r11 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 88U));
         __m128i r12 = _mm_loadu_si128((const __m128i *)(const void *)(src + base + 96U));
@@ -444,17 +378,17 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
-            r0  = _mm_sub_epi16(r0,  _mm_loadu_si128((const __m128i *)(const void *)(w + 0U)));
-            r1  = _mm_sub_epi16(r1,  _mm_loadu_si128((const __m128i *)(const void *)(w + 8U)));
-            r2  = _mm_sub_epi16(r2,  _mm_loadu_si128((const __m128i *)(const void *)(w + 16U)));
-            r3  = _mm_sub_epi16(r3,  _mm_loadu_si128((const __m128i *)(const void *)(w + 24U)));
-            r4  = _mm_sub_epi16(r4,  _mm_loadu_si128((const __m128i *)(const void *)(w + 32U)));
-            r5  = _mm_sub_epi16(r5,  _mm_loadu_si128((const __m128i *)(const void *)(w + 40U)));
-            r6  = _mm_sub_epi16(r6,  _mm_loadu_si128((const __m128i *)(const void *)(w + 48U)));
-            r7  = _mm_sub_epi16(r7,  _mm_loadu_si128((const __m128i *)(const void *)(w + 56U)));
-            r8  = _mm_sub_epi16(r8,  _mm_loadu_si128((const __m128i *)(const void *)(w + 64U)));
-            r9  = _mm_sub_epi16(r9,  _mm_loadu_si128((const __m128i *)(const void *)(w + 72U)));
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
+            r0 = _mm_sub_epi16(r0, _mm_loadu_si128((const __m128i *)(const void *)(w + 0U)));
+            r1 = _mm_sub_epi16(r1, _mm_loadu_si128((const __m128i *)(const void *)(w + 8U)));
+            r2 = _mm_sub_epi16(r2, _mm_loadu_si128((const __m128i *)(const void *)(w + 16U)));
+            r3 = _mm_sub_epi16(r3, _mm_loadu_si128((const __m128i *)(const void *)(w + 24U)));
+            r4 = _mm_sub_epi16(r4, _mm_loadu_si128((const __m128i *)(const void *)(w + 32U)));
+            r5 = _mm_sub_epi16(r5, _mm_loadu_si128((const __m128i *)(const void *)(w + 40U)));
+            r6 = _mm_sub_epi16(r6, _mm_loadu_si128((const __m128i *)(const void *)(w + 48U)));
+            r7 = _mm_sub_epi16(r7, _mm_loadu_si128((const __m128i *)(const void *)(w + 56U)));
+            r8 = _mm_sub_epi16(r8, _mm_loadu_si128((const __m128i *)(const void *)(w + 64U)));
+            r9 = _mm_sub_epi16(r9, _mm_loadu_si128((const __m128i *)(const void *)(w + 72U)));
             r10 = _mm_sub_epi16(r10, _mm_loadu_si128((const __m128i *)(const void *)(w + 80U)));
             r11 = _mm_sub_epi16(r11, _mm_loadu_si128((const __m128i *)(const void *)(w + 88U)));
             r12 = _mm_sub_epi16(r12, _mm_loadu_si128((const __m128i *)(const void *)(w + 96U)));
@@ -466,17 +400,17 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < added_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
-            r0  = _mm_add_epi16(r0,  _mm_loadu_si128((const __m128i *)(const void *)(w + 0U)));
-            r1  = _mm_add_epi16(r1,  _mm_loadu_si128((const __m128i *)(const void *)(w + 8U)));
-            r2  = _mm_add_epi16(r2,  _mm_loadu_si128((const __m128i *)(const void *)(w + 16U)));
-            r3  = _mm_add_epi16(r3,  _mm_loadu_si128((const __m128i *)(const void *)(w + 24U)));
-            r4  = _mm_add_epi16(r4,  _mm_loadu_si128((const __m128i *)(const void *)(w + 32U)));
-            r5  = _mm_add_epi16(r5,  _mm_loadu_si128((const __m128i *)(const void *)(w + 40U)));
-            r6  = _mm_add_epi16(r6,  _mm_loadu_si128((const __m128i *)(const void *)(w + 48U)));
-            r7  = _mm_add_epi16(r7,  _mm_loadu_si128((const __m128i *)(const void *)(w + 56U)));
-            r8  = _mm_add_epi16(r8,  _mm_loadu_si128((const __m128i *)(const void *)(w + 64U)));
-            r9  = _mm_add_epi16(r9,  _mm_loadu_si128((const __m128i *)(const void *)(w + 72U)));
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
+            r0 = _mm_add_epi16(r0, _mm_loadu_si128((const __m128i *)(const void *)(w + 0U)));
+            r1 = _mm_add_epi16(r1, _mm_loadu_si128((const __m128i *)(const void *)(w + 8U)));
+            r2 = _mm_add_epi16(r2, _mm_loadu_si128((const __m128i *)(const void *)(w + 16U)));
+            r3 = _mm_add_epi16(r3, _mm_loadu_si128((const __m128i *)(const void *)(w + 24U)));
+            r4 = _mm_add_epi16(r4, _mm_loadu_si128((const __m128i *)(const void *)(w + 32U)));
+            r5 = _mm_add_epi16(r5, _mm_loadu_si128((const __m128i *)(const void *)(w + 40U)));
+            r6 = _mm_add_epi16(r6, _mm_loadu_si128((const __m128i *)(const void *)(w + 48U)));
+            r7 = _mm_add_epi16(r7, _mm_loadu_si128((const __m128i *)(const void *)(w + 56U)));
+            r8 = _mm_add_epi16(r8, _mm_loadu_si128((const __m128i *)(const void *)(w + 64U)));
+            r9 = _mm_add_epi16(r9, _mm_loadu_si128((const __m128i *)(const void *)(w + 72U)));
             r10 = _mm_add_epi16(r10, _mm_loadu_si128((const __m128i *)(const void *)(w + 80U)));
             r11 = _mm_add_epi16(r11, _mm_loadu_si128((const __m128i *)(const void *)(w + 88U)));
             r12 = _mm_add_epi16(r12, _mm_loadu_si128((const __m128i *)(const void *)(w + 96U)));
@@ -484,19 +418,19 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             r14 = _mm_add_epi16(r14, _mm_loadu_si128((const __m128i *)(const void *)(w + 112U)));
             r15 = _mm_add_epi16(r15, _mm_loadu_si128((const __m128i *)(const void *)(w + 120U)));
         }
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 0U),   r0);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 8U),   r1);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 16U),  r2);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 24U),  r3);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 32U),  r4);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 40U),  r5);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 48U),  r6);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 56U),  r7);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 64U),  r8);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 72U),  r9);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 80U),  r10);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 88U),  r11);
-        _mm_storeu_si128((__m128i *)(void *)(dst + base + 96U),  r12);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 0U), r0);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 8U), r1);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 16U), r2);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 24U), r3);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 32U), r4);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 40U), r5);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 48U), r6);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 56U), r7);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 64U), r8);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 72U), r9);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 80U), r10);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 88U), r11);
+        _mm_storeu_si128((__m128i *)(void *)(dst + base + 96U), r12);
         _mm_storeu_si128((__m128i *)(void *)(dst + base + 104U), r13);
         _mm_storeu_si128((__m128i *)(void *)(dst + base + 112U), r14);
         _mm_storeu_si128((__m128i *)(void *)(dst + base + 120U), r15);
@@ -505,10 +439,16 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 8U) {
         __m128i sums = _mm_loadu_si128((const __m128i *)(const void *)(src + column));
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            sums = _mm_sub_epi16(sums, _mm_loadu_si128((const __m128i *)(const void *)(model->feature_weights[removed[index]] + column)));
+            sums = _mm_sub_epi16(
+                sums, _mm_loadu_si128(
+                          (const __m128i *)(const void *)(model->feature_weights[removed[index]] +
+                                                          column)));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-            sums = _mm_add_epi16(sums, _mm_loadu_si128((const __m128i *)(const void *)(model->feature_weights[added[index]] + column)));
+            sums = _mm_add_epi16(
+                sums,
+                _mm_loadu_si128((
+                    const __m128i *)(const void *)(model->feature_weights[added[index]] + column)));
         }
         _mm_storeu_si128((__m128i *)(void *)(dst + column), sums);
     }
@@ -528,7 +468,7 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
             r0 = _mm512_sub_epi16(r0, _mm512_loadu_si512((const void *)(w + 0U)));
             r1 = _mm512_sub_epi16(r1, _mm512_loadu_si512((const void *)(w + 32U)));
             r2 = _mm512_sub_epi16(r2, _mm512_loadu_si512((const void *)(w + 64U)));
@@ -542,7 +482,7 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < added_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
             r0 = _mm512_add_epi16(r0, _mm512_loadu_si512((const void *)(w + 0U)));
             r1 = _mm512_add_epi16(r1, _mm512_loadu_si512((const void *)(w + 32U)));
             r2 = _mm512_add_epi16(r2, _mm512_loadu_si512((const void *)(w + 64U)));
@@ -552,10 +492,10 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             r6 = _mm512_add_epi16(r6, _mm512_loadu_si512((const void *)(w + 192U)));
             r7 = _mm512_add_epi16(r7, _mm512_loadu_si512((const void *)(w + 224U)));
         }
-        _mm512_storeu_si512((void *)(dst + base + 0U),   r0);
-        _mm512_storeu_si512((void *)(dst + base + 32U),  r1);
-        _mm512_storeu_si512((void *)(dst + base + 64U),  r2);
-        _mm512_storeu_si512((void *)(dst + base + 96U),  r3);
+        _mm512_storeu_si512((void *)(dst + base + 0U), r0);
+        _mm512_storeu_si512((void *)(dst + base + 32U), r1);
+        _mm512_storeu_si512((void *)(dst + base + 64U), r2);
+        _mm512_storeu_si512((void *)(dst + base + 96U), r3);
         _mm512_storeu_si512((void *)(dst + base + 128U), r4);
         _mm512_storeu_si512((void *)(dst + base + 160U), r5);
         _mm512_storeu_si512((void *)(dst + base + 192U), r6);
@@ -571,7 +511,7 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
             r0 = _mm512_sub_epi16(r0, _mm512_loadu_si512((const void *)(w + 0U)));
             r1 = _mm512_sub_epi16(r1, _mm512_loadu_si512((const void *)(w + 32U)));
             r2 = _mm512_sub_epi16(r2, _mm512_loadu_si512((const void *)(w + 64U)));
@@ -581,13 +521,13 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < added_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
             r0 = _mm512_add_epi16(r0, _mm512_loadu_si512((const void *)(w + 0U)));
             r1 = _mm512_add_epi16(r1, _mm512_loadu_si512((const void *)(w + 32U)));
             r2 = _mm512_add_epi16(r2, _mm512_loadu_si512((const void *)(w + 64U)));
             r3 = _mm512_add_epi16(r3, _mm512_loadu_si512((const void *)(w + 96U)));
         }
-        _mm512_storeu_si512((void *)(dst + base + 0U),  r0);
+        _mm512_storeu_si512((void *)(dst + base + 0U), r0);
         _mm512_storeu_si512((void *)(dst + base + 32U), r1);
         _mm512_storeu_si512((void *)(dst + base + 64U), r2);
         _mm512_storeu_si512((void *)(dst + base + 96U), r3);
@@ -596,10 +536,14 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 32U) {
         __m512i sums = _mm512_loadu_si512((const void *)(src + column));
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            sums = _mm512_sub_epi16(sums, _mm512_loadu_si512((const void *)(model->feature_weights[removed[index]] + column)));
+            sums = _mm512_sub_epi16(
+                sums, _mm512_loadu_si512(
+                          (const void *)(model->feature_weights[removed[index]] + column)));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-            sums = _mm512_add_epi16(sums, _mm512_loadu_si512((const void *)(model->feature_weights[added[index]] + column)));
+            sums = _mm512_add_epi16(
+                sums,
+                _mm512_loadu_si512((const void *)(model->feature_weights[added[index]] + column)));
         }
         _mm512_storeu_si512((void *)(dst + column), sums);
     }
@@ -607,16 +551,16 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #else /* AVX2 / AVXVNNI: register-resident 16-YMM (256-col) or 8-YMM (128-col) update */
 #if (MAKHOS_NNUE_FEATURE_WIDTH % 256) == 0
     for (size_t base = 0U; base < FEATURE_WIDTH; base += 256U) {
-        __m256i r0  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 0U));
-        __m256i r1  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 16U));
-        __m256i r2  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 32U));
-        __m256i r3  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 48U));
-        __m256i r4  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 64U));
-        __m256i r5  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 80U));
-        __m256i r6  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 96U));
-        __m256i r7  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 112U));
-        __m256i r8  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 128U));
-        __m256i r9  = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 144U));
+        __m256i r0 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 0U));
+        __m256i r1 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 16U));
+        __m256i r2 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 32U));
+        __m256i r3 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 48U));
+        __m256i r4 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 64U));
+        __m256i r5 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 80U));
+        __m256i r6 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 96U));
+        __m256i r7 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 112U));
+        __m256i r8 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 128U));
+        __m256i r9 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 144U));
         __m256i r10 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 160U));
         __m256i r11 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 176U));
         __m256i r12 = _mm256_loadu_si256((const __m256i *)(const void *)(src + base + 192U));
@@ -627,53 +571,71 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
-            r0  = _mm256_sub_epi16(r0,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
-            r1  = _mm256_sub_epi16(r1,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
-            r2  = _mm256_sub_epi16(r2,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
-            r3  = _mm256_sub_epi16(r3,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 48U)));
-            r4  = _mm256_sub_epi16(r4,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
-            r5  = _mm256_sub_epi16(r5,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
-            r6  = _mm256_sub_epi16(r6,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
-            r7  = _mm256_sub_epi16(r7,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
-            r8  = _mm256_sub_epi16(r8,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 128U)));
-            r9  = _mm256_sub_epi16(r9,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 144U)));
-            r10 = _mm256_sub_epi16(r10, _mm256_loadu_si256((const __m256i *)(const void *)(w + 160U)));
-            r11 = _mm256_sub_epi16(r11, _mm256_loadu_si256((const __m256i *)(const void *)(w + 176U)));
-            r12 = _mm256_sub_epi16(r12, _mm256_loadu_si256((const __m256i *)(const void *)(w + 192U)));
-            r13 = _mm256_sub_epi16(r13, _mm256_loadu_si256((const __m256i *)(const void *)(w + 208U)));
-            r14 = _mm256_sub_epi16(r14, _mm256_loadu_si256((const __m256i *)(const void *)(w + 224U)));
-            r15 = _mm256_sub_epi16(r15, _mm256_loadu_si256((const __m256i *)(const void *)(w + 240U)));
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
+            r0 = _mm256_sub_epi16(r0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
+            r1 = _mm256_sub_epi16(r1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
+            r2 = _mm256_sub_epi16(r2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
+            r3 = _mm256_sub_epi16(r3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 48U)));
+            r4 = _mm256_sub_epi16(r4, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
+            r5 = _mm256_sub_epi16(r5, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
+            r6 = _mm256_sub_epi16(r6, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
+            r7 =
+                _mm256_sub_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+            r8 =
+                _mm256_sub_epi16(r8, _mm256_loadu_si256((const __m256i *)(const void *)(w + 128U)));
+            r9 =
+                _mm256_sub_epi16(r9, _mm256_loadu_si256((const __m256i *)(const void *)(w + 144U)));
+            r10 = _mm256_sub_epi16(r10,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 160U)));
+            r11 = _mm256_sub_epi16(r11,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 176U)));
+            r12 = _mm256_sub_epi16(r12,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 192U)));
+            r13 = _mm256_sub_epi16(r13,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 208U)));
+            r14 = _mm256_sub_epi16(r14,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 224U)));
+            r15 = _mm256_sub_epi16(r15,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 240U)));
         }
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < added_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
-            r0  = _mm256_add_epi16(r0,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
-            r1  = _mm256_add_epi16(r1,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
-            r2  = _mm256_add_epi16(r2,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
-            r3  = _mm256_add_epi16(r3,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 48U)));
-            r4  = _mm256_add_epi16(r4,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
-            r5  = _mm256_add_epi16(r5,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
-            r6  = _mm256_add_epi16(r6,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
-            r7  = _mm256_add_epi16(r7,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
-            r8  = _mm256_add_epi16(r8,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 128U)));
-            r9  = _mm256_add_epi16(r9,  _mm256_loadu_si256((const __m256i *)(const void *)(w + 144U)));
-            r10 = _mm256_add_epi16(r10, _mm256_loadu_si256((const __m256i *)(const void *)(w + 160U)));
-            r11 = _mm256_add_epi16(r11, _mm256_loadu_si256((const __m256i *)(const void *)(w + 176U)));
-            r12 = _mm256_add_epi16(r12, _mm256_loadu_si256((const __m256i *)(const void *)(w + 192U)));
-            r13 = _mm256_add_epi16(r13, _mm256_loadu_si256((const __m256i *)(const void *)(w + 208U)));
-            r14 = _mm256_add_epi16(r14, _mm256_loadu_si256((const __m256i *)(const void *)(w + 224U)));
-            r15 = _mm256_add_epi16(r15, _mm256_loadu_si256((const __m256i *)(const void *)(w + 240U)));
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
+            r0 = _mm256_add_epi16(r0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
+            r1 = _mm256_add_epi16(r1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
+            r2 = _mm256_add_epi16(r2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
+            r3 = _mm256_add_epi16(r3, _mm256_loadu_si256((const __m256i *)(const void *)(w + 48U)));
+            r4 = _mm256_add_epi16(r4, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
+            r5 = _mm256_add_epi16(r5, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
+            r6 = _mm256_add_epi16(r6, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
+            r7 =
+                _mm256_add_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+            r8 =
+                _mm256_add_epi16(r8, _mm256_loadu_si256((const __m256i *)(const void *)(w + 128U)));
+            r9 =
+                _mm256_add_epi16(r9, _mm256_loadu_si256((const __m256i *)(const void *)(w + 144U)));
+            r10 = _mm256_add_epi16(r10,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 160U)));
+            r11 = _mm256_add_epi16(r11,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 176U)));
+            r12 = _mm256_add_epi16(r12,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 192U)));
+            r13 = _mm256_add_epi16(r13,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 208U)));
+            r14 = _mm256_add_epi16(r14,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 224U)));
+            r15 = _mm256_add_epi16(r15,
+                                   _mm256_loadu_si256((const __m256i *)(const void *)(w + 240U)));
         }
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 0U),   r0);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 16U),  r1);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 32U),  r2);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 48U),  r3);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 64U),  r4);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 80U),  r5);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 96U),  r6);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 0U), r0);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 16U), r1);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 32U), r2);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 48U), r3);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 64U), r4);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 80U), r5);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 96U), r6);
         _mm256_storeu_si256((__m256i *)(void *)(dst + base + 112U), r7);
         _mm256_storeu_si256((__m256i *)(void *)(dst + base + 128U), r8);
         _mm256_storeu_si256((__m256i *)(void *)(dst + base + 144U), r9);
@@ -698,7 +660,7 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
             r0 = _mm256_sub_epi16(r0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
             r1 = _mm256_sub_epi16(r1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
             r2 = _mm256_sub_epi16(r2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
@@ -706,13 +668,14 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             r4 = _mm256_sub_epi16(r4, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
             r5 = _mm256_sub_epi16(r5, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
             r6 = _mm256_sub_epi16(r6, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
-            r7 = _mm256_sub_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+            r7 =
+                _mm256_sub_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
         }
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
         for (uint32_t index = 0U; index < added_count; ++index) {
-            const int16_t * MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
+            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
             r0 = _mm256_add_epi16(r0, _mm256_loadu_si256((const __m256i *)(const void *)(w + 0U)));
             r1 = _mm256_add_epi16(r1, _mm256_loadu_si256((const __m256i *)(const void *)(w + 16U)));
             r2 = _mm256_add_epi16(r2, _mm256_loadu_si256((const __m256i *)(const void *)(w + 32U)));
@@ -720,25 +683,32 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             r4 = _mm256_add_epi16(r4, _mm256_loadu_si256((const __m256i *)(const void *)(w + 64U)));
             r5 = _mm256_add_epi16(r5, _mm256_loadu_si256((const __m256i *)(const void *)(w + 80U)));
             r6 = _mm256_add_epi16(r6, _mm256_loadu_si256((const __m256i *)(const void *)(w + 96U)));
-            r7 = _mm256_add_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
+            r7 =
+                _mm256_add_epi16(r7, _mm256_loadu_si256((const __m256i *)(const void *)(w + 112U)));
         }
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 0U),   r0);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 16U),  r1);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 32U),  r2);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 48U),  r3);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 64U),  r4);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 80U),  r5);
-        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 96U),  r6);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 0U), r0);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 16U), r1);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 32U), r2);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 48U), r3);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 64U), r4);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 80U), r5);
+        _mm256_storeu_si256((__m256i *)(void *)(dst + base + 96U), r6);
         _mm256_storeu_si256((__m256i *)(void *)(dst + base + 112U), r7);
     }
 #else
     for (size_t column = 0U; column < FEATURE_WIDTH; column += 16U) {
         __m256i sums = _mm256_loadu_si256((const __m256i *)(const void *)(src + column));
         for (uint32_t index = 0U; index < removed_count; ++index) {
-            sums = _mm256_sub_epi16(sums, _mm256_loadu_si256((const __m256i *)(const void *)(model->feature_weights[removed[index]] + column)));
+            sums = _mm256_sub_epi16(
+                sums, _mm256_loadu_si256(
+                          (const __m256i *)(const void *)(model->feature_weights[removed[index]] +
+                                                          column)));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-            sums = _mm256_add_epi16(sums, _mm256_loadu_si256((const __m256i *)(const void *)(model->feature_weights[added[index]] + column)));
+            sums = _mm256_add_epi16(
+                sums,
+                _mm256_loadu_si256((
+                    const __m256i *)(const void *)(model->feature_weights[added[index]] + column)));
         }
         _mm256_storeu_si256((__m256i *)(void *)(dst + column), sums);
     }
@@ -749,22 +719,14 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
 #if MAKHOS_SPEEDPACK_V3 && MAKHOS_NNUE_U2
 #define MAKHOS_HAS_NNUE_DUAL_UPDATE 1
 static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
-    const MakhosNnueScalar * MAKHOS_NNUE_RESTRICT model,
-    const int16_t * MAKHOS_NNUE_RESTRICT src_r,
-    int16_t * MAKHOS_NNUE_RESTRICT dst_r,
-    const int16_t * MAKHOS_NNUE_RESTRICT src_b,
-    int16_t * MAKHOS_NNUE_RESTRICT dst_b,
-    const uint16_t * MAKHOS_NNUE_RESTRICT rem_r,
-    const uint16_t * MAKHOS_NNUE_RESTRICT rem_b,
-    uint32_t rc,
-    const uint16_t * MAKHOS_NNUE_RESTRICT add_r,
-    const uint16_t * MAKHOS_NNUE_RESTRICT add_b,
-    uint32_t ac,
-    const int32_t * MAKHOS_NNUE_RESTRICT psqt_src_r,
-    int32_t * MAKHOS_NNUE_RESTRICT psqt_dst_r,
-    const int32_t * MAKHOS_NNUE_RESTRICT psqt_src_b,
-    int32_t * MAKHOS_NNUE_RESTRICT psqt_dst_b
-) {
+    const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model, const int16_t *MAKHOS_NNUE_RESTRICT src_r,
+    int16_t *MAKHOS_NNUE_RESTRICT dst_r, const int16_t *MAKHOS_NNUE_RESTRICT src_b,
+    int16_t *MAKHOS_NNUE_RESTRICT dst_b, const uint16_t *MAKHOS_NNUE_RESTRICT rem_r,
+    const uint16_t *MAKHOS_NNUE_RESTRICT rem_b, uint32_t rc,
+    const uint16_t *MAKHOS_NNUE_RESTRICT add_r, const uint16_t *MAKHOS_NNUE_RESTRICT add_b,
+    uint32_t ac, const int32_t *MAKHOS_NNUE_RESTRICT psqt_src_r,
+    int32_t *MAKHOS_NNUE_RESTRICT psqt_dst_r, const int32_t *MAKHOS_NNUE_RESTRICT psqt_src_b,
+    int32_t *MAKHOS_NNUE_RESTRICT psqt_dst_b) {
     if (rc == 0U && ac == 0U) {
         memcpy(dst_r, src_r, sizeof(int16_t) * FEATURE_WIDTH);
         memcpy(dst_b, src_b, sizeof(int16_t) * FEATURE_WIDTH);
@@ -781,15 +743,19 @@ static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
 #pragma clang loop unroll(disable)
 #endif
     for (uint32_t i = 0U; i < rc; ++i) {
-        pr = _mm_sub_epi32(pr, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[rem_r[i]]));
-        pb = _mm_sub_epi32(pb, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[rem_b[i]]));
+        pr = _mm_sub_epi32(
+            pr, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[rem_r[i]]));
+        pb = _mm_sub_epi32(
+            pb, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[rem_b[i]]));
     }
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
     for (uint32_t i = 0U; i < ac; ++i) {
-        pr = _mm_add_epi32(pr, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[add_r[i]]));
-        pb = _mm_add_epi32(pb, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[add_b[i]]));
+        pr = _mm_add_epi32(
+            pr, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[add_r[i]]));
+        pb = _mm_add_epi32(
+            pb, _mm_loadl_epi64((const __m128i *)(const void *)model->psqt_weights[add_b[i]]));
     }
     _mm_storel_epi64((__m128i *)(void *)psqt_dst_r, pr);
     _mm_storel_epi64((__m128i *)(void *)psqt_dst_b, pb);

@@ -78,8 +78,7 @@ typedef struct {
 _Static_assert(sizeof(MakhosTBCInfo) == 88, "clockless info ABI");
 
 static uint32_t tbc_u32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-        ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static uint64_t tbc_u64(const uint8_t *p) {
@@ -97,9 +96,7 @@ static int tbc_allowed(uint32_t type, uint32_t square) {
 }
 
 #if MAKHOS_SPEEDPACK_V3
-static uint64_t tbc_completion(
-    const MakhosTBCSet *set, uint32_t square, const uint8_t c[4]
-) {
+static uint64_t tbc_completion(const MakhosTBCSet *set, uint32_t square, const uint8_t c[4]) {
     (void)square;
     uint8_t id = set->state_id[tbc_count_key(c)];
     return id < TBC_DENSE_STATES ? (uint64_t)set->root_boards[id] : UINT64_C(0);
@@ -111,24 +108,22 @@ static int tbc_prepare_completions(MakhosTBCSet *set) {
     uint8_t tuple_counts[TBC_DENSE_STATES][4];
     uint32_t count = 0u;
     for (uint8_t bm = 0; bm <= 6; bm++)
-    for (uint8_t bk = 0; bk <= 6 - bm; bk++)
-    for (uint8_t rm = 0; rm <= 6 - bm - bk; rm++)
-    for (uint8_t rk = 0; rk <= 6 - bm - bk - rm; rk++) {
-        uint8_t c[4] = {bm, bk, rm, rk};
-        tuple_counts[count][0] = bm;
-        tuple_counts[count][1] = bk;
-        tuple_counts[count][2] = rm;
-        tuple_counts[count][3] = rk;
-        set->state_id[tbc_count_key(c)] = (uint8_t)count;
-        count++;
-    }
+        for (uint8_t bk = 0; bk <= 6 - bm; bk++)
+            for (uint8_t rm = 0; rm <= 6 - bm - bk; rm++)
+                for (uint8_t rk = 0; rk <= 6 - bm - bk - rm; rk++) {
+                    uint8_t c[4] = {bm, bk, rm, rk};
+                    tuple_counts[count][0] = bm;
+                    tuple_counts[count][1] = bk;
+                    tuple_counts[count][2] = rm;
+                    tuple_counts[count][3] = rk;
+                    set->state_id[tbc_count_key(c)] = (uint8_t)count;
+                    count++;
+                }
     for (uint32_t id = 0; id < count; id++) {
         for (uint32_t type = 0; type < 4; type++) {
             if (tuple_counts[id][type] != 0u) {
-                uint8_t c[4] = {
-                    tuple_counts[id][0], tuple_counts[id][1],
-                    tuple_counts[id][2], tuple_counts[id][3]
-                };
+                uint8_t c[4] = {tuple_counts[id][0], tuple_counts[id][1], tuple_counts[id][2],
+                                tuple_counts[id][3]};
                 c[type]--;
                 set->state_dec[id][type] = set->state_id[tbc_count_key(c)];
             }
@@ -161,9 +156,7 @@ static int tbc_prepare_completions(MakhosTBCSet *set) {
     return MK_EG_OK;
 }
 #else
-static uint64_t tbc_completion(
-    const MakhosTBCSet *set, uint32_t square, const uint8_t c[4]
-) {
+static uint64_t tbc_completion(const MakhosTBCSet *set, uint32_t square, const uint8_t c[4]) {
     return set->completions[square * TBC_COUNT_KEYS + tbc_count_key(c)];
 }
 
@@ -173,20 +166,21 @@ static int tbc_prepare_completions(MakhosTBCSet *set) {
     set->completions[32u * TBC_COUNT_KEYS] = 1;
     for (int square = 31; square >= 0; square--) {
         for (uint8_t bm = 0; bm <= 6; bm++)
-        for (uint8_t bk = 0; bk <= 6 - bm; bk++)
-        for (uint8_t rm = 0; rm <= 6 - bm - bk; rm++)
-        for (uint8_t rk = 0; rk <= 6 - bm - bk - rm; rk++) {
-            uint8_t c[4] = {bm, bk, rm, rk};
-            uint64_t value = tbc_completion(set, (uint32_t)square + 1, c);
-            for (uint32_t type = 0; type < 4; type++) {
-                if (c[type] && tbc_allowed(type, (uint32_t)square)) {
-                    c[type]--;
-                    value += tbc_completion(set, (uint32_t)square + 1, c);
-                    c[type]++;
-                }
-            }
-            set->completions[(uint32_t)square * TBC_COUNT_KEYS + tbc_count_key(c)] = value;
-        }
+            for (uint8_t bk = 0; bk <= 6 - bm; bk++)
+                for (uint8_t rm = 0; rm <= 6 - bm - bk; rm++)
+                    for (uint8_t rk = 0; rk <= 6 - bm - bk - rm; rk++) {
+                        uint8_t c[4] = {bm, bk, rm, rk};
+                        uint64_t value = tbc_completion(set, (uint32_t)square + 1, c);
+                        for (uint32_t type = 0; type < 4; type++) {
+                            if (c[type] && tbc_allowed(type, (uint32_t)square)) {
+                                c[type]--;
+                                value += tbc_completion(set, (uint32_t)square + 1, c);
+                                c[type]++;
+                            }
+                        }
+                        set->completions[(uint32_t)square * TBC_COUNT_KEYS + tbc_count_key(c)] =
+                            value;
+                    }
     }
     return MK_EG_OK;
 }
@@ -214,10 +208,8 @@ static int tbc_map(const char *path, TbcSignature *signature) {
         free(wide);
         return MK_EG_INVALID;
     }
-    HANDLE file = CreateFileW(
-        wide, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL, NULL
-    );
+    HANDLE file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
     free(wide);
     if (file == INVALID_HANDLE_VALUE) return MK_EG_IO;
     LARGE_INTEGER size;
@@ -274,20 +266,12 @@ static int tbc_check_header(const MakhosTBCSet *set, TbcSignature *signature) {
     uint64_t positions = boards * 2;
     uint64_t wins = tbc_u64(p + 40), draws = tbc_u64(p + 48), losses = tbc_u64(p + 56);
     uint32_t max_distance = tbc_u32(p + 64);
-    if (
-        memcmp(p, TBC_MAGIC, 8) != 0 ||
-        tbc_u32(p + 8) != TBC_VERSION ||
-        tbc_u32(p + 12) != 2u ||
-        memcmp(p + 16, signature->counts, 4) != 0 ||
-        tbc_u32(p + 20) != signature->pieces ||
-        tbc_u64(p + 24) != boards ||
-        tbc_u64(p + 32) != positions ||
-        tbc_u32(p + 68) != TBC_RULE_FLAGS ||
-        wins > positions || draws > positions || losses > positions ||
-        wins + draws + losses != positions ||
-        max_distance > 65534u ||
-        signature->file_bytes != TBC_HEADER_BYTES + positions * 2
-    ) {
+    if (memcmp(p, TBC_MAGIC, 8) != 0 || tbc_u32(p + 8) != TBC_VERSION || tbc_u32(p + 12) != 2u ||
+        memcmp(p + 16, signature->counts, 4) != 0 || tbc_u32(p + 20) != signature->pieces ||
+        tbc_u64(p + 24) != boards || tbc_u64(p + 32) != positions ||
+        tbc_u32(p + 68) != TBC_RULE_FLAGS || wins > positions || draws > positions ||
+        losses > positions || wins + draws + losses != positions || max_distance > 65534u ||
+        signature->file_bytes != TBC_HEADER_BYTES + positions * 2) {
         return MK_EG_CORRUPT;
     }
     signature->boards = boards;
@@ -310,7 +294,8 @@ MAKHOS_API void makhos_tbc_set_retain(MakhosTBCSet *set) {
 
 MAKHOS_API void makhos_tbc_set_release(MakhosTBCSet *set) {
     if (set && atomic_fetch_sub_explicit(&set->references, 1, memory_order_acq_rel) == 1) {
-        for (uint32_t i = 0; i < set->signature_count; i++) tbc_unmap(&set->signatures[i]);
+        for (uint32_t i = 0; i < set->signature_count; i++)
+            tbc_unmap(&set->signatures[i]);
 #if MAKHOS_SPEEDPACK_V3
         free(set->rank_delta);
 #else
@@ -325,12 +310,8 @@ MAKHOS_API void makhos_tbc_set_release(MakhosTBCSet *set) {
  * failure *failed_key names the material (count key, -1 when none) and every
  * resource is released.  The caller owns one reference on success.
  */
-MAKHOS_API int32_t makhos_tbc_set_open(
-    const char *directory,
-    uint32_t max_pieces,
-    MakhosTBCSet **output,
-    int32_t *failed_key
-) {
+MAKHOS_API int32_t makhos_tbc_set_open(const char *directory, uint32_t max_pieces,
+                                       MakhosTBCSet **output, int32_t *failed_key) {
     if (failed_key) *failed_key = -1;
     if (!output) return MK_EG_INVALID;
     *output = NULL;
@@ -354,34 +335,32 @@ MAKHOS_API int32_t makhos_tbc_set_open(
         return MK_EG_NO_MEMORY;
     }
     for (uint32_t pieces = 2; pieces <= max_pieces; pieces++)
-    for (uint32_t bm = 0; bm <= pieces; bm++)
-    for (uint32_t bk = 0; bk <= pieces - bm; bk++)
-    for (uint32_t rm = 0; rm <= pieces - bm - bk; rm++) {
-        uint32_t rk = pieces - bm - bk - rm;
-        if (bm + bk == 0 || rm + rk == 0) continue;
-        if (set->signature_count >= TBC_MAX_SIGNATURES) {
-            status = MK_EG_INVALID;
-            goto fail;
-        }
-        TbcSignature *signature = &set->signatures[set->signature_count];
-        signature->counts[0] = (uint8_t)bm;
-        signature->counts[1] = (uint8_t)bk;
-        signature->counts[2] = (uint8_t)rm;
-        signature->counts[3] = (uint8_t)rk;
-        signature->pieces = pieces;
-        if (failed_key) *failed_key = (int32_t)tbc_count_key(signature->counts);
-        char last = directory[length - 1];
-        snprintf(
-            path, length + 32, "%s%stbc_%u%u%u%u.bin", directory,
-            (last == '/' || last == '\\') ? "" : "/", bm, bk, rm, rk
-        );
-        status = tbc_map(path, signature);
-        if (status) goto fail;
-        set->signature_count++;
-        status = tbc_check_header(set, signature);
-        if (status) goto fail;
-        set->index[tbc_count_key(signature->counts)] = (uint8_t)set->signature_count;
-    }
+        for (uint32_t bm = 0; bm <= pieces; bm++)
+            for (uint32_t bk = 0; bk <= pieces - bm; bk++)
+                for (uint32_t rm = 0; rm <= pieces - bm - bk; rm++) {
+                    uint32_t rk = pieces - bm - bk - rm;
+                    if (bm + bk == 0 || rm + rk == 0) continue;
+                    if (set->signature_count >= TBC_MAX_SIGNATURES) {
+                        status = MK_EG_INVALID;
+                        goto fail;
+                    }
+                    TbcSignature *signature = &set->signatures[set->signature_count];
+                    signature->counts[0] = (uint8_t)bm;
+                    signature->counts[1] = (uint8_t)bk;
+                    signature->counts[2] = (uint8_t)rm;
+                    signature->counts[3] = (uint8_t)rk;
+                    signature->pieces = pieces;
+                    if (failed_key) *failed_key = (int32_t)tbc_count_key(signature->counts);
+                    char last = directory[length - 1];
+                    snprintf(path, length + 32, "%s%stbc_%u%u%u%u.bin", directory,
+                             (last == '/' || last == '\\') ? "" : "/", bm, bk, rm, rk);
+                    status = tbc_map(path, signature);
+                    if (status) goto fail;
+                    set->signature_count++;
+                    status = tbc_check_header(set, signature);
+                    if (status) goto fail;
+                    set->index[tbc_count_key(signature->counts)] = (uint8_t)set->signature_count;
+                }
     free(path);
     if (failed_key) *failed_key = -1;
     *output = set;
@@ -396,14 +375,10 @@ MAKHOS_API uint32_t makhos_tbc_set_signature_count(const MakhosTBCSet *set) {
     return set ? set->signature_count : 0;
 }
 
-MAKHOS_API int32_t makhos_tbc_set_signature_info(
-    const MakhosTBCSet *set, uint32_t index, MakhosTBCInfo *output
-) {
-    if (
-        !set || !output || index >= set->signature_count ||
-        output->struct_size != sizeof(*output) ||
-        output->version != MAKHOS_ENDGAME_API_V1
-    ) {
+MAKHOS_API int32_t makhos_tbc_set_signature_info(const MakhosTBCSet *set, uint32_t index,
+                                                 MakhosTBCInfo *output) {
+    if (!set || !output || index >= set->signature_count ||
+        output->struct_size != sizeof(*output) || output->version != MAKHOS_ENDGAME_API_V1) {
         return MK_EG_INVALID;
     }
     const TbcSignature *signature = &set->signatures[index];
@@ -441,16 +416,15 @@ MAKHOS_API int32_t makhos_tbc_set_verify(MakhosTBCSet *set, uint32_t index) {
         uint32_t code = (uint32_t)low | ((uint32_t)high << 8);
         if (code) {
             uint32_t distance = code - 1;
-            if (distance & 1u) wins++; else losses++;
+            if (distance & 1u)
+                wins++;
+            else
+                losses++;
             if (distance > largest) largest = distance;
         }
     }
-    if (
-        checksum != signature->payload_fnv1a64 ||
-        wins != signature->wins ||
-        losses != signature->losses ||
-        largest != signature->max_distance
-    ) {
+    if (checksum != signature->payload_fnv1a64 || wins != signature->wins ||
+        losses != signature->losses || largest != signature->max_distance) {
         return MK_EG_CORRUPT;
     }
     signature->verified = 1;
@@ -462,16 +436,11 @@ MAKHOS_API int32_t makhos_tbc_set_verify(MakhosTBCSet *set, uint32_t index) {
  * win or loss, the plies to the end of the game with best play (distance -1
  * for a draw).  A side to move without pieces has lost (distance 0).
  */
-MAKHOS_API int32_t makhos_tbc_set_probe(
-    const MakhosTBSet *opaque,
-    const MakhosEndgamePosition *p,
-    MakhosTBProbe *out
-) {
+MAKHOS_API int32_t makhos_tbc_set_probe(const MakhosTBSet *opaque, const MakhosEndgamePosition *p,
+                                        MakhosTBProbe *out) {
     const MakhosTBCSet *set = (const MakhosTBCSet *)(const void *)opaque;
-    if (
-        !set || !p || !out || out->struct_size != sizeof(*out) ||
-        out->version != MAKHOS_ENDGAME_API_V1
-    ) {
+    if (!set || !p || !out || out->struct_size != sizeof(*out) ||
+        out->version != MAKHOS_ENDGAME_API_V1) {
         return MK_EG_INVALID;
     }
     uint32_t occupied = p->red | p->black;
@@ -498,8 +467,7 @@ MAKHOS_API int32_t makhos_tbc_set_probe(
     }
     if (own == pieces) return MK_EG_INVALID; /* the game already ended */
     if (pieces > set->max_pieces) return MK_EG_MISS;
-    if ((bm_bits & UINT32_C(0x0000000F)) != 0u ||
-        (rm_bits & UINT32_C(0xF0000000)) != 0u) {
+    if ((bm_bits & UINT32_C(0x0000000F)) != 0u || (rm_bits & UINT32_C(0xF0000000)) != 0u) {
         return MK_EG_INVALID;
     }
     uint32_t ckey = ((bm * 7u + bk) * 7u + rm) * 7u + rk;
@@ -560,8 +528,8 @@ MAKHOS_API int32_t makhos_tbc_set_probe(
 #endif
     if (rank >= signature->boards) return MK_EG_CORRUPT;
     uint64_t offset = TBC_HEADER_BYTES + (rank * 2 + (p->turn == BLACK ? 1u : 0u)) * 2;
-    uint32_t code = (uint32_t)signature->data[offset] |
-        ((uint32_t)signature->data[offset + 1] << 8);
+    uint32_t code =
+        (uint32_t)signature->data[offset] | ((uint32_t)signature->data[offset + 1] << 8);
     out->material_count = pieces;
     out->progress = 0;
     if (code == 0) {

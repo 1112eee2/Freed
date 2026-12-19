@@ -30,11 +30,7 @@ static void makhos_nnue_free_aligned64(void *ptr) {
 }
 #endif
 
-enum {
-    RED_PERSPECTIVE = 1,
-    BLACK_PERSPECTIVE = 2,
-    ACTIVE_WORDS = (INPUT_DIMENSIONS + 63) / 64
-};
+enum { RED_PERSPECTIVE = 1, BLACK_PERSPECTIVE = 2, ACTIVE_WORDS = (INPUT_DIMENSIONS + 63) / 64 };
 
 static const uint64_t INCREMENTAL_MODEL_MAGIC = UINT64_C(0x4D4B4E4E5545494D);
 static const uint64_t INCREMENTAL_ACCUMULATOR_MAGIC = UINT64_C(0x4D4B4E4E55454143);
@@ -60,17 +56,23 @@ typedef struct {
 } MakhosNnueIncrementalModel;
 
 #if MAKHOS_SPEEDPACK_V3
-_Static_assert(FEATURE_WIDTH == MAKHOS_NNUE_FEATURE_WIDTH, "FEATURE_WIDTH must match MAKHOS_NNUE_FEATURE_WIDTH");
-_Static_assert(offsetof(MakhosNnueIncrementalModel, scalar) % 64U == 0U, "scalar weights must be 64B aligned");
+_Static_assert(FEATURE_WIDTH == MAKHOS_NNUE_FEATURE_WIDTH,
+               "FEATURE_WIDTH must match MAKHOS_NNUE_FEATURE_WIDTH");
+_Static_assert(offsetof(MakhosNnueIncrementalModel, scalar) % 64U == 0U,
+               "scalar weights must be 64B aligned");
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
-_Static_assert(offsetof(MakhosNnueIncrementalModel, hidden_weights_t) % 64U == 0U, "hidden_weights_t must be 64B aligned");
+_Static_assert(offsetof(MakhosNnueIncrementalModel, hidden_weights_t) % 64U == 0U,
+               "hidden_weights_t must be 64B aligned");
 #if MAKHOS_SPEEDPACK_V3B
-_Static_assert(offsetof(MakhosNnueIncrementalModel, output_weights_perm) % 64U == 0U, "output_weights_perm must be 64B aligned");
+_Static_assert(offsetof(MakhosNnueIncrementalModel, output_weights_perm) % 64U == 0U,
+               "output_weights_perm must be 64B aligned");
 #endif
 #endif
 #endif
 
-#if MAKHOS_SPEEDPACK_V3B && MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2 && (MAKHOS_NNUE_FEATURE_WIDTH >= 256) && (MAKHOS_NNUE_FEATURE_WIDTH <= 512) && ((MAKHOS_NNUE_FEATURE_WIDTH % 64) == 0)
+#if MAKHOS_SPEEDPACK_V3B && MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2 &&                             \
+    (MAKHOS_NNUE_FEATURE_WIDTH >= 256) && (MAKHOS_NNUE_FEATURE_WIDTH <= 512) &&                    \
+    ((MAKHOS_NNUE_FEATURE_WIDTH % 64) == 0)
 static inline uint64_t makhos_nnue_xorshift64(uint64_t *state) {
     uint64_t x = *state;
     x ^= x << 13U;
@@ -80,27 +82,20 @@ static inline uint64_t makhos_nnue_xorshift64(uint64_t *state) {
     return x;
 }
 
-static uint32_t makhos_nnue_probe_features(
-    uint32_t red,
-    uint32_t black,
-    uint32_t kings,
-    uint32_t rev_plies,
-    int perspective,
-    uint16_t out[MAX_ACTIVE_FEATURES]
-) {
+static uint32_t makhos_nnue_probe_features(uint32_t red, uint32_t black, uint32_t kings,
+                                           uint32_t rev_plies, int perspective,
+                                           uint16_t out[MAX_ACTIVE_FEATURES]) {
     uint32_t occ = red | black;
     uint32_t used = 0U;
 #if MAKHOS_NNUE_U3
-    static const uint8_t PAIR_A[49] = {
-        0, 0, 1, 1, 2, 2, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
-        12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 21,
-        22, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27
-    };
-    static const uint8_t PAIR_B[49] = {
-        4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 12, 13, 13, 14, 14, 15,
-        15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 21, 22, 22, 23, 23, 24, 24,
-        25, 25, 26, 26, 27, 28, 29, 29, 30, 30, 31, 31
-    };
+    static const uint8_t PAIR_A[49] = {0,  0,  1,  1,  2,  2,  3,  4,  5,  5,  6,  6,  7,
+                                       7,  8,  8,  9,  9,  10, 10, 11, 12, 13, 13, 14, 14,
+                                       15, 15, 16, 16, 17, 17, 18, 18, 19, 20, 21, 21, 22,
+                                       22, 23, 23, 24, 24, 25, 25, 26, 26, 27};
+    static const uint8_t PAIR_B[49] = {4,  5,  5,  6,  6,  7,  7,  8,  8,  9,  9,  10, 10,
+                                       11, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18,
+                                       18, 19, 20, 21, 21, 22, 22, 23, 23, 24, 24, 25, 25,
+                                       26, 26, 27, 28, 29, 29, 30, 30, 31, 31};
     uint8_t ccat[32];
     memset(ccat, 0, sizeof(ccat));
 #endif
@@ -124,8 +119,8 @@ static uint32_t makhos_nnue_probe_features(
         uint8_t ca = ccat[PAIR_A[e]];
         uint8_t cb = ccat[PAIR_B[e]];
         if (ca != 0U && cb != 0U && used < MAX_ACTIVE_FEATURES) {
-            out[used++] = (uint16_t)(
-                137U + e * 16U + (uint32_t)(ca - 1U) * 4U + (uint32_t)(cb - 1U));
+            out[used++] =
+                (uint16_t)(137U + e * 16U + (uint32_t)(ca - 1U) * 4U + (uint32_t)(cb - 1U));
         }
     }
 #endif
@@ -183,7 +178,11 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
                         if (cur < 0) continue;
                         uint32_t cbit = UINT32_C(1) << cur;
                         if ((occ & cbit) == 0U) {
-                            if (n_q < 128U) { q_fr[n_q] = (uint8_t)sq; q_to[n_q] = (uint8_t)cur; ++n_q; }
+                            if (n_q < 128U) {
+                                q_fr[n_q] = (uint8_t)sq;
+                                q_to[n_q] = (uint8_t)cur;
+                                ++n_q;
+                            }
                         } else if ((opp & cbit) != 0U) {
                             int n2 = step_sq[cur][d];
                             if (n2 >= 0 && (occ & (UINT32_C(1) << n2)) == 0U && n_cap < 64U) {
@@ -195,7 +194,11 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
                         }
                     } else {
                         while (cur >= 0 && (occ & (UINT32_C(1) << cur)) == 0U) {
-                            if (n_q < 128U) { q_fr[n_q] = (uint8_t)sq; q_to[n_q] = (uint8_t)cur; ++n_q; }
+                            if (n_q < 128U) {
+                                q_fr[n_q] = (uint8_t)sq;
+                                q_to[n_q] = (uint8_t)cur;
+                                ++n_q;
+                            }
                             cur = step_sq[cur][d];
                         }
                         if (cur >= 0 && (opp & (UINT32_C(1) << cur)) != 0U) {
@@ -215,10 +218,13 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
             int cap = -1;
             if (n_cap > 0U) {
                 uint32_t pick = (uint32_t)(makhos_nnue_xorshift64(&rng) % n_cap);
-                fr = cap_fr[pick]; to = cap_to[pick]; cap = (int)cap_sq[pick];
+                fr = cap_fr[pick];
+                to = cap_to[pick];
+                cap = (int)cap_sq[pick];
             } else {
                 uint32_t pick = (uint32_t)(makhos_nnue_xorshift64(&rng) % n_q);
-                fr = q_fr[pick]; to = q_to[pick];
+                fr = q_fr[pick];
+                to = q_to[pick];
             }
             uint32_t fbit = UINT32_C(1) << fr;
             uint32_t tbit = UINT32_C(1) << to;
@@ -233,27 +239,44 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
             } else {
                 rev = is_k ? (rev < 79U ? rev + 1U : 79U) : 0U;
             }
-            if (is_k || (turn == RED_PERSPECTIVE && to >= 28U) || (turn == BLACK_PERSPECTIVE && to < 4U)) {
+            if (is_k || (turn == RED_PERSPECTIVE && to >= 28U) ||
+                (turn == BLACK_PERSPECTIVE && to < 4U)) {
                 kings |= tbit;
             }
-            if (turn == RED_PERSPECTIVE) { red = own; black = opp; turn = BLACK_PERSPECTIVE; }
-            else { black = own; red = opp; turn = RED_PERSPECTIVE; }
+            if (turn == RED_PERSPECTIVE) {
+                red = own;
+                black = opp;
+                turn = BLACK_PERSPECTIVE;
+            } else {
+                black = own;
+                red = opp;
+                turn = RED_PERSPECTIVE;
+            }
 
             if (ply >= 1U && (ply % 3U) == 0U) {
-                for (int persp = RED_PERSPECTIVE; persp <= BLACK_PERSPECTIVE && sample_idx < PROBE_SAMPLES; ++persp) {
+                for (int persp = RED_PERSPECTIVE;
+                     persp <= BLACK_PERSPECTIVE && sample_idx < PROBE_SAMPLES; ++persp) {
                     uint16_t feats[MAX_ACTIVE_FEATURES];
                     uint32_t nf = makhos_nnue_probe_features(red, black, kings, rev, persp, feats);
                     int32_t acc[FEATURE_WIDTH];
-                    for (size_t j = 0U; j < FEATURE_WIDTH; ++j) acc[j] = scalar->feature_bias[j];
+                    for (size_t j = 0U; j < FEATURE_WIDTH; ++j)
+                        acc[j] = scalar->feature_bias[j];
                     for (uint32_t fi = 0U; fi < nf; ++fi) {
                         const int16_t *w = scalar->feature_weights[feats[fi]];
-                        for (size_t j = 0U; j < FEATURE_WIDTH; ++j) acc[j] += w[j];
+                        for (size_t j = 0U; j < FEATURE_WIDTH; ++j)
+                            acc[j] += w[j];
                     }
                     uint32_t widx = sample_idx >> 6U;
                     uint64_t wbit = UINT64_C(1) << (sample_idx & 63U);
                     for (size_t j = 0U; j < PAIR_WIDTH; ++j) {
-                        int32_t a = acc[j] < 0 ? 0 : (acc[j] > FEATURE_SCALE - 1 ? FEATURE_SCALE - 1 : acc[j]);
-                        int32_t b = acc[j + PAIR_WIDTH] < 0 ? 0 : (acc[j + PAIR_WIDTH] > FEATURE_SCALE - 1 ? FEATURE_SCALE - 1 : acc[j + PAIR_WIDTH]);
+                        int32_t a = acc[j] < 0
+                                        ? 0
+                                        : (acc[j] > FEATURE_SCALE - 1 ? FEATURE_SCALE - 1 : acc[j]);
+                        int32_t b =
+                            acc[j + PAIR_WIDTH] < 0
+                                ? 0
+                                : (acc[j + PAIR_WIDTH] > FEATURE_SCALE - 1 ? FEATURE_SCALE - 1
+                                                                           : acc[j + PAIR_WIDTH]);
                         if (((a * b + 1024) >> 11) > 0) {
                             act_bits[j][widx] |= wbit;
                         }
@@ -267,7 +290,8 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
     uint32_t freq[PAIR_WIDTH];
     for (size_t j = 0U; j < PAIR_WIDTH; ++j) {
         uint32_t c = 0U;
-        for (size_t w = 0U; w < PROBE_WORDS; ++w) c += makhos_nnue_popcnt64(act_bits[j][w]);
+        for (size_t w = 0U; w < PROBE_WORDS; ++w)
+            c += makhos_nnue_popcnt64(act_bits[j][w]);
         freq[j] = c;
     }
 
@@ -307,7 +331,8 @@ static void makhos_nnue_permute_coact_u2(MakhosNnueScalar *scalar) {
             }
             used[best_j] = 1U;
             groups[g][slot] = (uint16_t)best_j;
-            for (size_t w = 0U; w < PROBE_WORDS; ++w) cur[w] |= act_bits[best_j][w];
+            for (size_t w = 0U; w < PROBE_WORDS; ++w)
+                cur[w] |= act_bits[best_j][w];
         }
     }
 
@@ -435,8 +460,7 @@ static MakhosNnueIncrementalModel *checked_model(const void *opaque_model) {
         set_error("incremental model is null");
         return NULL;
     }
-    MakhosNnueIncrementalModel *model =
-        (MakhosNnueIncrementalModel *)(uintptr_t)opaque_model;
+    MakhosNnueIncrementalModel *model = (MakhosNnueIncrementalModel *)(uintptr_t)opaque_model;
     if (model->magic != INCREMENTAL_MODEL_MAGIC || model->instance == 0U) {
         set_error("incremental model identity is invalid");
         return NULL;
@@ -449,8 +473,7 @@ static MakhosNnueAccumulator *checked_accumulator(void *opaque_accumulator) {
         set_error("incremental accumulator is null");
         return NULL;
     }
-    MakhosNnueAccumulator *accumulator =
-        (MakhosNnueAccumulator *)opaque_accumulator;
+    MakhosNnueAccumulator *accumulator = (MakhosNnueAccumulator *)opaque_accumulator;
     if (accumulator->magic != INCREMENTAL_ACCUMULATOR_MAGIC) {
         set_error("incremental accumulator identity is invalid");
         return NULL;
@@ -458,31 +481,17 @@ static MakhosNnueAccumulator *checked_accumulator(void *opaque_accumulator) {
     return accumulator;
 }
 
-static int active_contains(
-    const MakhosNnueAccumulator *accumulator,
-    int slot,
-    uint16_t index
-) {
+static int active_contains(const MakhosNnueAccumulator *accumulator, int slot, uint16_t index) {
     uint64_t mask = UINT64_C(1) << (index % 64U);
     return (accumulator->active[slot][index / 64U] & mask) != 0U;
 }
 
-static void active_add(
-    MakhosNnueAccumulator *accumulator,
-    int slot,
-    uint16_t index
-) {
-    accumulator->active[slot][index / 64U] |=
-        UINT64_C(1) << (index % 64U);
+static void active_add(MakhosNnueAccumulator *accumulator, int slot, uint16_t index) {
+    accumulator->active[slot][index / 64U] |= UINT64_C(1) << (index % 64U);
 }
 
-static void active_remove(
-    MakhosNnueAccumulator *accumulator,
-    int slot,
-    uint16_t index
-) {
-    accumulator->active[slot][index / 64U] &=
-        ~(UINT64_C(1) << (index % 64U));
+static void active_remove(MakhosNnueAccumulator *accumulator, int slot, uint16_t index) {
+    accumulator->active[slot][index / 64U] &= ~(UINT64_C(1) << (index % 64U));
 }
 
 static int validate_delta_indices(const uint16_t *indices, uint32_t count) {
@@ -505,12 +514,8 @@ static int validate_delta_indices(const uint16_t *indices, uint32_t count) {
     return 1;
 }
 
-static int refresh_raw(
-    const MakhosNnueScalar *model,
-    const uint16_t *indices,
-    uint32_t count,
-    int16_t output[FEATURE_WIDTH]
-) {
+static int refresh_raw(const MakhosNnueScalar *model, const uint16_t *indices, uint32_t count,
+                       int16_t output[FEATURE_WIDTH]) {
     if (!validate_indices(indices, count)) return 0;
     for (size_t column = 0; column < FEATURE_WIDTH; ++column) {
         int32_t sum = model->feature_bias[column];
@@ -526,17 +531,13 @@ static int refresh_raw(
     return 1;
 }
 
-static int evaluate_accumulator_sums(
-    const MakhosNnueScalar *model,
-    const int16_t first[FEATURE_WIDTH],
-    const int16_t second[FEATURE_WIDTH],
+static int evaluate_accumulator_sums(const MakhosNnueScalar *model,
+                                     const int16_t first[FEATURE_WIDTH],
+                                     const int16_t second[FEATURE_WIDTH],
 #if MAKHOS_NNUE_U2
-    size_t bucket,
-    int32_t psqt_first,
-    int32_t psqt_second,
+                                     size_t bucket, int32_t psqt_first, int32_t psqt_second,
 #endif
-    int32_t *output_sum
-) {
+                                     int32_t *output_sum) {
 #if MAKHOS_NNUE_U2
     int8_t features[HIDDEN_INPUT_WIDTH];
     for (size_t column = 0; column < PAIR_WIDTH; ++column) {
@@ -571,8 +572,7 @@ static int evaluate_accumulator_sums(
     int8_t features[FEATURE_WIDTH * 2U];
     for (size_t column = 0; column < FEATURE_WIDTH; ++column) {
         features[column] = clipped_activation(first[column], FEATURE_SCALE);
-        features[FEATURE_WIDTH + column] =
-            clipped_activation(second[column], FEATURE_SCALE);
+        features[FEATURE_WIDTH + column] = clipped_activation(second[column], FEATURE_SCALE);
     }
     int8_t hidden[HIDDEN_WIDTH];
     for (size_t row = 0; row < HIDDEN_WIDTH; ++row) {
@@ -584,10 +584,7 @@ static int evaluate_accumulator_sums(
             set_error("incremental hidden dense sum overflow");
             return 0;
         }
-        hidden[row] = clipped_activation(
-            (int32_t)sum,
-            ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE
-        );
+        hidden[row] = clipped_activation((int32_t)sum, ACTIVATION_SCALE * HIDDEN_WEIGHT_SCALE);
     }
     int64_t sum = model->output_bias;
     for (size_t column = 0; column < HIDDEN_WIDTH; ++column) {
@@ -610,28 +607,24 @@ MAKHOS_API size_t makhos_nnue_incremental_accumulator_bytes(void) {
     return sizeof(MakhosNnueAccumulator);
 }
 
-MAKHOS_API void *makhos_nnue_incremental_load(
-    const char *path,
-    const uint8_t expected_source_model_sha256[32]
-) {
+MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
+                                              const uint8_t expected_source_model_sha256[32]) {
     last_error[0] = '\0';
-    MakhosNnueScalar *scalar = (MakhosNnueScalar *)makhos_nnue_scalar_load(
-        path, expected_source_model_sha256);
+    MakhosNnueScalar *scalar =
+        (MakhosNnueScalar *)makhos_nnue_scalar_load(path, expected_source_model_sha256);
     if (scalar == NULL) return NULL;
 #if MAKHOS_SPEEDPACK_V3
     MakhosNnueIncrementalModel *model =
         (MakhosNnueIncrementalModel *)makhos_nnue_alloc_aligned64(sizeof(*model));
 #else
-    MakhosNnueIncrementalModel *model =
-        (MakhosNnueIncrementalModel *)malloc(sizeof(*model));
+    MakhosNnueIncrementalModel *model = (MakhosNnueIncrementalModel *)malloc(sizeof(*model));
 #endif
     if (model == NULL) {
         makhos_nnue_scalar_free(scalar);
         set_error("incremental model allocation failed");
         return NULL;
     }
-    uint64_t instance = atomic_fetch_add_explicit(
-        &next_model_instance, 1U, memory_order_relaxed);
+    uint64_t instance = atomic_fetch_add_explicit(&next_model_instance, 1U, memory_order_relaxed);
     if (instance == 0U) {
         makhos_nnue_scalar_free(scalar);
 #if MAKHOS_SPEEDPACK_V3
@@ -647,21 +640,18 @@ MAKHOS_API void *makhos_nnue_incremental_load(
     memcpy(&model->scalar, scalar, sizeof(model->scalar));
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
 #if MAKHOS_SPEEDPACK_V3B
-#if (MAKHOS_NNUE_FEATURE_WIDTH >= 256) && (MAKHOS_NNUE_FEATURE_WIDTH <= 512) && ((MAKHOS_NNUE_FEATURE_WIDTH % 64) == 0)
+#if (MAKHOS_NNUE_FEATURE_WIDTH >= 256) && (MAKHOS_NNUE_FEATURE_WIDTH <= 512) &&                    \
+    ((MAKHOS_NNUE_FEATURE_WIDTH % 64) == 0)
     makhos_nnue_permute_coact_u2(&model->scalar);
 #endif
 #if MAKHOS_NNUE_EXTENDED_ISA && MAKHOS_NNUE_BACKEND_AVX512VNNI
-    static const uint8_t PACK_CHUNK_SUB[16] = {
-        0, 1, 8, 9, 2, 3, 10, 11, 4, 5, 12, 13, 6, 7, 14, 15
-    };
+    static const uint8_t PACK_CHUNK_SUB[16] = {0, 1, 8,  9,  2, 3, 10, 11,
+                                               4, 5, 12, 13, 6, 7, 14, 15};
 #elif MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
-    static const uint8_t PACK_CHUNK_SUB[8] = {
-        0, 1, 4, 5, 2, 3, 6, 7
-    };
-    static const uint8_t L1_OUT_PERM[32] = {
-        0, 1, 2, 3,  8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27,
-        4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31
-    };
+    static const uint8_t PACK_CHUNK_SUB[8] = {0, 1, 4, 5, 2, 3, 6, 7};
+    static const uint8_t L1_OUT_PERM[32] = {0,  1,  2,  3,  8,  9,  10, 11, 16, 17, 18,
+                                            19, 24, 25, 26, 27, 4,  5,  6,  7,  12, 13,
+                                            14, 15, 20, 21, 22, 23, 28, 29, 30, 31};
 #endif
     for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
         for (size_t k = 0U; k < HIDDEN_INPUT_WIDTH / 4U; ++k) {
@@ -707,8 +697,7 @@ MAKHOS_API void *makhos_nnue_incremental_load(
 
 MAKHOS_API void makhos_nnue_incremental_free_model(void *opaque_model) {
     if (opaque_model == NULL) return;
-    MakhosNnueIncrementalModel *model =
-        (MakhosNnueIncrementalModel *)opaque_model;
+    MakhosNnueIncrementalModel *model = (MakhosNnueIncrementalModel *)opaque_model;
     if (model->magic == INCREMENTAL_MODEL_MAGIC) {
         memset(model, 0, sizeof(*model));
     }
@@ -721,8 +710,7 @@ MAKHOS_API void makhos_nnue_incremental_free_model(void *opaque_model) {
 
 MAKHOS_API void *makhos_nnue_incremental_create_accumulator(void) {
     last_error[0] = '\0';
-    MakhosNnueAccumulator *accumulator =
-        (MakhosNnueAccumulator *)calloc(1U, sizeof(*accumulator));
+    MakhosNnueAccumulator *accumulator = (MakhosNnueAccumulator *)calloc(1U, sizeof(*accumulator));
     if (accumulator == NULL) {
         set_error("incremental accumulator allocation failed");
         return NULL;
@@ -731,39 +719,29 @@ MAKHOS_API void *makhos_nnue_incremental_create_accumulator(void) {
     return accumulator;
 }
 
-MAKHOS_API void makhos_nnue_incremental_free_accumulator(
-    void *opaque_accumulator
-) {
+MAKHOS_API void makhos_nnue_incremental_free_accumulator(void *opaque_accumulator) {
     if (opaque_accumulator == NULL) return;
-    MakhosNnueAccumulator *accumulator =
-        (MakhosNnueAccumulator *)opaque_accumulator;
+    MakhosNnueAccumulator *accumulator = (MakhosNnueAccumulator *)opaque_accumulator;
     if (accumulator->magic == INCREMENTAL_ACCUMULATOR_MAGIC) {
         memset(accumulator, 0, sizeof(*accumulator));
     }
     free(accumulator);
 }
 
-MAKHOS_API int makhos_nnue_incremental_refresh(
-    const void *opaque_model,
-    void *opaque_accumulator,
-    const uint16_t *red_indices,
-    uint32_t red_count,
-    const uint16_t *black_indices,
-    uint32_t black_count
-) {
+MAKHOS_API int makhos_nnue_incremental_refresh(const void *opaque_model, void *opaque_accumulator,
+                                               const uint16_t *red_indices, uint32_t red_count,
+                                               const uint16_t *black_indices,
+                                               uint32_t black_count) {
     last_error[0] = '\0';
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
-    MakhosNnueAccumulator *accumulator =
-        checked_accumulator(opaque_accumulator);
+    MakhosNnueAccumulator *accumulator = checked_accumulator(opaque_accumulator);
     if (model == NULL || accumulator == NULL) return 0;
     MakhosNnueAccumulator candidate;
     memset(&candidate, 0, sizeof(candidate));
     candidate.magic = INCREMENTAL_ACCUMULATOR_MAGIC;
     candidate.model_instance = model->instance;
-    if (!refresh_raw(
-            &model->scalar, red_indices, red_count, candidate.sums[0]) ||
-        !refresh_raw(
-            &model->scalar, black_indices, black_count, candidate.sums[1])) {
+    if (!refresh_raw(&model->scalar, red_indices, red_count, candidate.sums[0]) ||
+        !refresh_raw(&model->scalar, black_indices, black_count, candidate.sums[1])) {
         return 0;
     }
     for (uint32_t index = 0U; index < red_count; ++index) {
@@ -796,19 +774,13 @@ MAKHOS_API int makhos_nnue_incremental_refresh(
     return 1;
 }
 
-MAKHOS_API int makhos_nnue_incremental_update(
-    const void *opaque_model,
-    void *opaque_accumulator,
-    int perspective,
-    const uint16_t *removed,
-    uint32_t removed_count,
-    const uint16_t *added,
-    uint32_t added_count
-) {
+MAKHOS_API int makhos_nnue_incremental_update(const void *opaque_model, void *opaque_accumulator,
+                                              int perspective, const uint16_t *removed,
+                                              uint32_t removed_count, const uint16_t *added,
+                                              uint32_t added_count) {
     last_error[0] = '\0';
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
-    MakhosNnueAccumulator *accumulator =
-        checked_accumulator(opaque_accumulator);
+    MakhosNnueAccumulator *accumulator = checked_accumulator(opaque_accumulator);
     int slot = perspective_slot(perspective);
     if (model == NULL || accumulator == NULL || slot < 0) return 0;
     if (!accumulator->valid || accumulator->model_instance != model->instance) {
@@ -871,28 +843,23 @@ MAKHOS_API int makhos_nnue_incremental_update(
     }
 #if MAKHOS_NNUE_U2
 #if MAKHOS_NNUE_U3
-    accumulator->piece_count[slot] = (uint8_t)(
-        (int)accumulator->piece_count[slot]
-        + (int)u3_count_pieces(added, added_count)
-        - (int)u3_count_pieces(removed, removed_count));
+    accumulator->piece_count[slot] =
+        (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
+                  (int)u3_count_pieces(removed, removed_count));
 #else
-    accumulator->piece_count[slot] = (uint8_t)(
-        (int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
+    accumulator->piece_count[slot] =
+        (uint8_t)((int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
 #endif
 #endif
     return 1;
 }
 
-MAKHOS_API int makhos_nnue_incremental_eval(
-    const void *opaque_model,
-    const void *opaque_accumulator,
-    int side_to_move,
-    int32_t *output_sum
-) {
+MAKHOS_API int makhos_nnue_incremental_eval(const void *opaque_model,
+                                            const void *opaque_accumulator, int side_to_move,
+                                            int32_t *output_sum) {
     last_error[0] = '\0';
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
-    MakhosNnueAccumulator *accumulator = checked_accumulator(
-        (void *)(uintptr_t)opaque_accumulator);
+    MakhosNnueAccumulator *accumulator = checked_accumulator((void *)(uintptr_t)opaque_accumulator);
     int first = perspective_slot(side_to_move);
     if (model == NULL || accumulator == NULL || first < 0 || output_sum == NULL) {
         if (output_sum == NULL) set_error("incremental output is null");
@@ -907,47 +874,26 @@ MAKHOS_API int makhos_nnue_incremental_eval(
     const size_t bucket = u2_piece_bucket(accumulator->piece_count[first]);
 #endif
     return evaluate_accumulator_sums(
-        &model->scalar,
-        accumulator->sums[first],
-        accumulator->sums[second],
+        &model->scalar, accumulator->sums[first], accumulator->sums[second],
 #if MAKHOS_NNUE_U2
-        bucket,
-        accumulator->psqt[first][bucket],
-        accumulator->psqt[second][bucket],
+        bucket, accumulator->psqt[first][bucket], accumulator->psqt[second][bucket],
 #endif
-        output_sum
-    );
+        output_sum);
 }
 
-MAKHOS_API int makhos_nnue_incremental_eval_full(
-    const void *opaque_model,
-    const uint16_t *red_indices,
-    uint32_t red_count,
-    const uint16_t *black_indices,
-    uint32_t black_count,
-    int side_to_move,
-    int32_t *output_sum
-) {
+MAKHOS_API int makhos_nnue_incremental_eval_full(const void *opaque_model,
+                                                 const uint16_t *red_indices, uint32_t red_count,
+                                                 const uint16_t *black_indices,
+                                                 uint32_t black_count, int side_to_move,
+                                                 int32_t *output_sum) {
     last_error[0] = '\0';
     MakhosNnueIncrementalModel *model = checked_model(opaque_model);
     int side = perspective_slot(side_to_move);
     if (model == NULL || side < 0) return 0;
     if (side_to_move == RED_PERSPECTIVE) {
-        return makhos_nnue_scalar_eval(
-            &model->scalar,
-            red_indices,
-            red_count,
-            black_indices,
-            black_count,
-            output_sum
-        );
+        return makhos_nnue_scalar_eval(&model->scalar, red_indices, red_count, black_indices,
+                                       black_count, output_sum);
     }
-    return makhos_nnue_scalar_eval(
-        &model->scalar,
-        black_indices,
-        black_count,
-        red_indices,
-        red_count,
-        output_sum
-    );
+    return makhos_nnue_scalar_eval(&model->scalar, black_indices, black_count, red_indices,
+                                   red_count, output_sum);
 }

@@ -76,17 +76,13 @@ static inline void makhos_os_cond_broadcast(MakhosOsCond *c) {
 typedef HANDLE MakhosOsThread;
 #define MAKHOS_OS_THREAD_RET DWORD WINAPI
 #define MAKHOS_OS_THREAD_RETURN_ZERO return 0
-typedef DWORD (WINAPI *MakhosOsThreadFn)(void *);
+typedef DWORD(WINAPI *MakhosOsThreadFn)(void *);
 
 static inline bool makhos_os_thread_is_valid(MakhosOsThread t) {
     return t != NULL;
 }
 
-static inline bool makhos_os_thread_create(
-    MakhosOsThread *out,
-    MakhosOsThreadFn fn,
-    void *arg
-) {
+static inline bool makhos_os_thread_create(MakhosOsThread *out, MakhosOsThreadFn fn, void *arg) {
     *out = CreateThread(NULL, 0, fn, arg, 0, NULL);
     return *out != NULL;
 }
@@ -138,17 +134,16 @@ static inline int makhos_os_event_wait_ms(MakhosOsEvent *e, uint32_t timeout_ms)
 /* ---------------- Call-Once (Win32 INIT_ONCE) ---------------- */
 typedef INIT_ONCE MakhosOsOnce;
 #define MAKHOS_OS_ONCE_INIT INIT_ONCE_STATIC_INIT
-#define MAKHOS_OS_DEFINE_ONCE_FN(cb_name, body_fn)                             \
-    static MAKHOS_OS_UNUSED BOOL CALLBACK cb_name(                             \
-        PINIT_ONCE _makhos_once, PVOID _makhos_param, PVOID *_makhos_ctx       \
-    ) {                                                                        \
-        (void)_makhos_once;                                                    \
-        (void)_makhos_param;                                                   \
-        (void)_makhos_ctx;                                                     \
-        body_fn();                                                             \
-        return TRUE;                                                           \
+#define MAKHOS_OS_DEFINE_ONCE_FN(cb_name, body_fn)                                                 \
+    static MAKHOS_OS_UNUSED BOOL CALLBACK cb_name(PINIT_ONCE _makhos_once, PVOID _makhos_param,    \
+                                                  PVOID *_makhos_ctx) {                            \
+        (void)_makhos_once;                                                                        \
+        (void)_makhos_param;                                                                       \
+        (void)_makhos_ctx;                                                                         \
+        body_fn();                                                                                 \
+        return TRUE;                                                                               \
     }
-#define makhos_os_call_once(once_ptr, cb_name)                                 \
+#define makhos_os_call_once(once_ptr, cb_name)                                                     \
     ((void)InitOnceExecuteOnce((once_ptr), (cb_name), NULL, NULL))
 
 /* ---------------- Monotonic High-Res Clock (Win32 QPC) ---------------- */
@@ -206,19 +201,12 @@ static inline int64_t makhos_os_deadline_ticks(int64_t now_ticks, int time_ms) {
 }
 
 /* ---------------- Module Path Discovery (Win32 GetModuleFileNameA) ---------------- */
-static inline size_t makhos_os_module_path(
-    const void *symbol_addr,
-    char *out,
-    size_t out_cap
-) {
+static inline size_t makhos_os_module_path(const void *symbol_addr, char *out, size_t out_cap) {
     if (out == NULL || out_cap == 0U) return 0U;
     HMODULE module = NULL;
-    if (!GetModuleHandleExA(
-        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        (LPCSTR)symbol_addr,
-        &module
-    )) {
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCSTR)symbol_addr, &module)) {
         return 0U;
     }
     DWORD cap = out_cap > (size_t)MAX_PATH ? (DWORD)MAX_PATH : (DWORD)out_cap;
@@ -233,8 +221,8 @@ static inline size_t makhos_os_module_path(
 #include <errno.h>
 #include <pthread.h>
 #include <unistd.h>
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) ||       \
-    defined(__OpenBSD__) || defined(_GNU_SOURCE) || defined(__USE_GNU)
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) ||   \
+    defined(_GNU_SOURCE) || defined(__USE_GNU)
 #include <dlfcn.h>
 #define MAKHOS_OS_HAS_DLADDR 1
 #else
@@ -297,11 +285,7 @@ static inline bool makhos_os_thread_is_valid(MakhosOsThread t) {
     return t.valid;
 }
 
-static inline bool makhos_os_thread_create(
-    MakhosOsThread *out,
-    MakhosOsThreadFn fn,
-    void *arg
-) {
+static inline bool makhos_os_thread_create(MakhosOsThread *out, MakhosOsThreadFn fn, void *arg) {
     out->valid = false;
     if (pthread_create(&out->handle, NULL, fn, arg) != 0) {
         return false;
@@ -413,12 +397,11 @@ static inline int makhos_os_event_wait_ms(MakhosOsEvent *e, uint32_t timeout_ms)
 /* ---------------- Call-Once (POSIX pthread_once_t) ---------------- */
 typedef pthread_once_t MakhosOsOnce;
 #define MAKHOS_OS_ONCE_INIT PTHREAD_ONCE_INIT
-#define MAKHOS_OS_DEFINE_ONCE_FN(cb_name, body_fn)                             \
-    static MAKHOS_OS_UNUSED void cb_name(void) {                               \
-        body_fn();                                                             \
+#define MAKHOS_OS_DEFINE_ONCE_FN(cb_name, body_fn)                                                 \
+    static MAKHOS_OS_UNUSED void cb_name(void) {                                                   \
+        body_fn();                                                                                 \
     }
-#define makhos_os_call_once(once_ptr, cb_name)                                 \
-    ((void)pthread_once((once_ptr), (cb_name)))
+#define makhos_os_call_once(once_ptr, cb_name) ((void)pthread_once((once_ptr), (cb_name)))
 
 /* ---------------- Monotonic High-Res Clock (POSIX CLOCK_MONOTONIC ns) ---------------- */
 static inline void makhos_os_monotonic_init(void) {
@@ -454,19 +437,11 @@ static inline int64_t makhos_os_deadline_ticks(int64_t now_ticks, int time_ms) {
 }
 
 /* ---------------- Module Path Discovery (POSIX dladdr + /proc fallback) ---------------- */
-static inline size_t makhos_os_module_path(
-    const void *symbol_addr,
-    char *out,
-    size_t out_cap
-) {
+static inline size_t makhos_os_module_path(const void *symbol_addr, char *out, size_t out_cap) {
     if (out == NULL || out_cap == 0U) return 0U;
 #if MAKHOS_OS_HAS_DLADDR
     Dl_info info;
-    if (
-        dladdr(symbol_addr, &info) != 0 &&
-        info.dli_fname != NULL &&
-        info.dli_fname[0] != '\0'
-    ) {
+    if (dladdr(symbol_addr, &info) != 0 && info.dli_fname != NULL && info.dli_fname[0] != '\0') {
         size_t len = strlen(info.dli_fname);
         if (len > 0U && len < out_cap) {
             memcpy(out, info.dli_fname, len + 1U);
@@ -485,9 +460,11 @@ static inline size_t makhos_os_module_path(
             if (sscanf(line, "%llx-%llx %*4s %*x %*x:%*x %*u %n", &start, &end, &offset) >= 2) {
                 if (target >= (uintptr_t)start && target < (uintptr_t)end && offset > 0) {
                     const char *p = line + offset;
-                    while (*p == ' ' || *p == '\t') ++p;
+                    while (*p == ' ' || *p == '\t')
+                        ++p;
                     size_t len = strlen(p);
-                    while (len > 0U && (p[len - 1U] == '\n' || p[len - 1U] == '\r')) --len;
+                    while (len > 0U && (p[len - 1U] == '\n' || p[len - 1U] == '\r'))
+                        --len;
                     if (len > 0U && p[0] == '/' && len < out_cap) {
                         memcpy(out, p, len);
                         out[len] = '\0';

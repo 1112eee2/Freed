@@ -6,8 +6,12 @@
 #define MK_EG_MAX_PLY 96u
 #define MK_EG_PLY_LIMIT 8
 typedef struct MakhosEndgameSession MakhosEndgameSession;
-typedef struct { uint32_t red, black, kings, turn, count; } MakhosEndgameHistory;
-typedef struct { uint8_t path[17], captured[16], path_len, capture_count, promotes; } MakhosEndgameMove;
+typedef struct {
+    uint32_t red, black, kings, turn, count;
+} MakhosEndgameHistory;
+typedef struct {
+    uint8_t path[17], captured[16], path_len, capture_count, promotes;
+} MakhosEndgameMove;
 typedef struct {
     uint32_t struct_size, version;
     int32_t score, lower, upper;
@@ -32,18 +36,18 @@ MK_TB_API uint32_t makhos_endgame_search_version(void);
 MK_TB_API int32_t makhos_endgame_session_create(MakhosTBSet *, MakhosEndgameSession **);
 MK_TB_API void makhos_endgame_session_destroy(MakhosEndgameSession *);
 MK_TB_API void makhos_endgame_cancel(MakhosEndgameSession *);
-MK_TB_API int32_t makhos_endgame_run(MakhosEndgameSession *,
-    const MakhosEndgamePosition *, const MakhosEndgameHistory *, uint32_t history_count,
-    uint32_t depth, uint32_t no_progress_plies, uint32_t repetition_limit,
-    uint32_t time_ms, uint64_t node_limit);
-MK_TB_API int32_t makhos_endgame_run_partition(MakhosEndgameSession *,
-    const MakhosEndgamePosition *, const MakhosEndgameHistory *, uint32_t history_count,
-    uint32_t depth, uint32_t no_progress_plies, uint32_t repetition_limit,
-    uint32_t time_ms, uint64_t node_limit,
-    uint32_t worker_index, uint32_t worker_count);
+MK_TB_API int32_t makhos_endgame_run(MakhosEndgameSession *, const MakhosEndgamePosition *,
+                                     const MakhosEndgameHistory *, uint32_t history_count,
+                                     uint32_t depth, uint32_t no_progress_plies,
+                                     uint32_t repetition_limit, uint32_t time_ms,
+                                     uint64_t node_limit);
+MK_TB_API int32_t makhos_endgame_run_partition(
+    MakhosEndgameSession *, const MakhosEndgamePosition *, const MakhosEndgameHistory *,
+    uint32_t history_count, uint32_t depth, uint32_t no_progress_plies, uint32_t repetition_limit,
+    uint32_t time_ms, uint64_t node_limit, uint32_t worker_index, uint32_t worker_count);
 /* CANCELLED returns only the last completed all-root layer (possibly empty).
  * Errors invalidate the snapshot; never publish partial/provisional proofs.
  * BUFFER_TOO_SMALL fills summary with required root_count, copies no roots. */
-MK_TB_API int32_t makhos_endgame_results(MakhosEndgameSession *,
-    MakhosEndgameSummary *, MakhosEndgameRoot *, uint32_t capacity);
+MK_TB_API int32_t makhos_endgame_results(MakhosEndgameSession *, MakhosEndgameSummary *,
+                                         MakhosEndgameRoot *, uint32_t capacity);
 #endif

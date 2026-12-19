@@ -1,0 +1,22 @@
+---
+Language: Cpp
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+UseTab: Never
+ColumnLimit: 100
+BreakBeforeBraces: Attach
+PointerAlignment: Right
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+SortIncludes: Never
+AlignTrailingComments: false
+ReflowComments: false
+IndentPPDirectives: None
+LineEnding: LF
+InsertNewlineAtEOF: true
+SpaceBeforeParens: ControlStatements
+AlwaysBreakAfterReturnType: None
+---
