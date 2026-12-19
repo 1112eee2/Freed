@@ -1,0 +1,230 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux-x64:
+    name: Build Linux x64 Release Assets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Clang, LLD, LLVM, and Make toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm make zip
+          clang --version
+          ld.lld --version
+
+      - name: Verify contracts and Perft(10)
+        run: |
+          make check-nnue PYTHON=python
+          make build perft verify ARCH=x86-64 CC=clang PYTHON=python
+
+      - name: Build Universal 6-tier Linux bundle
+        run: |
+          bash tools/build/build_universal.sh \
+            --output build/release_universal \
+            --cc clang \
+            --tiers x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni \
+            --speedpack-v3b \
+            --persistent-smp-pool
+
+      - name: Build 6-tier standalone UCI binary (HCE)
+        run: |
+          make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/release_standalone
+          for obj in build/release_standalone/freed_objs/tier_*.o; do
+            ! readelf -S "$obj" | grep -q '\.init_array' || { echo "Static ctor found in $obj"; exit 1; }
+          done
+          ./build/release_standalone/freed --version
+
+      - name: Package Linux x64 archives
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          mkdir -p dist
+          tar -C build/release_universal -czf "dist/Freed-${VERSION}-linux-x64-universal.tar.gz" .
+          tar -C build/release_standalone -czf "dist/Freed-${VERSION}-linux-x64-standalone-hce.tar.gz" freed
+          (cd dist && sha256sum *.tar.gz > "SHA256SUMS-linux-x64.txt")
+          ls -lh dist
+
+      - name: Attest Linux x64 build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/SHA256SUMS-linux-x64.txt
+
+      - name: Upload Linux x64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows-x64:
+    name: Build Windows x64 Release Assets
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify LLVM Clang toolchain
+        shell: pwsh
+        run: |
+          clang --version
+          lld-link --version
+
+      - name: Verify contracts and Perft(10)
+        shell: pwsh
+        run: |
+          python -B tools/nnue2/gen_nnue_sha_header.py --check
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function native/makhos_native.c -o build/makhos_native.exe
+          if ($LASTEXITCODE -ne 0) { throw "HCE build failed" }
+          $perft = & build/makhos_native.exe perft 10
+          if (-not ($perft -contains 'depth 10: 861842812')) { throw "Perft(10) mismatch" }
+          python -B -m makhos verify-native --executable build/makhos_native.exe
+
+      - name: Build Universal 6-tier Windows bundle
+        shell: pwsh
+        run: |
+          & tools/build/build_universal.ps1 `
+            -OutputDirectory build\release_universal `
+            -SpeedPackV3B -PersistentSmpPool -Lto
+
+      - name: Build 6-tier standalone UCI binary (HCE)
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path
+          $dir = "$root\build\release_standalone"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $common = @(
+            "-O3","-std=c17","-Wall","-Wextra","-Werror","-Wno-unused-function","-Inative",
+            "-DMAKHOS_STRICT_SEARCH_POSITION_KEY=1","-DMAKHOS_SEARCH_TB_DRAW=1","-DMAKHOS_SEARCH_TB_WDL=1",
+            "-DMAKHOS_SEARCH_TB_CLOCKLESS=1","-DMAKHOS_NULL_EVAL_GUARD=1","-DMAKHOS_LMR_LOG=1",
+            "-DMAKHOS_HISTORY_GRAVITY=1","-DMAKHOS_HISTORY_MALUS=1","-DMAKHOS_SINGULAR=1","-DMAKHOS_NULL_VERIFY=1",
+            "-DMAKHOS_TT_CLOCKLESS_KEY=1","-DMAKHOS_TT_CLUSTER16=1","-DMAKHOS_NNUE_SEARCH_CANDIDATE=0",
+            "-DMAKHOS_NATIVE_LAZY_SMP=1","-DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1",
+            "-DMAKHOS_SHARED_TT=1","-DMAKHOS_LOCKLESS_TT=1","-DMAKHOS_TUNABLE=1",
+            "-DMAKHOS_SMART_TIME=1","-DMAKHOS_SMART_TIME_V2=1",
+            "-DMAKHOS_SMP_FRONTIER_VOTE=1","-DMAKHOS_NMP_TAINT_VERIFY=1","-DMAKHOS_NMP_TAINT_SMP_ONLY=1",
+            "-DMAKHOS_QSEARCH_CAPTURE_ONLY=1","-DMAKHOS_FAST_QUIET_MOBILITY=1",
+            "-DMAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY=1","-DMAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY=1",
+            "-DMAKHOS_QSEARCH_FAST_CAPTURE_EXISTS=1","-DMAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY=1",
+            "-DMAKHOS_FAST_SEARCH_MOVEGEN=1","-DMAKHOS_TT_PREFETCH=1",
+            "-DMAKHOS_SPEEDPACK_V3=1","-DMAKHOS_SPEEDPACK_V3B=1","-DMAKHOS_PERSISTENT_SMP_POOL=1"
+          )
+          $tiers = @(
+            @{ name="x86-64"; sym="freed_tier_ops_x86_64"; id=0; flags=@("-march=x86-64","-DMAKHOS_NNUE_ALLOW_NON_AVX2=1","-DMAKHOS_USE_PEXT=0") },
+            @{ name="sse41-popcnt"; sym="freed_tier_ops_sse41_popcnt"; id=1; flags=@("-march=x86-64","-msse4.1","-mpopcnt","-DMAKHOS_NNUE_ALLOW_NON_AVX2=1","-DMAKHOS_USE_PEXT=0") },
+            @{ name="avx2"; sym="freed_tier_ops_avx2"; id=2; flags=@("-march=x86-64","-mavx2","-mfma","-mpopcnt","-mbmi","-DMAKHOS_USE_PEXT=0") },
+            @{ name="bmi2"; sym="freed_tier_ops_bmi2"; id=3; flags=@("-march=x86-64","-mavx2","-mfma","-mpopcnt","-mbmi","-mbmi2","-DMAKHOS_USE_PEXT=1") },
+            @{ name="avxvnni"; sym="freed_tier_ops_avxvnni"; id=4; flags=@("-march=x86-64","-mavx2","-mfma","-mpopcnt","-mbmi","-mbmi2","-mavxvnni","-DMAKHOS_USE_PEXT=1") },
+            @{ name="avx512vnni"; sym="freed_tier_ops_avx512vnni"; id=5; flags=@("-march=x86-64","-mavx512f","-mavx512bw","-mavx512dq","-mavx512vl","-mavx512vnni","-mpopcnt","-mbmi","-mbmi2","-DMAKHOS_USE_PEXT=1") }
+          )
+          $objs = @()
+          foreach ($t in $tiers) {
+            $obj = "$dir\tier_$($t.name).o"
+            clang @common @($t.flags) "-DMAKHOS_ISA_TIER=$($t.id)" "-DFREED_TIER_ID=$($t.id)" "-DFREED_TIER_NAME=$($t.name)" "-DFREED_TIER_ENTRY=$($t.sym)" -c native/freed_tier_tu.c -o $obj
+            if ($LASTEXITCODE -ne 0) { throw "tier $($t.name) failed" }
+            $objs += $obj
+          }
+          $base = @("-O3","-march=x86-64","-std=c17","-Wall","-Wextra","-Werror","-Wno-unused-function","-Inative",
+            "-DFREED_HAS_TIER_X86_64=1","-DFREED_HAS_TIER_SSE41_POPCNT=1","-DFREED_HAS_TIER_AVX2=1",
+            "-DFREED_HAS_TIER_BMI2=1","-DFREED_HAS_TIER_AVXVNNI=1","-DFREED_HAS_TIER_AVX512VNNI=1")
+          foreach ($src in "freed_inflate","freed_book","freed_uci","freed_main") {
+            $obj = "$dir\$src.o"
+            clang @base -c "native/$src.c" -o $obj
+            if ($LASTEXITCODE -ne 0) { throw "$src failed" }
+            $objs += $obj
+          }
+          clang @objs -o "$dir\freed.exe"
+          if ($LASTEXITCODE -ne 0) { throw "link freed.exe failed" }
+          & "$dir\freed.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "freed.exe --version failed" }
+
+      - name: Package Windows x64 archives
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '/', '-'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path build\release_universal\* -DestinationPath "dist\Freed-${version}-win-x64-universal.zip" -Force
+          Compress-Archive -Path build\release_standalone\freed.exe -DestinationPath "dist\Freed-${version}-win-x64-standalone-hce.zip" -Force
+          Get-ChildItem dist -Filter *.zip | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Encoding ascii "dist\SHA256SUMS-win-x64.txt"
+          Get-ChildItem dist
+
+      - name: Attest Windows x64 build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/SHA256SUMS-win-x64.txt
+
+      - name: Upload Windows x64 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist/*
+          if-no-files-found: error
+
+  # Note: macOS ARM64 (macos-14) release job is added in V3-P3 once ARCH=apple-silicon
+  # and NEON NNUE kernels land.
+
+  publish-release:
+    name: Publish Draft GitHub Release
+    needs:
+      - build-linux-x64
+      - build-windows-x64
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Combine checksums and publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat dist/SHA256SUMS-*.txt | sort -k2 > dist/SHA256SUMS.txt
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --draft \
+            --generate-notes \
+            --title "Freed ${GITHUB_REF_NAME}"
