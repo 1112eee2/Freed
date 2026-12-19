@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "Freed: Thai Makhos Engine"
+message: "If you use Freed in research, benchmarks, or tooling, please cite it using this metadata."
+type: software
+authors:
+  - alias: "1112eee2"
+repository-code: "https://github.com/1112eee2/Freed"
+url: "https://github.com/1112eee2/Freed"
+license: GPL-3.0-only
+version: "2.0.0"
+date-released: "2026-12-17"
+keywords:
+  - thai-checkers
+  - makhos
+  - draughts
+  - game-engine
+  - nnue
+  - alpha-beta
+  - endgame-tablebase

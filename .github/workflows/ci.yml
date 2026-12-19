@@ -25,13 +25,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Clang, LLD, LLVM, and Make toolchain
+      - name: Install Clang, clang-format, LLD, LLVM, and Make toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld llvm make
+          sudo apt-get install -y --no-install-recommends clang clang-format lld llvm make
           clang --version
+          clang-format --version
           ld.lld --version
           make --version | head -n 2
+
+      - name: Check C17 formatting (.clang-format)
+        run: make format-check
 
       - name: Syntax-check Linux universal build script
         run: |
@@ -43,12 +47,23 @@ jobs:
           make help
           make build perft verify ARCH=x86-64 CC=clang PYTHON=python
 
-      - name: GCC portability smoke (C17 -Wall -Wextra -Werror + Perft 8)
+      - name: Clang PGO profile-build + bench node-count parity
+        run: |
+          ./build/makhos_native bench | tee build/bench_clang_std.txt
+          make profile-build ARCH=x86-64 CC=clang BUILD_DIR=build/ci_clang_pgo
+          ./build/ci_clang_pgo/makhos_native bench | tee build/bench_clang_pgo.txt
+          python -B -c "import pathlib, re; p=lambda f: (int(re.search(r'Nodes searched\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1)), int(re.search(r'Nodes/second\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1))); sn, ss = p('build/bench_clang_std.txt'); pn, ps = p('build/bench_clang_pgo.txt'); assert sn == pn, f'Node mismatch: {sn} != {pn}'; print(f'Clang PGO parity OK: {pn} nodes | NPS {ss} -> {ps} ({(ps/ss-1)*100:+.1f}%)')"
+
+      - name: GCC portability smoke + PGO profile-build parity (C17 -Wall -Wextra -Werror + Perft 8)
         run: |
           gcc --version | head -n 1
           make build ARCH=x86-64 CC=gcc BUILD_DIR=build/ci_gcc
           ./build/ci_gcc/makhos_native perft 8 | tee build/ci_gcc/perft8.txt
           grep -Fx "depth 8: 14533014" build/ci_gcc/perft8.txt
+          ./build/ci_gcc/makhos_native bench | tee build/ci_gcc/bench_std.txt
+          make profile-build ARCH=x86-64 CC=gcc BUILD_DIR=build/ci_gcc_pgo
+          ./build/ci_gcc_pgo/makhos_native bench | tee build/ci_gcc_pgo/bench_pgo.txt
+          python -B -c "import pathlib, re; p=lambda f: (int(re.search(r'Nodes searched\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1)), int(re.search(r'Nodes/second\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1))); sn, ss = p('build/ci_gcc/bench_std.txt'); pn, ps = p('build/ci_gcc_pgo/bench_pgo.txt'); assert sn == pn, f'Node mismatch: {sn} != {pn}'; print(f'GCC PGO parity OK: {pn} nodes | NPS {ss} -> {ps} ({(ps/ss-1)*100:+.1f}%)')"
 
       - name: Build Universal Multi-ISA Linux bundle (6 tiers + CPUID + C4)
         run: |
@@ -112,6 +127,7 @@ jobs:
             throw "Perft(10) mismatch"
           }
           python -B -m makhos verify-native --executable build/makhos_native.exe
+          & build/makhos_native.exe bench
 
       - name: Verify build_orchestrator.ps1 (cpuid + x86-64 + bmi2 SP3B/Pool)
         shell: pwsh

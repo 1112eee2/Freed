@@ -1852,7 +1852,109 @@ MAKHOS_API uint64_t makhos_tb3_root_count(void) {
 }
 
 #ifndef MAKHOS_NO_MAIN
+#define MAKHOS_BENCH_DEFAULT_DEPTH 16
+#define MAKHOS_BENCH_HASH_POWER 18
+
+typedef struct {
+    const char *label;
+    const char *position;
+} MakhosBenchCase;
+
+/*
+ * Locked multi-phase benchmark suite (version 1) for regression gates and PGO
+ * training. Every position is reachable or rule-legal under RULESET.json and
+ * covers startpos, opening, middlegame, tactical king play, promotion races,
+ * pre-TB (7 pieces), and flying-king endgame (6 pieces).
+ */
+static const MakhosBenchCase MAKHOS_BENCH_CASES[] = {
+    {"startpos", "B:BM25,26,27,28,29,30,31,32:RM1,2,3,4,5,6,7,8"},
+    {"opening", "B:BM23,24,25,28,29,30,31,32:RM1,2,3,4,6,8,9,10"},
+    {"middlegame_a", "R:BM13,14,26,27,28,29,32:RM1,4,6,7,8,15,19"},
+    {"middlegame_b", "B:BM21,22,24,25,30,31,32:RM1,2,4,6,10,14,16"},
+    {"tactical_king", "R:BM12,17,20,22,25,26,30:RM1,3,4,7,9:RK24"},
+    {"promotion_race", "B:BM18,21,26,30,32:RM1,2,9,10,13"},
+    {"pre_tb_7", "B:BM22,27:BK16:RM10,13,14:RK8"},
+    {"king_endgame_6", "R:BK2,19:BM27:RK8,29:RM13"},
+};
+
+static int command_bench(int depth) {
+    const size_t case_count = sizeof(MAKHOS_BENCH_CASES) / sizeof(MAKHOS_BENCH_CASES[0]);
+    uint64_t total_nodes = 0U;
+    makhos_ensure_qpc_freq();
+    double suite_start = search_now_seconds();
+
+    for (size_t index = 0U; index < case_count; ++index) {
+        const MakhosBenchCase *entry = &MAKHOS_BENCH_CASES[index];
+        Position position;
+        if (!parse_position(entry->position, &position)) {
+            fprintf(stderr, "bench: invalid position %s: %s\n", entry->label, entry->position);
+            return 1;
+        }
+        MakhosSearchResult result;
+        double pos_start = search_now_seconds();
+        int status = makhos_search(
+            position.red,
+            position.black,
+            position.kings,
+            (int)position.turn,
+            (int)position.reversible_plies,
+            depth,
+            0,
+            80,
+            3,
+            MAKHOS_BENCH_HASH_POWER,
+            NULL,
+            0U,
+            &result
+        );
+        double pos_sec = search_now_seconds() - pos_start;
+        if (status != 0) {
+            fprintf(
+                stderr,
+                "bench: search failed on %s with status %d\n",
+                entry->label,
+                status
+            );
+            return status;
+        }
+        if (pos_sec < 0.0) pos_sec = 0.0;
+        uint64_t pos_ms = (uint64_t)(pos_sec * 1000.0 + 0.5);
+        uint64_t pos_nps = pos_sec > 0.0 ? (uint64_t)((double)result.nodes / pos_sec) : 0U;
+        total_nodes += result.nodes;
+        printf(
+            "Position %zu/%zu (%s): depth %u score %d nodes %" PRIu64
+            " time %" PRIu64 "ms nps %" PRIu64 "\n",
+            index + 1U,
+            case_count,
+            entry->label,
+            result.depth,
+            result.score,
+            result.nodes,
+            pos_ms,
+            pos_nps
+        );
+    }
+
+    double total_sec = search_now_seconds() - suite_start;
+    if (total_sec < 0.0) total_sec = 0.0;
+    uint64_t total_ms = (uint64_t)(total_sec * 1000.0 + 0.5);
+    uint64_t total_nps = total_sec > 0.0 ? (uint64_t)((double)total_nodes / total_sec) : 0U;
+    printf("===========================\n");
+    printf("Total time (ms) : %" PRIu64 "\n", total_ms);
+    printf("Nodes searched  : %" PRIu64 "\n", total_nodes);
+    printf("Nodes/second    : %" PRIu64 "\n", total_nps);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if ((argc == 2 || argc == 3) && strcmp(argv[1], "bench") == 0) {
+        int depth = MAKHOS_BENCH_DEFAULT_DEPTH;
+        if (argc == 3 && !parse_bounded_int(argv[2], 1, 24, &depth)) {
+            fprintf(stderr, "bench requires DEPTH in 1..24\n");
+            return 1;
+        }
+        return command_bench(depth);
+    }
     if (argc == 3 && strcmp(argv[1], "moves") == 0) {
         return command_moves(argv[2]);
     }
@@ -1918,6 +2020,7 @@ int main(int argc, char **argv) {
     fprintf(
         stderr,
         "usage:\n"
+        "  makhos_native bench [DEPTH]\n"
         "  makhos_native perft DEPTH\n"
         "  makhos_native moves POSITION\n"
         "  makhos_native moves-state POSITION CLOCK\n"
