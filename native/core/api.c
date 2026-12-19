@@ -161,8 +161,8 @@ MAKHOS_API int makhos_evaluate(uint32_t red, uint32_t black, uint32_t kings, int
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
     int32_t output_sum = 0;
-    if (!native_nnue_features(position, RED, red_features, &red_count) ||
-        !native_nnue_features(position, BLACK, black_features, &black_count) ||
+    if (!native_nnue_features(position, RED, red_features, &red_count, false) ||
+        !native_nnue_features(position, BLACK, black_features, &black_count, false) ||
         !makhos_nnue_incremental_refresh(native_nnue_model, &accumulator, red_features, red_count,
                                          black_features, black_count) ||
 #if MAKHOS_NNUE_ALLOW_NON_AVX2 || (defined(MAKHOS_ISA_TIER) && (MAKHOS_ISA_TIER <= 1))
