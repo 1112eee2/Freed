@@ -429,10 +429,12 @@ enum { SEARCH_TT_EMPTY = 0, SEARCH_TT_EXACT = 1, SEARCH_TT_LOWER = 2, SEARCH_TT_
 
 #if MAKHOS_TT_CLUSTER16
 #define NATIVE_TT_WORDS 2
+#define MAKHOS_TT_EVAL_NONE ((int16_t)(-32768))
 typedef union {
     struct {
         uint64_t key;
-        int32_t score;
+        int16_t score;
+        int16_t static_eval;
         uint16_t move_sig;
         int8_t depth;
         uint8_t flag_gen;
@@ -442,6 +444,7 @@ typedef union {
     _Atomic uint64_t atomic_words[NATIVE_TT_WORDS];
 #endif
 } NativeTTEntry;
+_Static_assert(sizeof(NativeTTEntry) == 16, "NativeTTEntry must be 16 bytes");
 #else
 #define NATIVE_TT_WORDS 5
 typedef union {
@@ -672,6 +675,9 @@ typedef struct {
     uint64_t cached_root_key;
     Move cached_root_best;
     bool has_cached_root_best;
+    int last_root_score;
+    uint8_t last_root_turn;
+    bool has_last_root_score;
 #if MAKHOS_ITERATIVE_SESSION
     bool session_active;
     Position session_root;

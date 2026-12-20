@@ -176,8 +176,9 @@ class TimeManager:
         opp_inc_ms: int = 0,
         moves_to_go: int | None = None,
         pieces: int | None = None,
+        clock_off: bool = False,
     ) -> tuple[int, int]:
-        """SmartTime v2: front-loaded 11-16p middlegame clock calibrated to TB6 horizon."""
+        """SmartTime v2/v3: front-loaded 11-16p middlegame clock calibrated to TB6 horizon."""
         if my_time_ms <= 0:
             return (50, 100)
         if moves_to_go and moves_to_go > 0:
@@ -190,6 +191,9 @@ class TimeManager:
             elif pieces >= 9:
                 mtg = 9.5
                 opt_ratio = 0.78
+            elif clock_off:
+                mtg = 6.5
+                opt_ratio = 0.80
             else:
                 mtg = 11.5
                 opt_ratio = 0.62

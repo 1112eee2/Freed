@@ -440,6 +440,13 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
     double instability = 0.0;
     int prev_completed_score = 0;
     bool has_prev_score = false;
+    int prev2_completed_score = 0;
+    bool has_prev2_score = false;
+    uint64_t root_move_nodes[256];
+    uint64_t iter_root_nodes[256];
+    const bool track_root_nodes = root_moves->count <= 256U;
+    bool has_root_move_nodes = false;
+    memset(root_move_nodes, 0, sizeof(root_move_nodes));
     uint64_t root_key = SEARCH_KEY_FOR(search_clock_off(context), root);
     if (start_depth > 1 && context->has_cached_root_best && context->cached_root_key == root_key) {
         previous_best = context->cached_root_best;
@@ -451,8 +458,41 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
 #if MAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH
         if (lazy_smp_helper_skips_depth(lazy_worker_index, depth)) continue;
 #endif
-        order_search_moves(context, root, root_moves->moves, root_moves->count,
-                           has_previous_best ? &previous_best : NULL, 0);
+        if (track_root_nodes && has_root_move_nodes && has_previous_best && root_moves->count > 1) {
+            uint32_t best_idx = 0;
+            bool found_best = false;
+            for (uint32_t i = 0; i < root_moves->count; ++i) {
+                if (same_move(&root_moves->moves[i], &previous_best)) {
+                    best_idx = i;
+                    found_best = true;
+                    break;
+                }
+            }
+            if (found_best && best_idx != 0) {
+                Move tmp_m = root_moves->moves[0];
+                root_moves->moves[0] = root_moves->moves[best_idx];
+                root_moves->moves[best_idx] = tmp_m;
+                uint64_t tmp_n = root_move_nodes[0];
+                root_move_nodes[0] = root_move_nodes[best_idx];
+                root_move_nodes[best_idx] = tmp_n;
+            }
+            uint32_t sort_start = found_best ? 1U : 0U;
+            for (uint32_t i = sort_start + 1U; i < root_moves->count; ++i) {
+                Move cur_m = root_moves->moves[i];
+                uint64_t cur_n = root_move_nodes[i];
+                uint32_t j = i;
+                while (j > sort_start && root_move_nodes[j - 1] < cur_n) {
+                    root_moves->moves[j] = root_moves->moves[j - 1];
+                    root_move_nodes[j] = root_move_nodes[j - 1];
+                    --j;
+                }
+                root_moves->moves[j] = cur_m;
+                root_move_nodes[j] = cur_n;
+            }
+        } else {
+            order_search_moves(context, root, root_moves->moves, root_moves->count,
+                               has_previous_best ? &previous_best : NULL, 0);
+        }
 #if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_NATIVE_LAZY_SMP_ROOT_ROTATION
         /* Worker zero retains the ordinary root order.  Helpers use a small,
          * deterministic rotation only at the root to diversify TT discovery
@@ -504,6 +544,9 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 if (context->stopped) break;
             }
 #endif
+            if (track_root_nodes) {
+                iter_root_nodes[index] = context->nodes - move_start_nodes;
+            }
             if (score > iteration_score) {
                 iteration_score = score;
                 iteration_move = *move;
@@ -522,6 +565,10 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
             if (score > alpha) alpha = score;
         }
         if (context->stopped) break;
+        if (track_root_nodes) {
+            memcpy(root_move_nodes, iter_root_nodes, (size_t)root_moves->count * sizeof(uint64_t));
+            has_root_move_nodes = true;
+        }
 
         completed_move = iteration_move;
         completed_score = iteration_score;
@@ -562,12 +609,26 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 }
             }
             double falling = 1.0;
-            if (has_prev_score && depth >= 6 && abs_score < 300000 &&
-                prev_completed_score > -300000 && prev_completed_score < 300000) {
-                int drop = prev_completed_score - completed_score;
+            if (depth >= 6 && abs_score < 300000) {
+                int drop = 0;
+                if (has_prev_score && prev_completed_score > -300000 &&
+                    prev_completed_score < 300000) {
+                    int d1 = prev_completed_score - completed_score;
+                    if (d1 > drop) drop = d1;
+                }
+                if (has_prev2_score && prev2_completed_score > -300000 &&
+                    prev2_completed_score < 300000) {
+                    int d2 = prev2_completed_score - completed_score;
+                    if (d2 > drop) drop = d2;
+                }
+                if (context->has_last_root_score && context->last_root_turn == root.turn &&
+                    context->last_root_score > -300000 && context->last_root_score < 300000) {
+                    int dt = context->last_root_score - completed_score;
+                    if (dt > drop) drop = dt;
+                }
                 if (drop > 12) {
-                    falling = 1.0 + (double)(drop - 12) / 80.0;
-                    if (falling > 1.75) falling = 1.75;
+                    falling = 1.0 + (double)(drop - 12) / 75.0;
+                    if (falling > 1.85) falling = 1.85;
                 }
             }
             /* 3. nodeTM: scale soft deadline by dominant root-move node share */
@@ -584,6 +645,10 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
             if (scale > 2.35) scale = 2.35;
             double eff_soft = context->soft_time_sec * scale;
             if (eff_soft > max_sec) eff_soft = max_sec;
+            if (has_prev_score) {
+                prev2_completed_score = prev_completed_score;
+                has_prev2_score = true;
+            }
             prev_completed_score = completed_score;
             has_prev_score = true;
             if (depth >= 12 && best_frac_ema > 0.90 && instability < 0.05 && falling <= 1.0 &&
@@ -604,6 +669,12 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
 
     if (context->allocation_failed) {
         return 2;
+    }
+    if (lazy_worker_index == 0 && completed_depth >= 6 && completed_score > -300000 &&
+        completed_score < 300000) {
+        context->last_root_score = completed_score;
+        context->last_root_turn = root.turn;
+        context->has_last_root_score = true;
     }
 
     result->score = completed_score;

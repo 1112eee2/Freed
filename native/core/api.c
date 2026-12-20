@@ -371,6 +371,9 @@ static int clear_native_search(void *handle, bool clear_tt) {
     memset(context->killer_count, 0, sizeof(context->killer_count));
     memset(context->history, 0, sizeof(context->history));
     context->has_cached_root_best = false;
+    context->last_root_score = 0;
+    context->last_root_turn = 0;
+    context->has_last_root_score = false;
     context->history_lookup_ready = false;
     context->move_arena_top = 0U;
     context->filtered_history_ready = false;
@@ -1125,6 +1128,10 @@ MAKHOS_API int makhos_search_set_max_nodes(void *handle, uint64_t max_nodes) {
 }
 
 MAKHOS_API int makhos_smart_time_v2_available(void) {
+    return 1;
+}
+
+MAKHOS_API int makhos_smart_time_v3_available(void) {
     return 1;
 }
 
