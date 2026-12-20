@@ -1,5 +1,7 @@
 # Freed
 
+> 🌐 **Language:** **🇺🇸 English** | **[🇹🇭 คู่มือภาษาไทยแบบจับมือสอน — วิธีโหลดไปเล่นทันที (README_TH.md)](README_TH.md)**
+
 [![Freed CI](https://github.com/1112eee2/Freed/actions/workflows/ci.yml/badge.svg)](https://github.com/1112eee2/Freed/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-2.0.0-brightgreen.svg)](pyproject.toml)
@@ -57,9 +59,18 @@ python -B -m unittest discover -s tests -p "test_*.py"
 python -B tools/nnue2/gen_nnue_sha_header.py --check
 ```
 
-## Quick Start & UCI Usage
+## Quick Start & Downloads
 
-1. Download and verify the Universal bundle (and optional DOE Opening Book) automatically with `freed setup`:
+> 🇹🇭 **ผู้ใช้ทั่วไป (ภาษาไทย):** อ่านวิธีดาวน์โหลดและเปิดเล่นกับบอททีละขั้นได้ที่ **[README_TH.md](README_TH.md)**
+
+### Option 1: Play Immediately on Windows (Zero Python Required)
+
+- **All-in-One Desktop App (`MakhosArena` + `Freed V2`):** Download **`Freed-v2.0.0-PlayNow-win-x64.zip`** from [Releases](https://github.com/1112eee2/Freed/releases/tag/v2.0.0), extract anywhere, and double-click **`MakhosArena.exe`** — Freed V2 is pre-loaded automatically as your opponent (switch sides or switch to 2-player mode from **Game → Play Mode** or the toolbar bot icon).
+- **Standalone UCI Engine (`freed.exe` — Stockfish-style single binary):** Download **`Freed-v2.0.0-win-x64.zip`** — pure C17 6-tier Multi-ISA binary (`x86-64` / `SSE4.1` / `AVX2` / `BMI2` / `AVX-VNNI` / `AVX-512 VNNI`, auto-dispatched via CPUID at startup, `KERNEL32.dll` only) bundled with `model.mknnue` and `freed.exe.tune`. Auto-loads `model.mknnue` beside `freed.exe` with zero Python installation.
+
+### Option 2: Python CLI & Developer Setup (`freed setup`)
+
+1. Download and verify the Python runtime bundle (and optional DOE Opening Book) automatically with `freed setup`:
 
 ```bash
 python -m makhos setup --all             # downloads & verifies v2.0.0 Universal bundle + Opening Book (SHA-256)
@@ -67,7 +78,7 @@ python -m makhos setup --verify          # offline SHA-256 audit of installed bi
 python -m makhos setup --join-tb6 build  # stream-join tb6_np80.compact.bin.part1..3 and verify SHA-256
 ```
 
-   Or manually download **`Freed-v2.0.0-win-x64-universal.zip`** and **`Freed-v2.0.0-doe-opening-book.mkbook.gz`** from [Releases](https://github.com/1112eee2/Freed/releases).
+   Or manually download **`Freed-v2.0.0-win-x64.zip`** (standalone `freed.exe`) and **`Freed-v2.0.0-doe-opening-book.mkbook.gz`** from [Releases](https://github.com/1112eee2/Freed/releases).
 2. *(Optional)* Place the 4–6 piece 80-ply tablebases in `build\` (see [Tablebases](#tablebases)).
 3. Run over UCI, play in the terminal, or connect from [**MakhosArena**](https://github.com/1112eee2/MakhosArena):
 
