@@ -161,8 +161,8 @@ MAKHOS_API int makhos_evaluate(uint32_t red, uint32_t black, uint32_t kings, int
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
     int32_t output_sum = 0;
-    if (!native_nnue_features(position, RED, red_features, &red_count) ||
-        !native_nnue_features(position, BLACK, black_features, &black_count) ||
+    if (!native_nnue_features(position, RED, red_features, &red_count, false) ||
+        !native_nnue_features(position, BLACK, black_features, &black_count, false) ||
         !makhos_nnue_incremental_refresh(native_nnue_model, &accumulator, red_features, red_count,
                                          black_features, black_count) ||
 #if MAKHOS_NNUE_ALLOW_NON_AVX2 || (defined(MAKHOS_ISA_TIER) && (MAKHOS_ISA_TIER <= 1))
@@ -371,6 +371,9 @@ static int clear_native_search(void *handle, bool clear_tt) {
     memset(context->killer_count, 0, sizeof(context->killer_count));
     memset(context->history, 0, sizeof(context->history));
     context->has_cached_root_best = false;
+    context->last_root_score = 0;
+    context->last_root_turn = 0;
+    context->has_last_root_score = false;
     context->history_lookup_ready = false;
     context->move_arena_top = 0U;
     context->filtered_history_ready = false;
@@ -1125,6 +1128,10 @@ MAKHOS_API int makhos_search_set_max_nodes(void *handle, uint64_t max_nodes) {
 }
 
 MAKHOS_API int makhos_smart_time_v2_available(void) {
+    return 1;
+}
+
+MAKHOS_API int makhos_smart_time_v3_available(void) {
     return 1;
 }
 

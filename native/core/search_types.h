@@ -429,10 +429,12 @@ enum { SEARCH_TT_EMPTY = 0, SEARCH_TT_EXACT = 1, SEARCH_TT_LOWER = 2, SEARCH_TT_
 
 #if MAKHOS_TT_CLUSTER16
 #define NATIVE_TT_WORDS 2
+#define MAKHOS_TT_EVAL_NONE ((int16_t)(-32768))
 typedef union {
     struct {
         uint64_t key;
-        int32_t score;
+        int16_t score;
+        int16_t static_eval;
         uint16_t move_sig;
         int8_t depth;
         uint8_t flag_gen;
@@ -442,6 +444,7 @@ typedef union {
     _Atomic uint64_t atomic_words[NATIVE_TT_WORDS];
 #endif
 } NativeTTEntry;
+_Static_assert(sizeof(NativeTTEntry) == 16, "NativeTTEntry must be 16 bytes");
 #else
 #define NATIVE_TT_WORDS 5
 typedef union {
@@ -672,6 +675,9 @@ typedef struct {
     uint64_t cached_root_key;
     Move cached_root_best;
     bool has_cached_root_best;
+    int last_root_score;
+    uint8_t last_root_turn;
+    bool has_last_root_score;
 #if MAKHOS_ITERATIVE_SESSION
     bool session_active;
     Position session_root;
@@ -836,7 +842,7 @@ u3_compute_dual_delta(const Position *MAKHOS_RESTRICT parent, const Position *MA
                       uint16_t rem_b[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *MAKHOS_RESTRICT rc_out,
                       uint16_t add_r[MAKHOS_NNUE_MAX_ACTIVE],
                       uint16_t add_b[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *MAKHOS_RESTRICT ac_out,
-                      uint32_t *MAKHOS_RESTRICT child_occ_out) {
+                      uint32_t *MAKHOS_RESTRICT child_occ_out, bool pin_clock_zero) {
     uint32_t parent_occ = parent->red | parent->black;
     uint32_t child_occ = child->red | child->black;
     *child_occ_out = child_occ;
@@ -861,17 +867,19 @@ u3_compute_dual_delta(const Position *MAKHOS_RESTRICT parent, const Position *MA
             ++ac;
         }
     }
-    uint16_t parent_bucket = U3_CLK_BUCKET[parent->reversible_plies];
-    uint16_t child_bucket = U3_CLK_BUCKET[child->reversible_plies];
-    if (parent_bucket != child_bucket) {
-        uint16_t rclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
-        uint16_t aclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
-        rem_b[rc] = rclk;
-        rem_r[rc] = rclk;
-        ++rc;
-        add_b[ac] = aclk;
-        add_r[ac] = aclk;
-        ++ac;
+    if (!pin_clock_zero) {
+        uint16_t parent_bucket = U3_CLK_BUCKET[parent->reversible_plies];
+        uint16_t child_bucket = U3_CLK_BUCKET[child->reversible_plies];
+        if (parent_bucket != child_bucket) {
+            uint16_t rclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
+            uint16_t aclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
+            rem_b[rc] = rclk;
+            rem_r[rc] = rclk;
+            ++rc;
+            add_b[ac] = aclk;
+            add_r[ac] = aclk;
+            ++ac;
+        }
     }
     if (changed != 0U) {
         uint32_t m4 = (changed | (changed >> 4)) & UINT32_C(0x0FFFFFFF) &
@@ -941,10 +949,13 @@ static uint16_t native_nnue_piece_feature(Position position, int square, uint8_t
     return (uint16_t)(category * 32U + canonical);
 }
 
+static inline bool search_clock_off(const NativeSearchContext *context);
+
 static bool native_nnue_features(Position position, uint8_t perspective,
-                                 uint16_t output[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *count) {
+                                 uint16_t output[MAKHOS_NNUE_MAX_ACTIVE], uint32_t *count,
+                                 bool pin_clock_zero) {
     if (output == NULL || count == NULL || (perspective != RED && perspective != BLACK) ||
-        position.reversible_plies >= 80) {
+        (!pin_clock_zero && position.reversible_plies >= 80)) {
         set_error("NNUE position cannot be encoded");
         return false;
     }
@@ -963,8 +974,10 @@ static bool native_nnue_features(Position position, uint8_t perspective,
         output[used++] = feat;
         ccat[feat & 31U] = (uint8_t)((feat >> 5U) + 1U);
     }
-    uint16_t bucket =
-        position.reversible_plies == 0 ? 0U : (uint16_t)(1U + position.reversible_plies / 10U);
+    uint16_t bucket = pin_clock_zero ? 0U
+                                     : (position.reversible_plies == 0
+                                            ? 0U
+                                            : (uint16_t)(1U + position.reversible_plies / 10U));
     output[used++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + bucket);
     for (uint32_t e = 0U; e < 49U; ++e) {
         uint8_t ca = ccat[U3_PAIR_A[e]];
@@ -987,8 +1000,10 @@ static bool native_nnue_features(Position position, uint8_t perspective,
         }
         output[used++] = native_nnue_piece_feature(position, square, perspective);
     }
-    uint16_t bucket =
-        position.reversible_plies == 0 ? 0U : (uint16_t)(1U + position.reversible_plies / 10U);
+    uint16_t bucket = pin_clock_zero ? 0U
+                                     : (position.reversible_plies == 0
+                                            ? 0U
+                                            : (uint16_t)(1U + position.reversible_plies / 10U));
     output[used++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + bucket);
 #endif
     *count = used;
@@ -1008,6 +1023,7 @@ static void native_nnue_initialize_stack(NativeSearchContext *context) {
 }
 
 static bool native_nnue_refresh_root(NativeSearchContext *context, Position root) {
+    const bool pin_clock_zero = search_clock_off(context);
     uint16_t red[MAKHOS_NNUE_MAX_ACTIVE];
     uint16_t black[MAKHOS_NNUE_MAX_ACTIVE];
     uint32_t red_count = 0U;
@@ -1017,8 +1033,8 @@ static bool native_nnue_refresh_root(NativeSearchContext *context, Position root
     memset(&root_acc, 0, sizeof(root_acc));
     root_acc.magic = INCREMENTAL_ACCUMULATOR_MAGIC;
     if (MAKHOS_UNLIKELY(native_nnue_model == NULL ||
-                        !native_nnue_features(root, RED, red, &red_count) ||
-                        !native_nnue_features(root, BLACK, black, &black_count) ||
+                        !native_nnue_features(root, RED, red, &red_count, pin_clock_zero) ||
+                        !native_nnue_features(root, BLACK, black, &black_count, pin_clock_zero) ||
                         !makhos_nnue_incremental_refresh(native_nnue_model, &root_acc, red,
                                                          red_count, black, black_count))) {
         context->allocation_failed = true;
@@ -1032,8 +1048,9 @@ static bool native_nnue_refresh_root(NativeSearchContext *context, Position root
     context->nnue_pc[0][1] = root_acc.piece_count[1];
 #endif
 #else
-    if (native_nnue_model == NULL || !native_nnue_features(root, RED, red, &red_count) ||
-        !native_nnue_features(root, BLACK, black, &black_count) ||
+    if (native_nnue_model == NULL ||
+        !native_nnue_features(root, RED, red, &red_count, pin_clock_zero) ||
+        !native_nnue_features(root, BLACK, black, &black_count, pin_clock_zero) ||
         !makhos_nnue_incremental_refresh(native_nnue_model, &context->nnue_stack[0], red, red_count,
                                          black, black_count)) {
         context->allocation_failed = true;
@@ -1054,9 +1071,9 @@ static bool native_nnue_perspective_delta(Position parent, Position child, uint8
                                           uint16_t removed[MAKHOS_NNUE_MAX_ACTIVE],
                                           uint32_t *removed_count,
                                           uint16_t added[MAKHOS_NNUE_MAX_ACTIVE],
-                                          uint32_t *added_count) {
-    if ((perspective != RED && perspective != BLACK) || parent.reversible_plies >= 80 ||
-        child.reversible_plies >= 80) {
+                                          uint32_t *added_count, bool pin_clock_zero) {
+    if ((perspective != RED && perspective != BLACK) ||
+        (!pin_clock_zero && (parent.reversible_plies >= 80 || child.reversible_plies >= 80))) {
         set_error("NNUE delta position cannot be encoded");
         return false;
     }
@@ -1079,13 +1096,15 @@ static bool native_nnue_perspective_delta(Position parent, Position child, uint8
             added[(*added_count)++] = native_nnue_piece_feature(child, square, perspective);
         }
     }
-    uint16_t parent_bucket =
-        parent.reversible_plies == 0 ? 0U : (uint16_t)(1U + parent.reversible_plies / 10U);
-    uint16_t child_bucket =
-        child.reversible_plies == 0 ? 0U : (uint16_t)(1U + child.reversible_plies / 10U);
-    if (parent_bucket != child_bucket) {
-        removed[(*removed_count)++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
-        added[(*added_count)++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
+    if (!pin_clock_zero) {
+        uint16_t parent_bucket =
+            parent.reversible_plies == 0 ? 0U : (uint16_t)(1U + parent.reversible_plies / 10U);
+        uint16_t child_bucket =
+            child.reversible_plies == 0 ? 0U : (uint16_t)(1U + child.reversible_plies / 10U);
+        if (parent_bucket != child_bucket) {
+            removed[(*removed_count)++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
+            added[(*added_count)++] = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
+        }
     }
 #if MAKHOS_NNUE_U3
     uint64_t seen_edges = 0U;
@@ -1128,13 +1147,14 @@ static bool native_nnue_perspective_delta(Position parent, Position child, uint8
 
 static bool native_nnue_materialize_child(NativeSearchContext *context, Position child,
                                           int child_ply) {
+    const bool pin_clock_zero = search_clock_off(context);
     if (MAKHOS_UNLIKELY(child_ply < 1 || child_ply > MAKHOS_SEARCH_MAX_PLY)) {
         set_error("NNUE child ply is invalid");
         context->allocation_failed = true;
         context->stopped = true;
         return false;
     }
-    if (MAKHOS_UNLIKELY(child.reversible_plies >= 80)) {
+    if (MAKHOS_UNLIKELY(!pin_clock_zero && child.reversible_plies >= 80)) {
 #if MAKHOS_NNUE_FAST_AVX2
         context->nnue_slot[child_ply] = (uint8_t)child_ply;
         memset(context->nnue_sums[child_ply], 0, sizeof(context->nnue_sums[child_ply]));
@@ -1163,7 +1183,7 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
 #endif
     Position parent = context->line[child_ply - 1];
 #if MAKHOS_NNUE_U3
-    if (MAKHOS_UNLIKELY(parent.reversible_plies >= 80)) {
+    if (MAKHOS_UNLIKELY(!pin_clock_zero && parent.reversible_plies >= 80)) {
         set_error("NNUE delta position cannot be encoded");
         context->allocation_failed = true;
         context->stopped = true;
@@ -1177,7 +1197,7 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
     uint32_t ac = 0U;
     uint32_t child_occ = 0U;
     u3_compute_dual_delta(&context->line[child_ply - 1], &child, rem_r, rem_b, &rc, add_r, add_b,
-                          &ac, &child_occ);
+                          &ac, &child_occ, pin_clock_zero);
     if (rc == 0U && ac == 0U) {
         context->nnue_slot[child_ply] = parent_slot;
         context->nnue_valid[child_ply] = 1U;
@@ -1217,7 +1237,7 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
     uint32_t removed_count;
     uint32_t added_count;
     if (!native_nnue_perspective_delta(parent, child, RED, removed, &removed_count, added,
-                                       &added_count)) {
+                                       &added_count, pin_clock_zero)) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
@@ -1239,7 +1259,7 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
     }
 #endif
     if (!native_nnue_perspective_delta(parent, child, BLACK, removed, &removed_count, added,
-                                       &added_count)) {
+                                       &added_count, pin_clock_zero)) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;
@@ -1273,11 +1293,11 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
     uint32_t removed_count;
     uint32_t added_count;
     if (!native_nnue_perspective_delta(parent, child, RED, removed, &removed_count, added,
-                                       &added_count) ||
+                                       &added_count, pin_clock_zero) ||
         !makhos_nnue_avx2_update(native_nnue_model, &candidate, RED, removed, removed_count, added,
                                  added_count) ||
         !native_nnue_perspective_delta(parent, child, BLACK, removed, &removed_count, added,
-                                       &added_count) ||
+                                       &added_count, pin_clock_zero) ||
         !makhos_nnue_avx2_update(native_nnue_model, &candidate, BLACK, removed, removed_count,
                                  added, added_count)) {
         context->allocation_failed = true;
@@ -1378,7 +1398,8 @@ static int native_nnue_score_from_sum(int32_t output_sum) {
 
 static int native_nnue_evaluate(NativeSearchContext *context, Position position,
                                 uint8_t perspective, int ply) {
-    if (position.reversible_plies >= 80) return 0;
+    const bool pin_clock_zero = context != NULL && search_clock_off(context);
+    if (!pin_clock_zero && position.reversible_plies >= 80) return 0;
     int32_t output_sum = 0;
 #if MAKHOS_NNUE_FAST_AVX2
     if (MAKHOS_UNLIKELY(context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
@@ -1430,8 +1451,8 @@ static int native_nnue_evaluate(NativeSearchContext *context, Position position,
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
     int32_t refreshed_sum = 0;
-    if (!native_nnue_features(position, RED, red, &red_count) ||
-        !native_nnue_features(position, BLACK, black, &black_count) ||
+    if (!native_nnue_features(position, RED, red, &red_count, pin_clock_zero) ||
+        !native_nnue_features(position, BLACK, black, &black_count, pin_clock_zero) ||
         !makhos_nnue_incremental_eval_full(native_nnue_model, red, red_count, black, black_count,
                                            perspective, &refreshed_sum) ||
         refreshed_sum != output_sum) {
@@ -1449,7 +1470,8 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
                                          uint8_t perspective, int ply) {
 #if defined(MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL) && MAKHOS_HAS_NNUE_LEAF_DELTA_EVAL &&                 \
     MAKHOS_NNUE_FAST_AVX2 && MAKHOS_NNUE_U3 && MAKHOS_NNUE_U2 && MAKHOS_NNUE_SPARSE_L1
-    if (position->reversible_plies >= 80) return 0;
+    const bool pin_clock_zero = context != NULL && search_clock_off(context);
+    if (!pin_clock_zero && position->reversible_plies >= 80) return 0;
     if (MAKHOS_UNLIKELY(context == NULL || ply < 0 || ply > MAKHOS_SEARCH_MAX_PLY ||
                         (perspective != RED && perspective != BLACK))) {
         if (context != NULL) {
@@ -1475,7 +1497,7 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
             return 0;
         }
         const Position *parent = &context->line[ply - 1];
-        if (MAKHOS_UNLIKELY(parent->reversible_plies >= 80)) {
+        if (MAKHOS_UNLIKELY(!pin_clock_zero && parent->reversible_plies >= 80)) {
             set_error("NNUE delta position cannot be encoded");
             context->allocation_failed = true;
             context->stopped = true;
@@ -1488,7 +1510,8 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
         uint32_t rc = 0U;
         uint32_t ac = 0U;
         uint32_t child_occ = 0U;
-        u3_compute_dual_delta(parent, position, rem_r, rem_b, &rc, add_r, add_b, &ac, &child_occ);
+        u3_compute_dual_delta(parent, position, rem_r, rem_b, &rc, add_r, add_b, &ac, &child_occ,
+                              pin_clock_zero);
         const uint8_t pslot = context->nnue_slot[ply - 1];
         const size_t bucket = u2_piece_bucket((uint8_t)count_bits(child_occ));
         if (rc == 0U && ac == 0U) {
@@ -1515,8 +1538,8 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
     uint32_t red_count = 0U;
     uint32_t black_count = 0U;
     int32_t refreshed_sum = 0;
-    if (!native_nnue_features(*position, RED, red, &red_count) ||
-        !native_nnue_features(*position, BLACK, black, &black_count) ||
+    if (!native_nnue_features(*position, RED, red, &red_count, pin_clock_zero) ||
+        !native_nnue_features(*position, BLACK, black, &black_count, pin_clock_zero) ||
         !makhos_nnue_incremental_eval_full(native_nnue_model, red, red_count, black, black_count,
                                            perspective, &refreshed_sum) ||
         refreshed_sum != output_sum) {

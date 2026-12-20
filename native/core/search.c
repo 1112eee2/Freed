@@ -236,9 +236,43 @@ static int score_to_tt_band(int score, int ply, bool tb_plies) {
 #define score_from_tt(score, ply) score_from_tt_band((score), (ply), search_tb_ply_scores(context))
 #define score_to_tt(score, ply) score_to_tt_band((score), (ply), search_tb_ply_scores(context))
 
+#if MAKHOS_TT_CLUSTER16
+static inline int16_t pack_tt16_score(int score) {
+    if (score >= MAKHOS_SEARCH_MATE - 1000) {
+        int v = 31000 + (score - (MAKHOS_SEARCH_MATE - 1000));
+        return (int16_t)(v > 32000 ? 32000 : v);
+    }
+    if (score <= -MAKHOS_SEARCH_MATE + 1000) {
+        int v = -31000 + (score + (MAKHOS_SEARCH_MATE - 1000));
+        return (int16_t)(v < -32000 ? -32000 : v);
+    }
+    if (score >= MAKHOS_SEARCH_TB_BAND - MAKHOS_SEARCH_TB_PLY_WINDOW) {
+        int v = 28000 + (score - (MAKHOS_SEARCH_TB_BAND - MAKHOS_SEARCH_TB_PLY_WINDOW));
+        return (int16_t)(v > 30500 ? 30500 : v);
+    }
+    if (score <= -MAKHOS_SEARCH_TB_BAND + MAKHOS_SEARCH_TB_PLY_WINDOW) {
+        int v = -28000 + (score + (MAKHOS_SEARCH_TB_BAND - MAKHOS_SEARCH_TB_PLY_WINDOW));
+        return (int16_t)(v < -30500 ? -30500 : v);
+    }
+    if (score > 27999) score = 27999;
+    if (score < -27999) score = -27999;
+    return (int16_t)score;
+}
+
+static inline int unpack_tt16_score(int16_t packed) {
+    int p = (int)packed;
+    if (p >= 31000) return (MAKHOS_SEARCH_MATE - 1000) + (p - 31000);
+    if (p <= -31000) return -(MAKHOS_SEARCH_MATE - 1000) + (p + 31000);
+    if (p >= 28000) return (MAKHOS_SEARCH_TB_BAND - MAKHOS_SEARCH_TB_PLY_WINDOW) + (p - 28000);
+    if (p <= -28000) return -(MAKHOS_SEARCH_TB_BAND - MAKHOS_SEARCH_TB_PLY_WINDOW) + (p + 28000);
+    return p;
+}
+#endif
+
 #if MAKHOS_LOCKLESS_TT && MAKHOS_TT_CLUSTER16
 static int store_native_tt_entry(NativeSearchContext *context, size_t tt_base, uint64_t key,
-                                 int score, int depth, uint8_t flag, const Move *best_move, int ply
+                                 int score, int depth, uint8_t flag, const Move *best_move, int ply,
+                                 int16_t static_eval
 #if MAKHOS_NMP_TAINT_VERIFY
                                  ,
                                  bool tainted
@@ -249,16 +283,16 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t tt_base, u
 #else
     uint8_t cur_gen = context->generation & 63U;
 #endif
-#if !MAKHOS_SEARCH_TELEMETRY
     int clamped_depth = depth < -128 ? -128 : (depth > 127 ? 127 : depth);
-    int32_t out_score = score_to_tt(score, ply);
+    int16_t out_score = pack_tt16_score(score_to_tt(score, ply));
+    int16_t out_eval = static_eval;
 #if MAKHOS_NMP_TAINT_VERIFY
     uint8_t out_flag_gen = (uint8_t)((cur_gen << 3) | (tainted ? 4U : 0U) | (flag & 3U));
 #else
     uint8_t out_flag_gen = (uint8_t)((cur_gen << 2) | (flag & 3U));
 #endif
-#endif
-    uint16_t sig = encode_tt16_move(best_move);
+    /* Never clobber a prior move with an LMR-noisy fail-low UPPER move. */
+    uint16_t sig = (flag == SEARCH_TT_UPPER) ? 0U : encode_tt16_move(best_move);
     size_t replace_way = 0;
     int worst_val = 1000000;
     bool collision = false;
@@ -291,9 +325,10 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t tt_base, u
             }
 #endif
             if (sig == 0U) sig = slot.move_sig;
+            if (out_eval == MAKHOS_TT_EVAL_NONE) out_eval = slot.static_eval;
 #if !MAKHOS_SEARCH_TELEMETRY
             /* Skip byte-identical overwrites to avoid MESI RFO cache-line ping-pong on 12T. */
-            if (slot.score == out_score && slot.move_sig == sig &&
+            if (slot.score == out_score && slot.static_eval == out_eval && slot.move_sig == sig &&
                 slot.depth == (int8_t)clamped_depth && slot.flag_gen == out_flag_gen) {
                 return 0;
             }
@@ -307,33 +342,20 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t tt_base, u
 #else
         int age = (int)((cur_gen - sgen) & 63U);
 #endif
-        int val = (int)slot.depth - 8 * age;
+        int val = (int)slot.depth + (sflag == SEARCH_TT_EXACT ? 2 : 0) - 8 * age;
         if (val < worst_val) {
             worst_val = val;
             replace_way = way;
             collision = true;
         }
     }
-#if !!MAKHOS_SEARCH_TELEMETRY
-    int clamped_depth = depth < -128 ? -128 : (depth > 127 ? 127 : depth);
-#endif
     NativeTTEntry out;
     out.key = key;
-#if !MAKHOS_SEARCH_TELEMETRY
     out.score = out_score;
+    out.static_eval = out_eval;
     out.move_sig = sig;
     out.depth = (int8_t)clamped_depth;
     out.flag_gen = out_flag_gen;
-#else
-    out.score = score_to_tt(score, ply);
-    out.move_sig = sig;
-    out.depth = (int8_t)clamped_depth;
-#if MAKHOS_NMP_TAINT_VERIFY
-    out.flag_gen = (uint8_t)((cur_gen << 3) | (tainted ? 4U : 0U) | (flag & 3U));
-#else
-    out.flag_gen = (uint8_t)((cur_gen << 2) | (flag & 3U));
-#endif
-#endif
     publish_native_tt_entry(context, tt_base + replace_way, &out);
     return collision ? 2 : 1;
 }
@@ -354,7 +376,11 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t index, uin
     entry.depth = (int16_t)depth;
     entry.flag = flag;
     entry.generation = context->generation;
-    compact_tt_move(&entry.best_move, best_move);
+    if (best_move != NULL) {
+        compact_tt_move(&entry.best_move, best_move);
+    } else {
+        memset(&entry.best_move, 0, sizeof(entry.best_move));
+    }
     publish_native_tt_entry(context, index, &entry);
     return collision ? 2 : 1;
 }
@@ -375,7 +401,11 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t index, uin
     entry->depth = (int16_t)depth;
     entry->flag = flag;
     entry->generation = context->generation;
-    compact_tt_move(&entry->best_move, best_move);
+    if (best_move != NULL) {
+        compact_tt_move(&entry->best_move, best_move);
+    } else {
+        memset(&entry->best_move, 0, sizeof(entry->best_move));
+    }
     unlock_native_tt(context, index);
     return collision ? 2 : 1;
 }
@@ -613,6 +643,7 @@ static inline void v3b_prefetch_child_tt(const NativeSearchContext *context, con
 static int native_negamax_ptr(NativeSearchContext *context, const Position *position, int depth,
                               int alpha, int beta, int ply, bool allow_null, uint64_t pre_key,
                               size_t pre_tt_index, bool has_pre_key) {
+    const bool is_pv = (beta - alpha > 1);
     if (MAKHOS_UNLIKELY(ply >= MAKHOS_SEARCH_MAX_PLY - 1 ||
                         search_clock_horizon_ptr(context, position))) {
 #if MAKHOS_NMP_TAINT_VERIFY
@@ -686,21 +717,31 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
     int singular_tt_depth = -1;
     uint8_t singular_tt_flag = SEARCH_TT_EMPTY;
 #endif
+    int16_t node_static_eval = MAKHOS_TT_EVAL_NONE;
+#if MAKHOS_NULL_EVAL_GUARD && MAKHOS_TT_CLUSTER16
+    int tt_hit_score = 0;
+    uint8_t tt_hit_flag = SEARCH_TT_EMPTY;
+#endif
     if (tt_found) {
         uint8_t entry_flag = entry_snapshot.flag_gen & 3U;
 #if MAKHOS_NMP_TAINT_VERIFY
         bool entry_tainted = (entry_snapshot.flag_gen & 4U) != 0U;
 #endif
         int entry_depth = (int)entry_snapshot.depth;
+        int tt_score = score_from_tt(unpack_tt16_score(entry_snapshot.score), ply);
+        node_static_eval = entry_snapshot.static_eval;
+#if MAKHOS_NULL_EVAL_GUARD && MAKHOS_TT_CLUSTER16
+        tt_hit_score = tt_score;
+        tt_hit_flag = entry_flag;
+#endif
 #if MAKHOS_SINGULAR
-        singular_tt_score = score_from_tt(entry_snapshot.score, ply);
+        singular_tt_score = tt_score;
         singular_tt_depth = entry_depth;
         singular_tt_flag = entry_flag;
 #endif
         tt_move_sig = entry_snapshot.move_sig;
         if (entry_depth >= depth && repetition_count <= 1 &&
             position->reversible_plies + depth < context->no_progress_plies) {
-            int tt_score = score_from_tt(entry_snapshot.score, ply);
             bool tt_cutoff = entry_flag == SEARCH_TT_EXACT ||
                              (entry_flag == SEARCH_TT_LOWER && tt_score >= beta) ||
                              (entry_flag == SEARCH_TT_UPPER && tt_score <= alpha);
@@ -781,6 +822,8 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         return -MAKHOS_SEARCH_MATE + ply;
     }
 
+    bool best_rep_dep = false;
+    bool any_rep_dep = false;
     if (allow_null && depth >= 3 && ply > 0 &&
 #if MAKHOS_NMP_TAINT_VERIFY
         (ply >= context->verify_nmp_min_ply || position->turn != context->verify_nmp_side) &&
@@ -790,53 +833,80 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         !has_cap && native_count_bits(position->red | position->black) > 6 && repetition_count <= 1
 #if MAKHOS_NULL_EVAL_GUARD
         && beta - alpha == 1 && beta > -MAKHOS_SEARCH_MATE + 1000 &&
-        beta < MAKHOS_SEARCH_MATE - 1000 &&
-        /* Catch #6a: NMP static eval MUST materialize accumulator, NEVER leaf eval! */
-        native_search_evaluate_ptr(context, position, position->turn, ply) >= beta
+        beta < MAKHOS_SEARCH_MATE - 1000
 #endif
     ) {
-        int reduction = depth >= NULL_DEEP_DEPTH ? NULL_DEEP_REDUCTION : 2;
-        Position null_position = *position;
-        null_position.turn = other(position->turn);
-        ++null_position.reversible_plies;
-        int null_depth = depth - 1 - reduction;
-        uint64_t null_key;
-        size_t null_tt_index;
-        bool null_has_key;
-        v3b_prefetch_child_tt(context, &null_position, null_depth, &null_key, &null_tt_index,
-                              &null_has_key);
-        context->line[ply + 1] = null_position;
-        if (!native_search_prepare_child(context, null_position, ply + 1)) {
-            return 0;
+        bool nmp_eval_ok = true;
+#if MAKHOS_NULL_EVAL_GUARD
+#if MAKHOS_TT_CLUSTER16
+        if (node_static_eval == MAKHOS_TT_EVAL_NONE) {
+            int raw_eval = native_search_evaluate_ptr(context, position, position->turn, ply);
+            if (raw_eval > 27999) raw_eval = 27999;
+            if (raw_eval < -27999) raw_eval = -27999;
+            node_static_eval = (int16_t)raw_eval;
         }
-        int null_score = -native_negamax_ptr(context, &null_position, null_depth, -beta, -beta + 1,
-                                             ply + 1, false, null_key, null_tt_index, null_has_key);
-        if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+        int nmp_eval = (int)node_static_eval;
+        if (tt_found && repetition_count <= 1 && tt_hit_score > -300000 && tt_hit_score < 300000) {
+            if (tt_hit_flag == SEARCH_TT_EXACT) {
+                nmp_eval = tt_hit_score;
+            } else if (tt_hit_flag == SEARCH_TT_LOWER && tt_hit_score > nmp_eval) {
+                nmp_eval = tt_hit_score;
+            } else if (tt_hit_flag == SEARCH_TT_UPPER && tt_hit_score < nmp_eval) {
+                nmp_eval = tt_hit_score;
+            }
         }
-        if (context->stopped) {
-            return 0;
-        }
-#if MAKHOS_NULL_VERIFY
-        if (null_score >= beta && depth >= MAKHOS_NULL_VERIFY_MIN_DEPTH) {
-            uint8_t dependent = context->repetition_dependent[ply];
-            int vdepth = depth - 1 - reduction;
-            int verified = native_negamax_ptr(context, position, vdepth, beta - 1, beta, ply, false,
-                                              key, tt_index, true);
-            context->repetition_dependent[ply] |= dependent;
+        nmp_eval_ok = (nmp_eval >= beta);
+#else
+        nmp_eval_ok = (native_search_evaluate_ptr(context, position, position->turn, ply) >= beta);
+#endif
+#endif
+        if (nmp_eval_ok) {
+            int reduction = depth >= NULL_DEEP_DEPTH ? NULL_DEEP_REDUCTION : 2;
+            Position null_position = *position;
+            null_position.turn = other(position->turn);
+            ++null_position.reversible_plies;
+            int null_depth = depth - 1 - reduction;
+            uint64_t null_key;
+            size_t null_tt_index;
+            bool null_has_key;
+            v3b_prefetch_child_tt(context, &null_position, null_depth, &null_key, &null_tt_index,
+                                  &null_has_key);
+            context->line[ply + 1] = null_position;
+            if (!native_search_prepare_child(context, null_position, ply + 1)) {
+                return 0;
+            }
+            int null_score =
+                -native_negamax_ptr(context, &null_position, null_depth, -beta, -beta + 1, ply + 1,
+                                    false, null_key, null_tt_index, null_has_key);
+            if (context->repetition_dependent[ply + 1]) {
+                any_rep_dep = true;
+            }
             if (context->stopped) {
                 return 0;
             }
-            if (verified < beta) null_score = verified;
-        }
-#endif
-        if (null_score >= beta) {
-#if MAKHOS_NMP_TAINT_VERIFY
-            if (beta >= -MAKHOS_TAINT_DRAW_BAND && beta <= MAKHOS_TAINT_DRAW_BAND) {
-                context->nmp_tainted[ply] = 1;
+#if MAKHOS_NULL_VERIFY
+            if (null_score >= beta && depth >= MAKHOS_NULL_VERIFY_MIN_DEPTH) {
+                bool saved_any_rep = any_rep_dep;
+                int vdepth = depth - 1 - reduction;
+                int verified = native_negamax_ptr(context, position, vdepth, beta - 1, beta, ply,
+                                                  false, key, tt_index, true);
+                any_rep_dep = saved_any_rep || (context->repetition_dependent[ply] != 0);
+                context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
+                if (context->stopped) {
+                    return 0;
+                }
+                if (verified < beta) null_score = verified;
             }
 #endif
-            return beta;
+            if (null_score >= beta) {
+                context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
+#if MAKHOS_NMP_TAINT_VERIFY
+                if (beta >= -MAKHOS_TAINT_DRAW_BAND && beta <= MAKHOS_TAINT_DRAW_BAND) {
+                    context->nmp_tainted[ply] = 1;
+                }
+#endif
+                return beta;
+            }
         }
     }
 
@@ -896,8 +966,9 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         }
         int score = -native_negamax_ptr(context, &staged_tt_move.next, depth - 1, -beta, -alpha,
                                         ply + 1, true, child_key, child_tt_index, child_has_key);
-        if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+        bool child_rep_dep = (context->repetition_dependent[ply + 1] != 0);
+        if (child_rep_dep) {
+            any_rep_dep = true;
         }
         if (context->stopped) {
             return 0;
@@ -909,19 +980,22 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         if (score > best_score) {
             best_score = score;
             best_move = staged_tt_move;
+            best_rep_dep = child_rep_dep;
 #if MAKHOS_NMP_TAINT_VERIFY
             best_tainted = child_tainted;
 #endif
-            store_native_pv_move(&context->pv[ply][0], &staged_tt_move);
-            uint8_t child_length = context->pv_length[ply + 1];
-            if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
-                child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+            if (is_pv) {
+                store_native_pv_move(&context->pv[ply][0], &staged_tt_move);
+                uint8_t child_length = context->pv_length[ply + 1];
+                if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
+                    child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+                }
+                if (child_length > 0) {
+                    memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
+                }
+                context->pv_length[ply] = (uint8_t)(child_length + 1);
             }
-            if (child_length > 0) {
-                memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
-                       (size_t)child_length * sizeof(NativePVMove));
-            }
-            context->pv_length[ply] = (uint8_t)(child_length + 1);
         }
         if (score > alpha) alpha = score;
         if (alpha >= beta) {
@@ -1011,7 +1085,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                                                 -singular_beta, -singular_beta + 1, ply + 1, true,
                                                 child_key, child_tt_index, child_has_key);
                 if (context->repetition_dependent[ply + 1]) {
-                    context->repetition_dependent[ply] = 1;
+                    any_rep_dep = true;
                 }
                 if (context->stopped) {
                     context->move_arena_top = saved_arena_top;
@@ -1076,7 +1150,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                                                 -singular_beta, -singular_beta + 1, ply + 1, true,
                                                 child_key, child_tt_index, child_has_key);
                 if (context->repetition_dependent[ply + 1]) {
-                    context->repetition_dependent[ply] = 1;
+                    any_rep_dep = true;
                 }
                 if (context->stopped) {
                     context->move_arena_top = saved_arena_top;
@@ -1152,8 +1226,9 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                                             true, child_key, child_tt_index, child_has_key);
             }
         }
-        if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+        bool child_rep_dep = (context->repetition_dependent[ply + 1] != 0);
+        if (child_rep_dep) {
+            any_rep_dep = true;
         }
         if (context->stopped) {
             context->move_arena_top = saved_arena_top;
@@ -1166,19 +1241,22 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         if (score > best_score) {
             best_score = score;
             best_move = *move;
+            best_rep_dep = child_rep_dep;
 #if MAKHOS_NMP_TAINT_VERIFY
             best_tainted = child_tainted;
 #endif
-            store_native_pv_move(&context->pv[ply][0], move);
-            uint8_t child_length = context->pv_length[ply + 1];
-            if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
-                child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+            if (is_pv) {
+                store_native_pv_move(&context->pv[ply][0], move);
+                uint8_t child_length = context->pv_length[ply + 1];
+                if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
+                    child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+                }
+                if (child_length > 0) {
+                    memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
+                }
+                context->pv_length[ply] = (uint8_t)(child_length + 1);
             }
-            if (child_length > 0) {
-                memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
-                       (size_t)child_length * sizeof(NativePVMove));
-            }
-            context->pv_length[ply] = (uint8_t)(child_length + 1);
         }
         if (score > alpha) alpha = score;
         if (alpha >= beta) {
@@ -1206,9 +1284,20 @@ v3b_store_tt:
                         (flag == SEARCH_TT_LOWER ? best_tainted : any_tainted);
     context->nmp_tainted[ply] = node_tainted ? 1 : 0;
 #endif
-    if (!context->repetition_dependent[ply]) {
+    bool node_rep_dep = (flag == SEARCH_TT_LOWER) ? best_rep_dep : any_rep_dep;
+    context->repetition_dependent[ply] = node_rep_dep ? 1 : 0;
+    if (!node_rep_dep) {
 #if MAKHOS_SHARED_TT
-        (void)store_native_tt_entry(context, tt_index, key, best_score, depth, flag, &best_move, ply
+#if MAKHOS_TT_CLUSTER16
+        const Move *store_mv = (flag == SEARCH_TT_UPPER) ? NULL : &best_move;
+#else
+        const Move *store_mv = &best_move;
+#endif
+        (void)store_native_tt_entry(context, tt_index, key, best_score, depth, flag, store_mv, ply
+#if MAKHOS_TT_CLUSTER16
+                                    ,
+                                    node_static_eval
+#endif
 #if MAKHOS_NMP_TAINT_VERIFY
                                     ,
                                     node_tainted
@@ -1242,6 +1331,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
 #else
 static int native_negamax(NativeSearchContext *context, Position position, int depth, int alpha,
                           int beta, int ply, bool allow_null) {
+    const bool is_pv = (beta - alpha > 1);
     if (ply >= MAKHOS_SEARCH_MAX_PLY - 1 || search_clock_horizon(context, position)) {
 #if MAKHOS_NMP_TAINT_VERIFY
         context->nmp_tainted[ply] = 0;
@@ -1319,14 +1409,14 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         int entry_depth = (int)entry_snapshot.depth;
         SEARCH_TELEMETRY_INC(context, tt_hits);
 #if MAKHOS_SINGULAR
-        singular_tt_score = score_from_tt(entry_snapshot.score, ply);
+        singular_tt_score = score_from_tt(unpack_tt16_score(entry_snapshot.score), ply);
         singular_tt_depth = entry_depth;
         singular_tt_flag = entry_flag;
 #endif
         tt_move_sig = entry_snapshot.move_sig;
         if (entry_depth >= depth && repetition_count <= 1 &&
             position.reversible_plies + depth < context->no_progress_plies) {
-            int tt_score = score_from_tt(entry_snapshot.score, ply);
+            int tt_score = score_from_tt(unpack_tt16_score(entry_snapshot.score), ply);
             bool tt_cutoff = entry_flag == SEARCH_TT_EXACT ||
                              (entry_flag == SEARCH_TT_LOWER && tt_score >= beta) ||
                              (entry_flag == SEARCH_TT_UPPER && tt_score <= alpha);
@@ -1446,6 +1536,8 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
     }
 #endif
 
+    bool best_rep_dep = false;
+    bool any_rep_dep = false;
     if (allow_null && depth >= 3 && ply > 0 &&
 #if MAKHOS_NMP_TAINT_VERIFY
         (ply >= context->verify_nmp_min_ply || position.turn != context->verify_nmp_side) &&
@@ -1478,7 +1570,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         int null_score = -native_negamax(context, null_position, depth - 1 - reduction, -beta,
                                          -beta + 1, ply + 1, false);
         if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+            any_rep_dep = true;
         }
         if (context->stopped) {
             return 0;
@@ -1491,10 +1583,11 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
              * the entry resets repetition_dependent[ply], so the flags set so
              * far are saved and OR-ed back.
              */
-            uint8_t dependent = context->repetition_dependent[ply];
+            bool saved_any_rep = any_rep_dep;
             int vdepth = depth - 1 - reduction;
             int verified = native_negamax(context, position, vdepth, beta - 1, beta, ply, false);
-            context->repetition_dependent[ply] |= dependent;
+            any_rep_dep = saved_any_rep || (context->repetition_dependent[ply] != 0);
+            context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
             if (context->stopped) {
                 return 0;
             }
@@ -1502,6 +1595,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         }
 #endif
         if (null_score >= beta) {
+            context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
             SEARCH_TELEMETRY_INC(context, null_cutoffs);
 #if MAKHOS_RFP_CENSUS
             record_rfp_census_outcome(context, rfp_census_slot, rfp_census_delta, true);
@@ -1577,7 +1671,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
             int score = -native_negamax(context, move->next, singular_depth, -singular_beta,
                                         -singular_beta + 1, ply + 1, true);
             if (context->repetition_dependent[ply + 1]) {
-                context->repetition_dependent[ply] = 1;
+                any_rep_dep = true;
             }
             if (context->stopped) return 0;
             if (score >= singular_beta) {
@@ -1636,8 +1730,9 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
                     -native_negamax(context, move->next, depth - 1, -beta, -alpha, ply + 1, true);
             }
         }
-        if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+        bool child_rep_dep = (context->repetition_dependent[ply + 1] != 0);
+        if (child_rep_dep) {
+            any_rep_dep = true;
         }
         if (context->stopped) {
             return 0;
@@ -1649,19 +1744,22 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         if (score > best_score) {
             best_score = score;
             best_move = *move;
+            best_rep_dep = child_rep_dep;
 #if MAKHOS_NMP_TAINT_VERIFY
             best_tainted = child_tainted;
 #endif
-            store_native_pv_move(&context->pv[ply][0], move);
-            uint8_t child_length = context->pv_length[ply + 1];
-            if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
-                child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+            if (is_pv) {
+                store_native_pv_move(&context->pv[ply][0], move);
+                uint8_t child_length = context->pv_length[ply + 1];
+                if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
+                    child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+                }
+                if (child_length > 0) {
+                    memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
+                }
+                context->pv_length[ply] = (uint8_t)(child_length + 1);
             }
-            if (child_length > 0) {
-                memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
-                       (size_t)child_length * sizeof(NativePVMove));
-            }
-            context->pv_length[ply] = (uint8_t)(child_length + 1);
         }
         if (score > alpha) alpha = score;
         if (alpha >= beta) {
@@ -1693,10 +1791,21 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
                         (flag == SEARCH_TT_LOWER ? best_tainted : any_tainted);
     context->nmp_tainted[ply] = node_tainted ? 1 : 0;
 #endif
-    if (!context->repetition_dependent[ply]) {
+    bool node_rep_dep = (flag == SEARCH_TT_LOWER) ? best_rep_dep : any_rep_dep;
+    context->repetition_dependent[ply] = node_rep_dep ? 1 : 0;
+    if (!node_rep_dep) {
 #if MAKHOS_SHARED_TT
+#if MAKHOS_TT_CLUSTER16
+        const Move *store_mv = (flag == SEARCH_TT_UPPER) ? NULL : &best_move;
+#else
+        const Move *store_mv = &best_move;
+#endif
         int store_status =
-            store_native_tt_entry(context, tt_index, key, best_score, depth, flag, &best_move, ply
+            store_native_tt_entry(context, tt_index, key, best_score, depth, flag, store_mv, ply
+#if MAKHOS_TT_CLUSTER16
+                                  ,
+                                  MAKHOS_TT_EVAL_NONE
+#endif
 #if MAKHOS_NMP_TAINT_VERIFY
                                   ,
                                   node_tainted
@@ -1731,6 +1840,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
 #if !MAKHOS_SEARCH_TELEMETRY
 static int native_quiescence_ptr(NativeSearchContext *context, const Position *position, int alpha,
                                  int beta, int ply) {
+    const bool is_pv = (beta - alpha > 1);
     if (MAKHOS_UNLIKELY(ply >= MAKHOS_SEARCH_MAX_PLY - 1 ||
                         search_clock_horizon_ptr(context, position))) {
 #if MAKHOS_NMP_TAINT_VERIFY
@@ -1838,16 +1948,18 @@ static int native_quiescence_ptr(NativeSearchContext *context, const Position *p
         }
         if (score > best_score) {
             best_score = score;
-            store_native_pv_move(&context->pv[ply][0], move);
-            uint8_t child_length = context->pv_length[ply + 1];
-            if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
-                child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+            if (is_pv) {
+                store_native_pv_move(&context->pv[ply][0], move);
+                uint8_t child_length = context->pv_length[ply + 1];
+                if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
+                    child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+                }
+                if (child_length > 0) {
+                    memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
+                }
+                context->pv_length[ply] = (uint8_t)(child_length + 1);
             }
-            if (child_length > 0) {
-                memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
-                       (size_t)child_length * sizeof(NativePVMove));
-            }
-            context->pv_length[ply] = (uint8_t)(child_length + 1);
         }
         if (score > alpha) alpha = score;
         if (alpha >= beta) {
@@ -1869,6 +1981,7 @@ static int native_quiescence_ptr(NativeSearchContext *context, const Position *p
 }
 static int native_quiescence(NativeSearchContext *context, Position position, int alpha, int beta,
                              int ply) {
+    const bool is_pv = (beta - alpha > 1);
     if (ply >= MAKHOS_SEARCH_MAX_PLY - 1 || search_clock_horizon(context, position)) {
 #if MAKHOS_NMP_TAINT_VERIFY
         context->nmp_tainted[ply] = 0;
@@ -1964,16 +2077,18 @@ static int native_quiescence(NativeSearchContext *context, Position position, in
         }
         if (score > best_score) {
             best_score = score;
-            store_native_pv_move(&context->pv[ply][0], move);
-            uint8_t child_length = context->pv_length[ply + 1];
-            if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
-                child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+            if (is_pv) {
+                store_native_pv_move(&context->pv[ply][0], move);
+                uint8_t child_length = context->pv_length[ply + 1];
+                if (child_length > MAKHOS_SEARCH_MAX_PLY - ply - 1) {
+                    child_length = (uint8_t)(MAKHOS_SEARCH_MAX_PLY - ply - 1);
+                }
+                if (child_length > 0) {
+                    memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
+                           (size_t)child_length * sizeof(NativePVMove));
+                }
+                context->pv_length[ply] = (uint8_t)(child_length + 1);
             }
-            if (child_length > 0) {
-                memcpy(&context->pv[ply][1], &context->pv[ply + 1][0],
-                       (size_t)child_length * sizeof(NativePVMove));
-            }
-            context->pv_length[ply] = (uint8_t)(child_length + 1);
         }
         if (score > alpha) alpha = score;
         if (alpha >= beta) {

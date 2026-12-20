@@ -392,6 +392,13 @@ class UciSession:
                         False,
                     )
                 )
+                use_smart_v3 = bool(
+                    getattr(
+                        engine_manager.GLOBAL_ENGINE.native_search,
+                        "supports_smart_time_v3",
+                        False,
+                    )
+                )
             if use_smart_v2:
                 pieces = sum(p != EMPTY for p in self.state.board)
                 soft_time_ms, time_ms = TimeManager.allocate_time_bounds_v2(
@@ -401,6 +408,7 @@ class UciSession:
                     opp_inc_ms=fields.get(f"{other}inc", 0),
                     moves_to_go=fields.get("movestogo"),
                     pieces=pieces,
+                    clock_off=(use_smart_v3 and self.rules_profile == "invincible2"),
                 )
             elif use_smart:
                 pieces = sum(p != EMPTY for p in self.state.board)

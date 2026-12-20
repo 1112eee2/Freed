@@ -694,6 +694,7 @@ class NativeSearch(_NnueCandidateBinding):
         self.supports_clock_off = False
         self.supports_smart_time = False
         self.supports_smart_time_v2 = False
+        self.supports_smart_time_v3 = False
         self.supports_stop = False
         self.supports_info_callback = False
         self._tablebase = None
@@ -827,6 +828,7 @@ class NativeSearch(_NnueCandidateBinding):
         self.supports_clock_off = _clock_off_supported(library)
         self.supports_smart_time = hasattr(library, "makhos_search_set_soft_time_ms")
         self.supports_smart_time_v2 = hasattr(library, "makhos_smart_time_v2_available")
+        self.supports_smart_time_v3 = hasattr(library, "makhos_smart_time_v3_available")
         if self.supports_smart_time:
             library.makhos_search_set_soft_time_ms.argtypes = [
                 ctypes.c_void_p,
@@ -1813,6 +1815,7 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         self.supports_clock_off = False
         self.supports_smart_time = False
         self.supports_smart_time_v2 = False
+        self.supports_smart_time_v3 = False
         self.supports_stop = False
         self.supports_info_callback = False
         self._tablebase = None
@@ -1905,6 +1908,9 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         )
         self.supports_smart_time_v2 = hasattr(
             library, "makhos_smart_time_v2_available"
+        )
+        self.supports_smart_time_v3 = hasattr(
+            library, "makhos_smart_time_v3_available"
         )
         if self.supports_smart_time:
             library.makhos_lazy_smp_set_soft_time_ms.argtypes = [

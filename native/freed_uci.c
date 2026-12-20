@@ -259,7 +259,7 @@ static bool parse_int_strict(const char *text, int64_t min_v, int64_t max_v, int
 
 /* Matches TimeManager.allocate_time_bounds_v2 in makhos/search.py identically. */
 static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, int moves_to_go,
-                                   int pieces, int *out_soft_ms, int *out_max_ms) {
+                                   int pieces, bool clock_off, int *out_soft_ms, int *out_max_ms) {
     if (my_time_ms <= 0) {
         *out_soft_ms = 50;
         *out_max_ms = 100;
@@ -276,6 +276,9 @@ static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, 
     } else if (pieces >= 9) {
         mtg = 9.5;
         opt_ratio = 0.78;
+    } else if (clock_off) {
+        mtg = 6.5;
+        opt_ratio = 0.80;
     } else {
         mtg = 11.5;
         opt_ratio = 0.62;
@@ -1090,7 +1093,7 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
         time_ms = (int)movetime;
     } else if (has_own_time) {
         allocate_smart_time_v2(own_time, own_inc, has_mtg, (int)mtg, freed_piece_count(s->state),
-                               &soft_ms, &time_ms);
+                               s->rules == FREED_RULES_INVINCIBLE2, &soft_ms, &time_ms);
     }
 
     if (!has_depth && time_ms == 0 && !has_nodes) {
