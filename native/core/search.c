@@ -376,7 +376,11 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t index, uin
     entry.depth = (int16_t)depth;
     entry.flag = flag;
     entry.generation = context->generation;
-    compact_tt_move(&entry.best_move, best_move);
+    if (best_move != NULL) {
+        compact_tt_move(&entry.best_move, best_move);
+    } else {
+        memset(&entry.best_move, 0, sizeof(entry.best_move));
+    }
     publish_native_tt_entry(context, index, &entry);
     return collision ? 2 : 1;
 }
@@ -397,7 +401,11 @@ static int store_native_tt_entry(NativeSearchContext *context, size_t index, uin
     entry->depth = (int16_t)depth;
     entry->flag = flag;
     entry->generation = context->generation;
-    compact_tt_move(&entry->best_move, best_move);
+    if (best_move != NULL) {
+        compact_tt_move(&entry->best_move, best_move);
+    } else {
+        memset(&entry->best_move, 0, sizeof(entry->best_move));
+    }
     unlock_native_tt(context, index);
     return collision ? 2 : 1;
 }
@@ -822,9 +830,12 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         !(context->verify_nmp_draw && beta >= -MAKHOS_TAINT_DRAW_BAND &&
           beta <= MAKHOS_TAINT_DRAW_BAND) &&
 #endif
-        !has_cap && native_count_bits(position->red | position->black) > 6 &&
-        repetition_count <= 1 && beta - alpha == 1 && beta > -MAKHOS_SEARCH_MATE + 1000 &&
-        beta < MAKHOS_SEARCH_MATE - 1000) {
+        !has_cap && native_count_bits(position->red | position->black) > 6 && repetition_count <= 1
+#if MAKHOS_NULL_EVAL_GUARD
+        && beta - alpha == 1 && beta > -MAKHOS_SEARCH_MATE + 1000 &&
+        beta < MAKHOS_SEARCH_MATE - 1000
+#endif
+    ) {
         bool nmp_eval_ok = true;
 #if MAKHOS_NULL_EVAL_GUARD
 #if MAKHOS_TT_CLUSTER16
@@ -1277,7 +1288,11 @@ v3b_store_tt:
     context->repetition_dependent[ply] = node_rep_dep ? 1 : 0;
     if (!node_rep_dep) {
 #if MAKHOS_SHARED_TT
+#if MAKHOS_TT_CLUSTER16
         const Move *store_mv = (flag == SEARCH_TT_UPPER) ? NULL : &best_move;
+#else
+        const Move *store_mv = &best_move;
+#endif
         (void)store_native_tt_entry(context, tt_index, key, best_score, depth, flag, store_mv, ply
 #if MAKHOS_TT_CLUSTER16
                                     ,
@@ -1521,6 +1536,8 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
     }
 #endif
 
+    bool best_rep_dep = false;
+    bool any_rep_dep = false;
     if (allow_null && depth >= 3 && ply > 0 &&
 #if MAKHOS_NMP_TAINT_VERIFY
         (ply >= context->verify_nmp_min_ply || position.turn != context->verify_nmp_side) &&
@@ -1553,7 +1570,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         int null_score = -native_negamax(context, null_position, depth - 1 - reduction, -beta,
                                          -beta + 1, ply + 1, false);
         if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+            any_rep_dep = true;
         }
         if (context->stopped) {
             return 0;
@@ -1566,10 +1583,11 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
              * the entry resets repetition_dependent[ply], so the flags set so
              * far are saved and OR-ed back.
              */
-            uint8_t dependent = context->repetition_dependent[ply];
+            bool saved_any_rep = any_rep_dep;
             int vdepth = depth - 1 - reduction;
             int verified = native_negamax(context, position, vdepth, beta - 1, beta, ply, false);
-            context->repetition_dependent[ply] |= dependent;
+            any_rep_dep = saved_any_rep || (context->repetition_dependent[ply] != 0);
+            context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
             if (context->stopped) {
                 return 0;
             }
@@ -1577,6 +1595,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         }
 #endif
         if (null_score >= beta) {
+            context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
             SEARCH_TELEMETRY_INC(context, null_cutoffs);
 #if MAKHOS_RFP_CENSUS
             record_rfp_census_outcome(context, rfp_census_slot, rfp_census_delta, true);
@@ -1652,7 +1671,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
             int score = -native_negamax(context, move->next, singular_depth, -singular_beta,
                                         -singular_beta + 1, ply + 1, true);
             if (context->repetition_dependent[ply + 1]) {
-                context->repetition_dependent[ply] = 1;
+                any_rep_dep = true;
             }
             if (context->stopped) return 0;
             if (score >= singular_beta) {
@@ -1711,8 +1730,9 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
                     -native_negamax(context, move->next, depth - 1, -beta, -alpha, ply + 1, true);
             }
         }
-        if (context->repetition_dependent[ply + 1]) {
-            context->repetition_dependent[ply] = 1;
+        bool child_rep_dep = (context->repetition_dependent[ply + 1] != 0);
+        if (child_rep_dep) {
+            any_rep_dep = true;
         }
         if (context->stopped) {
             return 0;
@@ -1724,6 +1744,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
         if (score > best_score) {
             best_score = score;
             best_move = *move;
+            best_rep_dep = child_rep_dep;
 #if MAKHOS_NMP_TAINT_VERIFY
             best_tainted = child_tainted;
 #endif
@@ -1770,19 +1791,26 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
                         (flag == SEARCH_TT_LOWER ? best_tainted : any_tainted);
     context->nmp_tainted[ply] = node_tainted ? 1 : 0;
 #endif
-    if (!context->repetition_dependent[ply]) {
+    bool node_rep_dep = (flag == SEARCH_TT_LOWER) ? best_rep_dep : any_rep_dep;
+    context->repetition_dependent[ply] = node_rep_dep ? 1 : 0;
+    if (!node_rep_dep) {
 #if MAKHOS_SHARED_TT
-        int store_status = store_native_tt_entry(context, tt_index, key, best_score, depth, flag,
-                                                 flag == SEARCH_TT_UPPER ? NULL : &best_move, ply
 #if MAKHOS_TT_CLUSTER16
-                                                 ,
-                                                 MAKHOS_TT_EVAL_NONE
+        const Move *store_mv = (flag == SEARCH_TT_UPPER) ? NULL : &best_move;
+#else
+        const Move *store_mv = &best_move;
+#endif
+        int store_status =
+            store_native_tt_entry(context, tt_index, key, best_score, depth, flag, store_mv, ply
+#if MAKHOS_TT_CLUSTER16
+                                  ,
+                                  MAKHOS_TT_EVAL_NONE
 #endif
 #if MAKHOS_NMP_TAINT_VERIFY
-                                                 ,
-                                                 node_tainted
+                                  ,
+                                  node_tainted
 #endif
-        );
+            );
         if (store_status != 0) {
             SEARCH_TELEMETRY_INC(context, tt_stores);
             if (store_status == 2) {
