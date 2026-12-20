@@ -9,6 +9,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #include "freed_bench_suite.h"
 #include "freed_dispatch.h"
 #include "freed_uci.h"
@@ -109,6 +118,53 @@ static void print_usage(FILE *fp) {
             FREED_VERSION_TEXT, FREED_BENCH_DEFAULT_DEPTH);
 }
 
+static bool file_exists_readable(const char *path) {
+    if (path == NULL || path[0] == '\0') return false;
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) return false;
+    fclose(fp);
+    return true;
+}
+
+static bool find_adjacent_nnue_model(const char *argv0, char *out, size_t out_size) {
+    char exe_path[4096];
+    exe_path[0] = '\0';
+#if defined(_WIN32)
+    DWORD len = GetModuleFileNameA(NULL, exe_path, (DWORD)(sizeof(exe_path) - 1U));
+    if (len > 0U && len < sizeof(exe_path) - 1U) {
+        exe_path[len] = '\0';
+    } else {
+        exe_path[0] = '\0';
+    }
+#elif defined(__linux__)
+    ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1U);
+    if (len > 0 && (size_t)len < sizeof(exe_path) - 1U) {
+        exe_path[len] = '\0';
+    } else {
+        exe_path[0] = '\0';
+    }
+#endif
+    if (exe_path[0] == '\0' && argv0 != NULL && argv0[0] != '\0') {
+        snprintf(exe_path, sizeof(exe_path), "%s", argv0);
+    }
+    const char *sep = strrchr(exe_path, '/');
+    const char *bsep = strrchr(exe_path, '\\');
+    if (bsep != NULL && (sep == NULL || bsep > sep)) sep = bsep;
+    if (sep != NULL) {
+        size_t dir_len = (size_t)(sep - exe_path);
+        if (dir_len + 16U < out_size) {
+            snprintf(out, out_size, "%.*s%cmodel.mknnue", (int)dir_len, exe_path, *sep);
+            if (file_exists_readable(out)) return true;
+        }
+    }
+    if (file_exists_readable("model.mknnue")) {
+        snprintf(out, out_size, "model.mknnue");
+        return true;
+    }
+    out[0] = '\0';
+    return false;
+}
+
 int main(int argc, char **argv) {
     FreedUciConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
@@ -182,6 +238,15 @@ int main(int argc, char **argv) {
                ops->tier_name, ops->nnue_compiled ? "yes" : "no",
                ops->lazy_smp_compiled ? "yes" : "no", ops->tb_clockless_compiled ? "yes" : "no");
         return 0;
+    }
+
+    char auto_nnue_path[4096];
+    auto_nnue_path[0] = '\0';
+    if (ops->nnue_compiled && cfg.nnue_model_path == NULL) {
+        if (find_adjacent_nnue_model(argc > 0 ? argv[0] : NULL, auto_nnue_path,
+                                     sizeof(auto_nnue_path))) {
+            cfg.nnue_model_path = auto_nnue_path;
+        }
     }
 
     if (pos_idx >= argc || strcmp(argv[pos_idx], "uci") == 0) {
