@@ -675,6 +675,9 @@ typedef struct {
     uint64_t cached_root_key;
     Move cached_root_best;
     bool has_cached_root_best;
+    int last_root_score;
+    uint8_t last_root_turn;
+    bool has_last_root_score;
 #if MAKHOS_ITERATIVE_SESSION
     bool session_active;
     Position session_root;
