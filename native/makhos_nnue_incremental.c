@@ -44,7 +44,7 @@ typedef struct {
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
     _Alignas(64) int8_t hidden_weights_t[OUTPUT_BUCKETS][HIDDEN_INPUT_WIDTH / 4U][HIDDEN_WIDTH][4U];
 #if MAKHOS_SPEEDPACK_V3B
-    _Alignas(64) int8_t output_weights_perm[OUTPUT_BUCKETS][HIDDEN_WIDTH];
+    _Alignas(64) int8_t output_weights_perm[OUTPUT_BUCKETS][OUTPUT_INPUT_WIDTH];
 #endif
 #endif
 #else
@@ -443,6 +443,9 @@ typedef struct {
 #if MAKHOS_NNUE_U2
     int32_t psqt[2][OUTPUT_BUCKETS];
     uint8_t piece_count[2];
+#if MAKHOS_NNUE_V4
+    uint8_t king_count[2];
+#endif
 #endif
     uint64_t active[2][ACTIVE_WORDS];
     uint8_t valid;
@@ -560,6 +563,10 @@ static int evaluate_accumulator_sums(const MakhosNnueScalar *model,
     int64_t sum = model->output_bias[bucket];
     for (size_t column = 0; column < HIDDEN_WIDTH; ++column) {
         sum += (int32_t)model->output_weights[bucket][column] * hidden[column];
+#if MAKHOS_NNUE_V4
+        sum += (int32_t)model->output_weights[bucket][HIDDEN_WIDTH + column] *
+               u4_screlu_from_crelu(hidden[column]);
+#endif
     }
     sum += ((int64_t)psqt_first - (int64_t)psqt_second) / 2;
     if (sum < INT32_MIN || sum > INT32_MAX) {
@@ -671,10 +678,18 @@ MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
         }
         for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
 #if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
-            model->output_weights_perm[b][r] =
-                model->scalar.output_weights[b][(r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U]];
+            const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+            model->output_weights_perm[b][r] = model->scalar.output_weights[b][src_r];
+#if MAKHOS_NNUE_V4
+            model->output_weights_perm[b][HIDDEN_WIDTH + r] =
+                model->scalar.output_weights[b][HIDDEN_WIDTH + src_r];
+#endif
 #else
             model->output_weights_perm[b][r] = model->scalar.output_weights[b][r];
+#if MAKHOS_NNUE_V4
+            model->output_weights_perm[b][HIDDEN_WIDTH + r] =
+                model->scalar.output_weights[b][HIDDEN_WIDTH + r];
+#endif
 #endif
         }
     }
@@ -747,16 +762,20 @@ MAKHOS_API int makhos_nnue_incremental_refresh(const void *opaque_model, void *o
     for (uint32_t index = 0U; index < red_count; ++index) {
         active_add(&candidate, 0, red_indices[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            candidate.psqt[0][b] += model->scalar.psqt_weights[red_indices[index]][b];
+        if (red_indices[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                candidate.psqt[0][b] += model->scalar.psqt_weights[red_indices[index]][b];
+            }
         }
 #endif
     }
     for (uint32_t index = 0U; index < black_count; ++index) {
         active_add(&candidate, 1, black_indices[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            candidate.psqt[1][b] += model->scalar.psqt_weights[black_indices[index]][b];
+        if (black_indices[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                candidate.psqt[1][b] += model->scalar.psqt_weights[black_indices[index]][b];
+            }
         }
 #endif
     }
@@ -764,6 +783,10 @@ MAKHOS_API int makhos_nnue_incremental_refresh(const void *opaque_model, void *o
 #if MAKHOS_NNUE_U3
     candidate.piece_count[0] = (uint8_t)u3_count_pieces(red_indices, red_count);
     candidate.piece_count[1] = (uint8_t)u3_count_pieces(black_indices, black_count);
+#if MAKHOS_NNUE_V4
+    candidate.king_count[0] = (uint8_t)v4_count_kings(red_indices, red_count);
+    candidate.king_count[1] = (uint8_t)v4_count_kings(black_indices, black_count);
+#endif
 #else
     candidate.piece_count[0] = (uint8_t)(red_count - 1U);
     candidate.piece_count[1] = (uint8_t)(black_count - 1U);
@@ -828,16 +851,20 @@ MAKHOS_API int makhos_nnue_incremental_update(const void *opaque_model, void *op
     for (uint32_t index = 0U; index < removed_count; ++index) {
         active_remove(accumulator, slot, removed[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            accumulator->psqt[slot][b] -= model->scalar.psqt_weights[removed[index]][b];
+        if (removed[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                accumulator->psqt[slot][b] -= model->scalar.psqt_weights[removed[index]][b];
+            }
         }
 #endif
     }
     for (uint32_t index = 0U; index < added_count; ++index) {
         active_add(accumulator, slot, added[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            accumulator->psqt[slot][b] += model->scalar.psqt_weights[added[index]][b];
+        if (added[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                accumulator->psqt[slot][b] += model->scalar.psqt_weights[added[index]][b];
+            }
         }
 #endif
     }
@@ -846,6 +873,11 @@ MAKHOS_API int makhos_nnue_incremental_update(const void *opaque_model, void *op
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
                   (int)u3_count_pieces(removed, removed_count));
+#if MAKHOS_NNUE_V4
+    accumulator->king_count[slot] =
+        (uint8_t)((int)accumulator->king_count[slot] + (int)v4_count_kings(added, added_count) -
+                  (int)v4_count_kings(removed, removed_count));
+#endif
 #else
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
@@ -871,7 +903,12 @@ MAKHOS_API int makhos_nnue_incremental_eval(const void *opaque_model,
     }
     int second = first == 0 ? 1 : 0;
 #if MAKHOS_NNUE_U2
+#if MAKHOS_NNUE_V4
+    const size_t bucket =
+        v4_piece_king_bucket(accumulator->piece_count[first], accumulator->king_count[first] != 0U);
+#else
     const size_t bucket = u2_piece_bucket(accumulator->piece_count[first]);
+#endif
 #endif
     return evaluate_accumulator_sums(
         &model->scalar, accumulator->sums[first], accumulator->sums[second],

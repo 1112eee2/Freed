@@ -718,6 +718,9 @@ typedef struct {
 #if MAKHOS_NNUE_U2
     _Alignas(64) int32_t nnue_psqt[MAKHOS_SEARCH_MAX_PLY + 1][2][OUTPUT_BUCKETS];
     uint8_t nnue_pc[MAKHOS_SEARCH_MAX_PLY + 1][2];
+#if MAKHOS_NNUE_V4
+    uint8_t nnue_hk[MAKHOS_SEARCH_MAX_PLY + 1];
+#endif
 #endif
 #else
     _Alignas(64) MakhosNnueAccumulator nnue_stack[MAKHOS_SEARCH_MAX_PLY + 1];
@@ -1046,6 +1049,9 @@ static bool native_nnue_refresh_root(NativeSearchContext *context, Position root
     memcpy(context->nnue_psqt[0], root_acc.psqt, sizeof(context->nnue_psqt[0]));
     context->nnue_pc[0][0] = root_acc.piece_count[0];
     context->nnue_pc[0][1] = root_acc.piece_count[1];
+#if MAKHOS_NNUE_V4
+    context->nnue_hk[0] = (root_acc.king_count[0] != 0U) ? 1U : 0U;
+#endif
 #endif
 #else
     if (native_nnue_model == NULL ||
@@ -1217,12 +1223,12 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
         int32_t psqt0 = parent_psqt_r[b];
         int32_t psqt1 = parent_psqt_b[b];
         for (uint32_t i = 0U; i < rc; ++i) {
-            psqt0 -= native_nnue_model->scalar.psqt_weights[rem_r[i]][b];
-            psqt1 -= native_nnue_model->scalar.psqt_weights[rem_b[i]][b];
+            if (rem_r[i] < PSQT_DIMS) psqt0 -= native_nnue_model->scalar.psqt_weights[rem_r[i]][b];
+            if (rem_b[i] < PSQT_DIMS) psqt1 -= native_nnue_model->scalar.psqt_weights[rem_b[i]][b];
         }
         for (uint32_t i = 0U; i < ac; ++i) {
-            psqt0 += native_nnue_model->scalar.psqt_weights[add_r[i]][b];
-            psqt1 += native_nnue_model->scalar.psqt_weights[add_b[i]][b];
+            if (add_r[i] < PSQT_DIMS) psqt0 += native_nnue_model->scalar.psqt_weights[add_r[i]][b];
+            if (add_b[i] < PSQT_DIMS) psqt1 += native_nnue_model->scalar.psqt_weights[add_b[i]][b];
         }
         child_psqt_r[b] = psqt0;
         child_psqt_b[b] = psqt1;
@@ -1231,6 +1237,9 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
     uint8_t child_pc = (uint8_t)count_bits(child_occ);
     context->nnue_pc[child_ply][0] = child_pc;
     context->nnue_pc[child_ply][1] = child_pc;
+#if MAKHOS_NNUE_V4
+    context->nnue_hk[child_ply] = (child.kings != 0U) ? 1U : 0U;
+#endif
 #else
     uint16_t removed[MAKHOS_NNUE_MAX_ACTIVE];
     uint16_t added[MAKHOS_NNUE_MAX_ACTIVE];
@@ -1249,9 +1258,11 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
         for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
             int32_t psqt0 = parent_psqt_r[b];
             for (uint32_t i = 0U; i < removed_count; ++i)
-                psqt0 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
+                if (removed[i] < PSQT_DIMS)
+                    psqt0 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
             for (uint32_t i = 0U; i < added_count; ++i)
-                psqt0 += native_nnue_model->scalar.psqt_weights[added[i]][b];
+                if (added[i] < PSQT_DIMS)
+                    psqt0 += native_nnue_model->scalar.psqt_weights[added[i]][b];
             child_psqt_r[b] = psqt0;
         }
         context->nnue_pc[child_ply][0] = (uint8_t)((int)context->nnue_pc[parent_slot][0] +
@@ -1271,9 +1282,11 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
         for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
             int32_t psqt1 = parent_psqt_b[b];
             for (uint32_t i = 0U; i < removed_count; ++i)
-                psqt1 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
+                if (removed[i] < PSQT_DIMS)
+                    psqt1 -= native_nnue_model->scalar.psqt_weights[removed[i]][b];
             for (uint32_t i = 0U; i < added_count; ++i)
-                psqt1 += native_nnue_model->scalar.psqt_weights[added[i]][b];
+                if (added[i] < PSQT_DIMS)
+                    psqt1 += native_nnue_model->scalar.psqt_weights[added[i]][b];
             child_psqt_b[b] = psqt1;
         }
         context->nnue_pc[child_ply][1] = (uint8_t)((int)context->nnue_pc[parent_slot][1] +
@@ -1357,7 +1370,23 @@ static bool native_nnue_prepare_child(NativeSearchContext *context, Position chi
     return true;
 }
 
-#if MAKHOS_NNUE_FAST_AVX2
+#if MAKHOS_NNUE_V4
+static inline void native_nnue_init_atanh_lut(void) {
+}
+
+#ifndef MAKHOS_NNUE_V4_CP_SCALE
+#define MAKHOS_NNUE_V4_CP_SCALE 280
+#endif
+
+static inline int native_nnue_score_from_sum(int32_t output_sum) {
+    /* Direct-CP logit output: output_sum is Q14 normalized by MAKHOS_NNUE_V4_CP_SCALE. */
+    const int64_t scaled = (int64_t)output_sum * MAKHOS_NNUE_V4_CP_SCALE;
+    const int cp = (int)(scaled >= 0 ? (scaled + 8192) >> 14 : -((-scaled + 8192) >> 14));
+    if (cp >= MAKHOS_NNUE_CP_CLIP) return MAKHOS_NNUE_CP_CLIP;
+    if (cp <= -MAKHOS_NNUE_CP_CLIP) return -MAKHOS_NNUE_CP_CLIP;
+    return cp;
+}
+#elif MAKHOS_NNUE_FAST_AVX2
 #if MAKHOS_NNUE_U2
 enum { MAKHOS_NNUE_ATANH_LUT_SIZE = 16343 };
 #define MAKHOS_NNUE_OUTPUT_DENOM 16384.0
@@ -1415,7 +1444,12 @@ static int native_nnue_evaluate(NativeSearchContext *context, Position position,
     const int second = first ^ 1;
     const uint8_t eval_slot = context->nnue_slot[ply];
 #if MAKHOS_NNUE_U2
+#if MAKHOS_NNUE_V4
+    const size_t bucket =
+        v4_piece_king_bucket(context->nnue_pc[eval_slot][first], context->nnue_hk[eval_slot] != 0U);
+#else
     const size_t bucket = u2_piece_bucket(context->nnue_pc[eval_slot][first]);
+#endif
 #endif
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
     output_sum = evaluate_accumulator_sums_sparse_avx2(
@@ -1485,7 +1519,12 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
     int32_t output_sum = 0;
     if (context->nnue_valid[ply]) {
         const uint8_t slot = context->nnue_slot[ply];
+#if MAKHOS_NNUE_V4
+        const size_t bucket =
+            v4_piece_king_bucket(context->nnue_pc[slot][first], context->nnue_hk[slot] != 0U);
+#else
         const size_t bucket = u2_piece_bucket(context->nnue_pc[slot][first]);
+#endif
         output_sum = evaluate_accumulator_sums_sparse_avx2(
             native_nnue_model, context->nnue_sums[slot][first], context->nnue_sums[slot][second],
             bucket, context->nnue_psqt[slot][first][bucket],
@@ -1513,7 +1552,12 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
         u3_compute_dual_delta(parent, position, rem_r, rem_b, &rc, add_r, add_b, &ac, &child_occ,
                               pin_clock_zero);
         const uint8_t pslot = context->nnue_slot[ply - 1];
+#if MAKHOS_NNUE_V4
+        const size_t bucket =
+            v4_piece_king_bucket((uint8_t)count_bits(child_occ), position->kings != 0U);
+#else
         const size_t bucket = u2_piece_bucket((uint8_t)count_bits(child_occ));
+#endif
         if (rc == 0U && ac == 0U) {
             output_sum = evaluate_accumulator_sums_sparse_avx2(
                 native_nnue_model, context->nnue_sums[pslot][first],
