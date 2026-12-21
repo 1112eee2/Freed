@@ -189,7 +189,9 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
                                           removed_count, added, added_count);
 }
 #else
-#if MAKHOS_NNUE_BACKEND_SSE41
+#if MAKHOS_NNUE_BACKEND_NEON
+#include "simd/makhos_nnue_neon_update.inl"
+#elif MAKHOS_NNUE_BACKEND_SSE41
 static int update_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model,
                                         const int16_t *MAKHOS_NNUE_RESTRICT current,
                                         const uint16_t *MAKHOS_NNUE_RESTRICT removed,
@@ -355,6 +357,8 @@ static MAKHOS_AVX2_TARGET void update_accumulator_sums_fast_avx2(
             dst[column] = (int16_t)((uint16_t)dst[column] + (uint16_t)w[column]);
         }
     }
+#elif MAKHOS_NNUE_BACKEND_NEON
+    update_accumulator_sums_fast_neon(model, src, dst, removed, removed_count, added, added_count);
 #elif MAKHOS_NNUE_BACKEND_SSE41
 #if (MAKHOS_NNUE_FEATURE_WIDTH % 128) == 0
     for (size_t base = 0U; base < FEATURE_WIDTH; base += 128U) {
@@ -736,7 +740,47 @@ static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
     }
     update_accumulator_sums_fast_avx2(model, src_r, dst_r, rem_r, rc, add_r, ac);
     update_accumulator_sums_fast_avx2(model, src_b, dst_b, rem_b, rc, add_b, ac);
-#if (MAKHOS_NNUE_BUCKETS == 2) && !MAKHOS_NNUE_BACKEND_SCALAR
+#if (MAKHOS_NNUE_BUCKETS == 2) && MAKHOS_NNUE_BACKEND_NEON
+    int32x2_t pr = vld1_s32(psqt_src_r);
+    int32x2_t pb = vld1_s32(psqt_src_b);
+    for (uint32_t i = 0U; i < rc; ++i) {
+        pr = vsub_s32(pr, vld1_s32(model->psqt_weights[rem_r[i]]));
+        pb = vsub_s32(pb, vld1_s32(model->psqt_weights[rem_b[i]]));
+    }
+    for (uint32_t i = 0U; i < ac; ++i) {
+        pr = vadd_s32(pr, vld1_s32(model->psqt_weights[add_r[i]]));
+        pb = vadd_s32(pb, vld1_s32(model->psqt_weights[add_b[i]]));
+    }
+    vst1_s32(psqt_dst_r, pr);
+    vst1_s32(psqt_dst_b, pb);
+#elif (MAKHOS_NNUE_BUCKETS == 8) && MAKHOS_NNUE_BACKEND_NEON
+    int32x4_t pr0 = vld1q_s32(psqt_src_r + 0U);
+    int32x4_t pr1 = vld1q_s32(psqt_src_r + 4U);
+    int32x4_t pb0 = vld1q_s32(psqt_src_b + 0U);
+    int32x4_t pb1 = vld1q_s32(psqt_src_b + 4U);
+    for (uint32_t i = 0U; i < rc; ++i) {
+#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
+        if (rem_r[i] >= MAKHOS_NEON_PSQT_DIMS) break;
+#endif
+        pr0 = vsubq_s32(pr0, vld1q_s32(model->psqt_weights[rem_r[i]] + 0U));
+        pr1 = vsubq_s32(pr1, vld1q_s32(model->psqt_weights[rem_r[i]] + 4U));
+        pb0 = vsubq_s32(pb0, vld1q_s32(model->psqt_weights[rem_b[i]] + 0U));
+        pb1 = vsubq_s32(pb1, vld1q_s32(model->psqt_weights[rem_b[i]] + 4U));
+    }
+    for (uint32_t i = 0U; i < ac; ++i) {
+#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
+        if (add_r[i] >= MAKHOS_NEON_PSQT_DIMS) break;
+#endif
+        pr0 = vaddq_s32(pr0, vld1q_s32(model->psqt_weights[add_r[i]] + 0U));
+        pr1 = vaddq_s32(pr1, vld1q_s32(model->psqt_weights[add_r[i]] + 4U));
+        pb0 = vaddq_s32(pb0, vld1q_s32(model->psqt_weights[add_b[i]] + 0U));
+        pb1 = vaddq_s32(pb1, vld1q_s32(model->psqt_weights[add_b[i]] + 4U));
+    }
+    vst1q_s32(psqt_dst_r + 0U, pr0);
+    vst1q_s32(psqt_dst_r + 4U, pr1);
+    vst1q_s32(psqt_dst_b + 0U, pb0);
+    vst1q_s32(psqt_dst_b + 4U, pb1);
+#elif (MAKHOS_NNUE_BUCKETS == 2) && !MAKHOS_NNUE_BACKEND_SCALAR
     __m128i pr = _mm_loadl_epi64((const __m128i *)(const void *)psqt_src_r);
     __m128i pb = _mm_loadl_epi64((const __m128i *)(const void *)psqt_src_b);
 #if defined(__clang__)

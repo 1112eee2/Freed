@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -144,9 +145,16 @@ class CpuidHelperNativeTests(unittest.TestCase):
 
             self.assertEqual(lib.makhos_cpuid_api_version(), 1)
             live_tier = lib.makhos_detect_isa_tier().decode("ascii")
-            self.assertIn(live_tier, ISA_TIERS)
-
             tier_of = lambda mask: lib.makhos_detect_isa_tier_from_features(mask).decode("ascii")
+
+            if platform.machine().lower() in ("arm64", "aarch64"):
+                self.assertIn(live_tier, ("arm64-dotprod", "arm64-neon"))
+                self.assertEqual(tier_of(0), "arm64-neon")
+                self.assertEqual(tier_of(1 << 19), "arm64-neon")
+                self.assertEqual(tier_of((1 << 19) | (1 << 20)), "arm64-dotprod")
+                return
+
+            self.assertIn(live_tier, ISA_TIERS)
 
             v2 = FEAT_SSE41 | FEAT_POPCNT | FEAT_V2_MISC
             avx2 = v2 | FEAT_AVX | FEAT_FMA | FEAT_AVX2 | FEAT_BMI1 | FEAT_LZCNT | FEAT_MOVBE

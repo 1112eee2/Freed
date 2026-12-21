@@ -9,10 +9,19 @@
 #ifndef MAKHOS_CPUID_INLINE_H
 #define MAKHOS_CPUID_INLINE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
+#endif
+#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(__APPLE__)
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
+#include <sys/sysctl.h>
+#elif (defined(__aarch64__) || defined(_M_ARM64)) && defined(__linux__)
+#include <sys/auxv.h>
 #endif
 
 #if (defined(__clang__) || defined(__GNUC__)) &&                                                   \
@@ -20,6 +29,10 @@
 #define MAKHOS_NO_AVX_TARGET                                                                       \
     __attribute__((target("no-avx,no-avx2,no-avx512f,no-bmi,no-bmi2,no-fma,no-popcnt,no-lzcnt,no-" \
                           "movbe,no-sse4.1,no-sse4.2")))
+#define MAKHOS_CPUID_NOINLINE __attribute__((noinline))
+#define MAKHOS_CPUID_UNUSED __attribute__((unused))
+#elif defined(__clang__) || defined(__GNUC__)
+#define MAKHOS_NO_AVX_TARGET
 #define MAKHOS_CPUID_NOINLINE __attribute__((noinline))
 #define MAKHOS_CPUID_UNUSED __attribute__((unused))
 #elif defined(_MSC_VER)
@@ -52,7 +65,9 @@ enum {
     MAKHOS_CPU_FEAT_AVX512BW = 1u << 15,
     MAKHOS_CPU_FEAT_AVX512VL = 1u << 16,
     MAKHOS_CPU_FEAT_AVX512VNNI = 1u << 17,
-    MAKHOS_CPU_FEAT_AMD_SLOW_PEXT = 1u << 18
+    MAKHOS_CPU_FEAT_AMD_SLOW_PEXT = 1u << 18,
+    MAKHOS_CPU_FEAT_NEON = 1u << 19,
+    MAKHOS_CPU_FEAT_ARM_DOTPROD = 1u << 20
 };
 
 enum {
@@ -217,6 +232,32 @@ makhos_cpuid_detect_features(void) {
     return features;
 }
 
+#elif defined(__aarch64__) || defined(_M_ARM64)
+
+static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED uint32_t makhos_cpuid_detect_features(void) {
+    uint32_t features = MAKHOS_CPU_FEAT_NEON;
+#if defined(__ARM_FEATURE_DOTPROD)
+    features |= MAKHOS_CPU_FEAT_ARM_DOTPROD;
+#elif defined(__APPLE__)
+    int val = 0;
+    size_t sz = sizeof(val);
+    if (sysctlbyname("hw.optional.arm.FEAT_DotProd", &val, &sz, NULL, 0) == 0 && val != 0) {
+        features |= MAKHOS_CPU_FEAT_ARM_DOTPROD;
+    }
+#elif defined(__linux__)
+#ifndef AT_HWCAP
+#define AT_HWCAP 16
+#endif
+#ifndef HWCAP_ASIMDDP
+#define HWCAP_ASIMDDP (1UL << 20)
+#endif
+    if ((getauxval(AT_HWCAP) & HWCAP_ASIMDDP) != 0UL) {
+        features |= MAKHOS_CPU_FEAT_ARM_DOTPROD;
+    }
+#endif
+    return features;
+}
+
 #else
 
 static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED uint32_t makhos_cpuid_detect_features(void) {
@@ -226,6 +267,10 @@ static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED uint32_t makhos_cpuid_detect_fe
 #endif
 
 static inline MAKHOS_NO_AVX_TARGET const char *makhos_cpuid_tier_from_features(uint32_t features) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    if ((features & MAKHOS_CPU_FEAT_ARM_DOTPROD) != 0u) return "arm64-dotprod";
+    return "arm64-neon";
+#else
     if ((features & MAKHOS_CPU_REQ_AVX512VNNI) == MAKHOS_CPU_REQ_AVX512VNNI) return "avx512vnni";
     if ((features & MAKHOS_CPU_REQ_AVXVNNI) == MAKHOS_CPU_REQ_AVXVNNI) return "avxvnni";
     if ((features & MAKHOS_CPU_REQ_BMI2) == MAKHOS_CPU_REQ_BMI2) return "bmi2";
@@ -233,6 +278,7 @@ static inline MAKHOS_NO_AVX_TARGET const char *makhos_cpuid_tier_from_features(u
     if ((features & MAKHOS_CPU_REQ_SSE41_POPCNT) == MAKHOS_CPU_REQ_SSE41_POPCNT)
         return "sse41-popcnt";
     return "x86-64";
+#endif
 }
 
 static inline MAKHOS_NO_AVX_TARGET int makhos_cpuid_tier_id_supported(uint32_t features,
@@ -250,6 +296,10 @@ static inline MAKHOS_NO_AVX_TARGET int makhos_cpuid_tier_id_supported(uint32_t f
         return (features & MAKHOS_CPU_REQ_AVXVNNI_ISA) == MAKHOS_CPU_REQ_AVXVNNI_ISA;
     case 5:
         return (features & MAKHOS_CPU_REQ_AVX512VNNI_ISA) == MAKHOS_CPU_REQ_AVX512VNNI_ISA;
+    case 10:
+        return (features & MAKHOS_CPU_FEAT_NEON) != 0u;
+    case 11:
+        return (features & MAKHOS_CPU_FEAT_ARM_DOTPROD) != 0u;
     default:
         return 0;
     }
