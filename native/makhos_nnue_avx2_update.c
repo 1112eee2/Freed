@@ -82,16 +82,20 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
     for (uint32_t index = 0U; index < removed_count; ++index) {
         active_remove(accumulator, slot, removed[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            accumulator->psqt[slot][b] -= model->scalar.psqt_weights[removed[index]][b];
+        if (removed[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                accumulator->psqt[slot][b] -= model->scalar.psqt_weights[removed[index]][b];
+            }
         }
 #endif
     }
     for (uint32_t index = 0U; index < added_count; ++index) {
         active_add(accumulator, slot, added[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            accumulator->psqt[slot][b] += model->scalar.psqt_weights[added[index]][b];
+        if (added[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                accumulator->psqt[slot][b] += model->scalar.psqt_weights[added[index]][b];
+            }
         }
 #endif
     }
@@ -100,6 +104,11 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
                   (int)u3_count_pieces(removed, removed_count));
+#if MAKHOS_NNUE_V4
+    accumulator->king_count[slot] =
+        (uint8_t)((int)accumulator->king_count[slot] + (int)v4_count_kings(added, added_count) -
+                  (int)v4_count_kings(removed, removed_count));
+#endif
 #else
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
@@ -311,16 +320,20 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
     for (uint32_t index = 0U; index < removed_count; ++index) {
         active_remove(accumulator, slot, removed[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            accumulator->psqt[slot][b] -= model->scalar.psqt_weights[removed[index]][b];
+        if (removed[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                accumulator->psqt[slot][b] -= model->scalar.psqt_weights[removed[index]][b];
+            }
         }
 #endif
     }
     for (uint32_t index = 0U; index < added_count; ++index) {
         active_add(accumulator, slot, added[index]);
 #if MAKHOS_NNUE_U2
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            accumulator->psqt[slot][b] += model->scalar.psqt_weights[added[index]][b];
+        if (added[index] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                accumulator->psqt[slot][b] += model->scalar.psqt_weights[added[index]][b];
+            }
         }
 #endif
     }
@@ -329,6 +342,11 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
                   (int)u3_count_pieces(removed, removed_count));
+#if MAKHOS_NNUE_V4
+    accumulator->king_count[slot] =
+        (uint8_t)((int)accumulator->king_count[slot] + (int)v4_count_kings(added, added_count) -
+                  (int)v4_count_kings(removed, removed_count));
+#endif
 #else
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)added_count - (int)removed_count);
@@ -803,6 +821,26 @@ static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
     }
     _mm_storel_epi64((__m128i *)(void *)psqt_dst_r, pr);
     _mm_storel_epi64((__m128i *)(void *)psqt_dst_b, pb);
+#elif (MAKHOS_NNUE_BUCKETS == 8) &&                                                                \
+    (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI || MAKHOS_NNUE_BACKEND_AVX512VNNI)
+    __m256i pr = _mm256_loadu_si256((const __m256i *)(const void *)psqt_src_r);
+    __m256i pb = _mm256_loadu_si256((const __m256i *)(const void *)psqt_src_b);
+    for (uint32_t i = 0U; i < rc; ++i) {
+        if (rem_r[i] >= PSQT_DIMS) break;
+        pr = _mm256_sub_epi32(
+            pr, _mm256_loadu_si256((const __m256i *)(const void *)model->psqt_weights[rem_r[i]]));
+        pb = _mm256_sub_epi32(
+            pb, _mm256_loadu_si256((const __m256i *)(const void *)model->psqt_weights[rem_b[i]]));
+    }
+    for (uint32_t i = 0U; i < ac; ++i) {
+        if (add_r[i] >= PSQT_DIMS) break;
+        pr = _mm256_add_epi32(
+            pr, _mm256_loadu_si256((const __m256i *)(const void *)model->psqt_weights[add_r[i]]));
+        pb = _mm256_add_epi32(
+            pb, _mm256_loadu_si256((const __m256i *)(const void *)model->psqt_weights[add_b[i]]));
+    }
+    _mm256_storeu_si256((__m256i *)(void *)psqt_dst_r, pr);
+    _mm256_storeu_si256((__m256i *)(void *)psqt_dst_b, pb);
 #else
     int32_t pr[OUTPUT_BUCKETS];
     int32_t pb[OUTPUT_BUCKETS];
@@ -811,19 +849,27 @@ static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
         pb[b] = psqt_src_b[b];
     }
     for (uint32_t i = 0U; i < rc; ++i) {
-        const int32_t *wr = model->psqt_weights[rem_r[i]];
-        const int32_t *wb = model->psqt_weights[rem_b[i]];
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            pr[b] -= wr[b];
-            pb[b] -= wb[b];
+        if (rem_r[i] < PSQT_DIMS) {
+            const int32_t *wr = model->psqt_weights[rem_r[i]];
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b)
+                pr[b] -= wr[b];
+        }
+        if (rem_b[i] < PSQT_DIMS) {
+            const int32_t *wb = model->psqt_weights[rem_b[i]];
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b)
+                pb[b] -= wb[b];
         }
     }
     for (uint32_t i = 0U; i < ac; ++i) {
-        const int32_t *wr = model->psqt_weights[add_r[i]];
-        const int32_t *wb = model->psqt_weights[add_b[i]];
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            pr[b] += wr[b];
-            pb[b] += wb[b];
+        if (add_r[i] < PSQT_DIMS) {
+            const int32_t *wr = model->psqt_weights[add_r[i]];
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b)
+                pr[b] += wr[b];
+        }
+        if (add_b[i] < PSQT_DIMS) {
+            const int32_t *wb = model->psqt_weights[add_b[i]];
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b)
+                pb[b] += wb[b];
         }
     }
     for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
