@@ -21,6 +21,8 @@ EXTRA_CFLAGS    ?=
 EXTRA_LDFLAGS   ?=
 
 UNAME_S      := $(shell uname -s 2>/dev/null || echo Unknown)
+UNAME_M      := $(shell uname -m 2>/dev/null || echo x86_64)
+IS_ARM64     := $(filter arm64 aarch64,$(UNAME_M))
 EXT          :=
 SHLIB_EXT    := .so
 OS_CFLAGS    := -D_GNU_SOURCE
@@ -58,8 +60,14 @@ else ifeq ($(ARCH),avx512vnni)
   ARCH_FLAGS := -march=x86-64 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mpopcnt -mbmi -mbmi2
 else ifeq ($(ARCH),znver3)
   ARCH_FLAGS := -march=znver3
+else ifeq ($(ARCH),armv8)
+  ARCH_FLAGS := -march=armv8-a
+else ifeq ($(ARCH),armv8-dotprod)
+  ARCH_FLAGS := -march=armv8.2-a+dotprod
+else ifeq ($(ARCH),apple-silicon)
+  ARCH_FLAGS := -mcpu=apple-m1
 else
-  $(error Unsupported ARCH='$(ARCH)'. Use: native, x86-64, sse41-popcnt, avx2, bmi2, avxvnni, avx512vnni, znver3)
+  $(error Unsupported ARCH='$(ARCH)'. Use: native, x86-64, sse41-popcnt, avx2, bmi2, avxvnni, avx512vnni, znver3, armv8, armv8-dotprod, apple-silicon)
 endif
 
 BASE_CFLAGS := $(strip -std=c17 -Wall -Wextra -Werror -Wno-unused-function $(OS_CFLAGS) $(EXTRA_CFLAGS))
@@ -131,16 +139,24 @@ STANDALONE_HOST_OBJS := $(FREED_OBJ_DIR)/freed_inflate.o \
                         $(FREED_OBJ_DIR)/freed_book.o \
                         $(FREED_OBJ_DIR)/freed_uci.o \
                         $(FREED_OBJ_DIR)/freed_main.o
-STANDALONE_TIER_OBJS := $(FREED_OBJ_DIR)/tier_x86-64.o \
-                        $(FREED_OBJ_DIR)/tier_sse41-popcnt.o \
-                        $(FREED_OBJ_DIR)/tier_avx2.o \
-                        $(FREED_OBJ_DIR)/tier_bmi2.o \
-                        $(FREED_OBJ_DIR)/tier_avxvnni.o \
-                        $(FREED_OBJ_DIR)/tier_avx512vnni.o
-STANDALONE_DISPATCH_DEFS := -DFREED_HAS_TIER_X86_64=1 -DFREED_HAS_TIER_SSE41_POPCNT=1 \
-                            -DFREED_HAS_TIER_AVX2=1 -DFREED_HAS_TIER_BMI2=1 \
-                            -DFREED_HAS_TIER_AVXVNNI=1 -DFREED_HAS_TIER_AVX512VNNI=1
-STANDALONE_DEPS := $(NATIVE_DEPS) $(wildcard native/freed_*.c native/freed_*.h native/freed_*.inl) \
+ifneq ($(IS_ARM64),)
+  STANDALONE_TIER_OBJS     := $(FREED_OBJ_DIR)/tier_arm64-neon.o \
+                              $(FREED_OBJ_DIR)/tier_arm64-dotprod.o
+  STANDALONE_DISPATCH_DEFS := -DFREED_HAS_TIER_ARM64_NEON=1 -DFREED_HAS_TIER_ARM64_DOTPROD=1
+  STANDALONE_HOST_ARCH     := -march=armv8-a
+else
+  STANDALONE_TIER_OBJS     := $(FREED_OBJ_DIR)/tier_x86-64.o \
+                              $(FREED_OBJ_DIR)/tier_sse41-popcnt.o \
+                              $(FREED_OBJ_DIR)/tier_avx2.o \
+                              $(FREED_OBJ_DIR)/tier_bmi2.o \
+                              $(FREED_OBJ_DIR)/tier_avxvnni.o \
+                              $(FREED_OBJ_DIR)/tier_avx512vnni.o
+  STANDALONE_DISPATCH_DEFS := -DFREED_HAS_TIER_X86_64=1 -DFREED_HAS_TIER_SSE41_POPCNT=1 \
+                              -DFREED_HAS_TIER_AVX2=1 -DFREED_HAS_TIER_BMI2=1 \
+                              -DFREED_HAS_TIER_AVXVNNI=1 -DFREED_HAS_TIER_AVX512VNNI=1
+  STANDALONE_HOST_ARCH     := -march=x86-64
+endif
+STANDALONE_DEPS := $(NATIVE_DEPS) $(wildcard native/freed_*.c native/freed_*.h native/freed_*.inl native/simd/*.inl) \
                    native/makhos_cpuid_inline.h
 ifeq ($(STANDALONE_NNUE),1)
   STANDALONE_DEPS += native/makhos_nnue_scalar.c native/makhos_nnue_incremental.c \
@@ -157,11 +173,11 @@ FORMAT_EXCLUDE := native/makhos_nnue_known_hashes.h \
                   native/makhos_tb_clockless.c \
                   native/makhos_types.h \
                   native/makhos_format.h
-FORMAT_FILES   := $(filter-out $(FORMAT_EXCLUDE),$(sort $(wildcard native/*.c native/*.h native/core/*.c native/core/*.h tests/*.c)))
+FORMAT_FILES   := $(filter-out $(FORMAT_EXCLUDE),$(sort $(wildcard native/*.c native/*.h native/core/*.c native/core/*.h native/simd/*.inl tests/*.c)))
 
 RUN_BIN = $(if $(findstring /,$(1)),$(1),./$(1))
 
-.PHONY: all build standalone profile-build bench perft verify sanitize universal format format-check test check-nnue clean help
+.PHONY: all build standalone profile-build bench perft verify sanitize nnue-parity universal format format-check test check-nnue clean help
 
 all: build
 
@@ -169,7 +185,7 @@ help:
 	@echo "Freed Thai Makhos Engine — Makefile targets:"
 	@echo ""
 	@echo "  make build [ARCH=...]     Build native CLI + shared library (default ARCH=native, PROFILE=v2)"
-	@echo "                            ARCH: native | x86-64 | sse41-popcnt | avx2 | bmi2 | avxvnni | avx512vnni | znver3"
+	@echo "                            ARCH: native | x86-64 | sse41-popcnt | avx2 | bmi2 | avxvnni | avx512vnni | znver3 | armv8 | armv8-dotprod | apple-silicon"
 	@echo "                            PROFILE: v2 (SpeedPackV3B + PersistentSmpPool + Lazy SMP) | baseline (plain HCE)"
 	@echo "  make standalone           Build 6-tier static-dispatch standalone UCI binary $(FREED_BIN)"
 	@echo "                            (set STANDALONE_NNUE=1 [MODEL_PIN=hdr.h] to include NNUE)"
@@ -221,9 +237,17 @@ $(FREED_OBJ_DIR)/tier_avx512vnni.o: $(STANDALONE_DEPS)
 	@mkdir -p $(@D)
 	$(CC) -O3 -march=x86-64 -mavx512f -mavx512bw -mavx512dq -mavx512vl -mavx512vnni -mpopcnt -mbmi -mbmi2 $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=5 -DMAKHOS_USE_PEXT=1 -DFREED_TIER_ID=5 -DFREED_TIER_NAME=avx512vnni -DFREED_TIER_ENTRY=freed_tier_ops_avx512vnni -c native/freed_tier_tu.c -o $@
 
+$(FREED_OBJ_DIR)/tier_arm64-neon.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=armv8-a $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=10 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=10 -DFREED_TIER_NAME=arm64-neon -DFREED_TIER_ENTRY=freed_tier_ops_arm64_neon -c native/freed_tier_tu.c -o $@
+
+$(FREED_OBJ_DIR)/tier_arm64-dotprod.o: $(STANDALONE_DEPS)
+	@mkdir -p $(@D)
+	$(CC) -O3 -march=armv8.2-a+dotprod $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=11 -DFREED_TIER_NAME=arm64-dotprod -DFREED_TIER_ENTRY=freed_tier_ops_arm64_dotprod -c native/freed_tier_tu.c -o $@
+
 $(FREED_OBJ_DIR)/%.o: native/%.c $(STANDALONE_DEPS)
 	@mkdir -p $(@D)
-	$(CC) -O3 -march=x86-64 $(STANDALONE_BASE_CFLAGS) $(STANDALONE_DISPATCH_DEFS) -c $< -o $@
+	$(CC) -O3 $(STANDALONE_HOST_ARCH) $(STANDALONE_BASE_CFLAGS) $(STANDALONE_DISPATCH_DEFS) -c $< -o $@
 
 $(FREED_BIN): $(STANDALONE_TIER_OBJS) $(STANDALONE_HOST_OBJS)
 	@mkdir -p $(@D)
@@ -274,15 +298,34 @@ sanitize: $(NATIVE_DEPS) $(NNUE_DEPS)
 	  test "$$rc" -eq 0 && \
 	  tr -d '\r' < $(BUILD_DIR)/perft8_san.txt | grep -Fx "depth 8: 14533014" > /dev/null
 	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) $(SHLIB_CFLAGS) $(NNUE_SRC) -o $(SAN_NNUE) $(NNUE_LDFLAGS) $(EXTRA_LDFLAGS)
+ifneq ($(IS_ARM64),)
+	$(CC) $(SAN_CFLAGS) $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=10 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=10 -DFREED_TIER_NAME=arm64-neon -DFREED_TIER_ENTRY=freed_tier_ops_arm64_neon -c native/freed_tier_tu.c -o $(BUILD_DIR)/freed_san_tier.o
+	$(CC) $(SAN_CFLAGS) $(STANDALONE_BASE_CFLAGS) -DFREED_HAS_TIER_ARM64_NEON=1 \
+	  $(BUILD_DIR)/freed_san_tier.o native/freed_inflate.c native/freed_book.c native/freed_uci.c native/freed_main.c \
+	  -o $(SAN_FREED) $(LDFLAGS) $(EXTRA_LDFLAGS)
+else
 	$(CC) $(SAN_CFLAGS) $(STANDALONE_TIER_COMMON) -DMAKHOS_ISA_TIER=0 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=0 -DFREED_TIER_NAME=x86-64 -DFREED_TIER_ENTRY=freed_tier_ops_x86_64 -c native/freed_tier_tu.c -o $(BUILD_DIR)/freed_san_tier.o
 	$(CC) $(SAN_CFLAGS) $(STANDALONE_BASE_CFLAGS) -DFREED_HAS_TIER_X86_64=1 \
 	  $(BUILD_DIR)/freed_san_tier.o native/freed_inflate.c native/freed_book.c native/freed_uci.c native/freed_main.c \
 	  -o $(SAN_FREED) $(LDFLAGS) $(EXTRA_LDFLAGS)
+endif
 	@UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
 	  $(call RUN_BIN,$(SAN_FREED)) --version
 	@UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
 	  $(call RUN_BIN,$(SAN_FREED)) bench 10 > /dev/null
 	@echo "Sanitizer smoke PASS"
+
+nnue-parity: $(STANDALONE_DEPS) tests/test_nnue_simd_parity.c
+	@mkdir -p $(BUILD_DIR)
+ifneq ($(IS_ARM64),)
+	$(CC) -O3 -march=armv8-a $(BASE_CFLAGS) -Inative -DMAKHOS_ISA_TIER=10 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_neon$(EXT) $(NNUE_LDFLAGS)
+	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_neon$(EXT))
+	$(CC) -O3 -march=armv8.2-a+dotprod $(BASE_CFLAGS) -Inative -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_dotprod$(EXT) $(NNUE_LDFLAGS)
+	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_dotprod$(EXT))
+else
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) -Inative -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity$(EXT) $(NNUE_LDFLAGS)
+	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity$(EXT))
+endif
 
 universal:
 	bash tools/build/build_universal.sh \

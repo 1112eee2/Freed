@@ -16,6 +16,9 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 #endif
 
 #include "freed_bench_suite.h"
@@ -50,6 +53,12 @@ static const FreedTierOps *lookup_tier(const char *name) {
 #ifdef FREED_HAS_TIER_X86_64
     if (strcmp(name, "x86-64") == 0) return freed_tier_ops_x86_64();
 #endif
+#ifdef FREED_HAS_TIER_ARM64_DOTPROD
+    if (strcmp(name, "arm64-dotprod") == 0) return freed_tier_ops_arm64_dotprod();
+#endif
+#ifdef FREED_HAS_TIER_ARM64_NEON
+    if (strcmp(name, "arm64-neon") == 0) return freed_tier_ops_arm64_neon();
+#endif
 #ifdef FREED_HAS_TIER_NATIVE
     if (strcmp(name, "native") == 0) return freed_tier_ops_native();
 #endif
@@ -63,8 +72,9 @@ static const FreedTierOps *select_tier(const char *requested, char *err, size_t 
         const FreedTierOps *ops = lookup_tier(detected);
         if (ops != NULL) return ops;
 
-        static const char *const fallback[] = {"avx512vnni",   "avxvnni", "bmi2",  "avx2",
-                                               "sse41-popcnt", "x86-64",  "native"};
+        static const char *const fallback[] = {"avx512vnni",    "avxvnni",      "bmi2",
+                                               "avx2",          "sse41-popcnt", "x86-64",
+                                               "arm64-dotprod", "arm64-neon",   "native"};
         for (size_t i = 0U; i < sizeof(fallback) / sizeof(fallback[0]); ++i) {
             ops = lookup_tier(fallback[i]);
             if (ops == NULL) continue;
@@ -98,7 +108,7 @@ static void print_usage(FILE *fp) {
             "\n"
             "Options:\n"
             "  --isa TIER               auto | x86-64 | sse41-popcnt | avx2 | bmi2 | avxvnni | "
-            "avx512vnni\n"
+            "avx512vnni | arm64-neon | arm64-dotprod\n"
             "  --nnue-model PATH        Path to SHA-256-verified .mknnue weights (alias: --model)\n"
             "  --book PATH              Opening book .mkbook or .mkbook.gz (alias: --own-book)\n"
             "  --book-mode MODE         safe | sharp | sharp-varied (default: sharp-varied)\n"
@@ -142,6 +152,13 @@ static bool find_adjacent_nnue_model(const char *argv0, char *out, size_t out_si
     ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1U);
     if (len > 0 && (size_t)len < sizeof(exe_path) - 1U) {
         exe_path[len] = '\0';
+    } else {
+        exe_path[0] = '\0';
+    }
+#elif defined(__APPLE__)
+    uint32_t sz = (uint32_t)(sizeof(exe_path) - 1U);
+    if (_NSGetExecutablePath(exe_path, &sz) == 0) {
+        exe_path[sizeof(exe_path) - 1U] = '\0';
     } else {
         exe_path[0] = '\0';
     }

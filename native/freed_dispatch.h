@@ -103,6 +103,8 @@ const FreedTierOps *freed_tier_ops_avx2(void);
 const FreedTierOps *freed_tier_ops_bmi2(void);
 const FreedTierOps *freed_tier_ops_avxvnni(void);
 const FreedTierOps *freed_tier_ops_avx512vnni(void);
+const FreedTierOps *freed_tier_ops_arm64_neon(void);
+const FreedTierOps *freed_tier_ops_arm64_dotprod(void);
 const FreedTierOps *freed_tier_ops_native(void);
 
 #endif /* FREED_DISPATCH_H */

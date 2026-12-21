@@ -216,6 +216,56 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "freed.exe --version failed" }
           python -B -m unittest discover -s tests -p "test_*.py" -v
 
+  macos-arm64:
+    name: macOS ARM64 (Apple Silicon NEON + DotProd + Tests)
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Apple Clang & host architecture
+        run: |
+          uname -a
+          clang --version
+          make --version | head -n 2
+
+      - name: Build native binary (ARCH=apple-silicon) and verify Perft(1..10) + differential movegen
+        run: |
+          make build perft verify ARCH=apple-silicon CC=clang PYTHON=python
+          ./build/makhos_native bench
+
+      - name: Verify bit-exact NNUE scalar-vs-NEON parity (ARMv8 NEON + ARMv8.2 DotProd, FT=256/384/512)
+        run: |
+          make nnue-parity CC=clang BUILD_DIR=build/ci_parity
+          clang -O3 -march=armv8.2-a+dotprod -std=c17 -Wall -Wextra -Werror -Wno-unused-function -Inative -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_NNUE_FEATURE_WIDTH=384 -DMAKHOS_NNUE_HIDDEN_WIDTH=64 tests/test_nnue_simd_parity.c -o build/ci_parity/test_nnue_parity_384x64 -lm
+          ./build/ci_parity/test_nnue_parity_384x64
+
+      - name: Build 2-tier ARM64 standalone UCI binary (arm64-neon + arm64-dotprod, HCE + NNUE)
+        run: |
+          make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/ci_standalone
+          ./build/ci_standalone/freed --version
+          ./build/ci_standalone/freed --isa arm64-neon --version
+          ./build/ci_standalone/freed --isa arm64-dotprod --version
+          ./build/ci_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
+          ./build/ci_standalone/freed bench
+          make standalone CC=clang STANDALONE_NNUE=1 BUILD_DIR=build/ci_standalone_nnue
+          ./build/ci_standalone_nnue/freed --version
+          ./build/ci_standalone_nnue/freed --isa arm64-neon --version
+          ./build/ci_standalone_nnue/freed --isa arm64-dotprod --version
+
+      - name: ASan + UBSan native smoke on Apple Silicon
+        run: make sanitize CC=clang
+
+      - name: Run Python & native unit test suite
+        env:
+          FREED_STANDALONE_BIN: build/ci_standalone/freed
+        run: make test PYTHON=python
+
   packaging-check:
     name: Packaging Metadata (pyproject.toml)
     runs-on: ubuntu-latest

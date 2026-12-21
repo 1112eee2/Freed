@@ -8,6 +8,8 @@
 #include "makhos_nnue_incremental.c"
 #if MAKHOS_NNUE_ARCH_X86
 #include <immintrin.h>
+#elif MAKHOS_NNUE_EXTENDED_ISA && MAKHOS_NNUE_BACKEND_NEON
+#include <arm_neon.h>
 #endif
 #include "makhos_cpuid_inline.h"
 
@@ -23,8 +25,8 @@
 #define MAKHOS_NNUE_SPARSE_L1 0
 #endif
 
-#if MAKHOS_NNUE_EXTENDED_ISA &&                                                                    \
-    (defined(__AVX2__) || MAKHOS_NNUE_BACKEND_SCALAR || MAKHOS_NNUE_BACKEND_SSE41)
+#if MAKHOS_NNUE_EXTENDED_ISA && (defined(__AVX2__) || MAKHOS_NNUE_BACKEND_SCALAR ||                \
+                                 MAKHOS_NNUE_BACKEND_SSE41 || MAKHOS_NNUE_BACKEND_NEON)
 #define MAKHOS_AVX2_TARGET
 #elif defined(__clang__) || defined(__GNUC__)
 #define MAKHOS_AVX2_TARGET __attribute__((target("avx2")))
@@ -660,6 +662,8 @@ evaluate_accumulator_sums_fast_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT
 #endif
 #endif
 
+#elif MAKHOS_NNUE_BACKEND_NEON
+#include "simd/makhos_nnue_neon.inl"
 #elif MAKHOS_NNUE_BACKEND_SSE41
 static inline int32_t hsum_epi32_sse41(__m128i v) {
     __m128i hi = _mm_shuffle_epi32(v, 0x4E);
