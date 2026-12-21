@@ -128,12 +128,14 @@ static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
     .tbc_signature_count = freed_wrap_tbc_signature_count,
     .tbc_verify = freed_wrap_tbc_verify,
     .tbc_probe = makhos_tbc_set_probe,
+    .tbc_probe_root7 = makhos_tbc_probe_root7,
 #else
     .tbc_open = NULL,
     .tbc_release = NULL,
     .tbc_signature_count = NULL,
     .tbc_verify = NULL,
     .tbc_probe = NULL,
+    .tbc_probe_root7 = NULL,
 #endif
 
     .cmd_perft = command_perft,

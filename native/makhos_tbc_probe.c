@@ -29,6 +29,10 @@
 #define TBC_MAX_PIECES 6u
 #define TBC_COUNT_KEYS 2401u /* 7^4 */
 #define TBC_MAX_SIGNATURES 160u
+#define TBC7_COUNT_KEYS 4096u /* 8^4, material count <= 7 */
+#define TBC7_MAX_SIGNATURES 112u /* 104 canonical 7-piece signatures */
+#define TBC7_SLOT_UNPROBED 0u
+#define TBC7_SLOT_MISSING 255u
 #ifndef MAKHOS_SPEEDPACK_V3
 #define MAKHOS_SPEEDPACK_V3 0
 #endif
@@ -66,6 +70,14 @@ typedef struct MakhosTBCSet {
 #endif
     uint8_t index[TBC_COUNT_KEYS]; /* signature + 1, 0 = none */
     TbcSignature signatures[TBC_MAX_SIGNATURES];
+    /* Root-only lazy 7-piece DTM cache: 0 bytes allocated and 0 files mapped
+     * unless a 7-piece root probe is actually issued. */
+    char directory[4096];
+    MakhosOsMutex lazy7_lock;
+    uint64_t *comp7; /* [33][TBC7_COUNT_KEYS], allocated lazily on first 7p probe */
+    uint32_t lazy7_count;
+    uint8_t lazy7_index[TBC7_COUNT_KEYS]; /* 0 = unprobed, 255 = missing, else slot + 1 */
+    TbcSignature lazy7_sigs[TBC7_MAX_SIGNATURES];
 } MakhosTBCSet;
 
 typedef struct {
@@ -296,6 +308,10 @@ MAKHOS_API void makhos_tbc_set_release(MakhosTBCSet *set) {
     if (set && atomic_fetch_sub_explicit(&set->references, 1, memory_order_acq_rel) == 1) {
         for (uint32_t i = 0; i < set->signature_count; i++)
             tbc_unmap(&set->signatures[i]);
+        for (uint32_t i = 0; i < set->lazy7_count; i++)
+            tbc_unmap(&set->lazy7_sigs[i]);
+        free(set->comp7);
+        makhos_os_mutex_destroy(&set->lazy7_lock);
 #if MAKHOS_SPEEDPACK_V3
         free(set->rank_delta);
 #else
@@ -323,6 +339,8 @@ MAKHOS_API int32_t makhos_tbc_set_open(const char *directory, uint32_t max_piece
     MakhosTBCSet *set = calloc(1, sizeof(*set));
     if (!set) return MK_EG_NO_MEMORY;
     atomic_init(&set->references, 1);
+    makhos_os_mutex_init(&set->lazy7_lock);
+    memcpy(set->directory, directory, length + 1U);
     set->max_pieces = max_pieces;
     int status = tbc_prepare_completions(set);
     if (status) {
@@ -538,6 +556,179 @@ MAKHOS_API int32_t makhos_tbc_set_probe(const MakhosTBSet *opaque, const MakhosE
         return MK_EG_OK;
     }
     uint32_t distance = code - 1;
+    if (distance > signature->max_distance) return MK_EG_CORRUPT;
+    out->outcome = (distance & 1u) ? 1 : -1;
+    out->distance = (int32_t)distance;
+    return MK_EG_OK;
+}
+
+static inline uint32_t tbc7_count_key(const uint8_t c[4]) {
+    return ((c[0] * 8u + c[1]) * 8u + c[2]) * 8u + c[3];
+}
+
+static int tbc7_ensure_completions(MakhosTBCSet *set) {
+    if (set->comp7 != NULL) return MK_EG_OK;
+    uint64_t *comp = calloc(33u * TBC7_COUNT_KEYS, sizeof(uint64_t));
+    if (!comp) return MK_EG_NO_MEMORY;
+    comp[32u * TBC7_COUNT_KEYS] = 1u;
+    for (int square = 31; square >= 0; square--) {
+        for (uint8_t bm = 0; bm <= 7; bm++)
+            for (uint8_t bk = 0; bk <= 7 - bm; bk++)
+                for (uint8_t rm = 0; rm <= 7 - bm - bk; rm++)
+                    for (uint8_t rk = 0; rk <= 7 - bm - bk - rm; rk++) {
+                        uint8_t c[4] = {bm, bk, rm, rk};
+                        uint64_t val =
+                            comp[((uint32_t)square + 1u) * TBC7_COUNT_KEYS + tbc7_count_key(c)];
+                        for (uint32_t type = 0; type < 4; type++) {
+                            if (c[type] && tbc_allowed(type, (uint32_t)square)) {
+                                c[type]--;
+                                val += comp[((uint32_t)square + 1u) * TBC7_COUNT_KEYS +
+                                            tbc7_count_key(c)];
+                                c[type]++;
+                            }
+                        }
+                        comp[(uint32_t)square * TBC7_COUNT_KEYS + tbc7_count_key(c)] = val;
+                    }
+    }
+    set->comp7 = comp;
+    return MK_EG_OK;
+}
+
+static int tbc7_check_header(const MakhosTBCSet *set, TbcSignature *signature) {
+    const uint8_t *p = signature->data;
+    uint64_t boards = set->comp7[tbc7_count_key(signature->counts)];
+    uint64_t positions = boards * 2u;
+    uint64_t wins = tbc_u64(p + 40), draws = tbc_u64(p + 48), losses = tbc_u64(p + 56);
+    uint32_t max_distance = tbc_u32(p + 64);
+    if (memcmp(p, TBC_MAGIC, 8) != 0 || tbc_u32(p + 8) != TBC_VERSION || tbc_u32(p + 12) != 2u ||
+        memcmp(p + 16, signature->counts, 4) != 0 || tbc_u32(p + 20) != 7u ||
+        tbc_u64(p + 24) != boards || tbc_u64(p + 32) != positions ||
+        tbc_u32(p + 68) != TBC_RULE_FLAGS || wins > positions || draws > positions ||
+        losses > positions || wins + draws + losses != positions || max_distance > 65534u ||
+        signature->file_bytes != TBC_HEADER_BYTES + positions * 2u) {
+        return MK_EG_CORRUPT;
+    }
+    signature->boards = boards;
+    signature->positions = positions;
+    signature->wins = wins;
+    signature->draws = draws;
+    signature->losses = losses;
+    signature->max_distance = max_distance;
+    signature->payload_fnv1a64 = tbc_u64(p + 72);
+    return MK_EG_OK;
+}
+
+/*
+ * Root-only probe supporting 2..6p (via eager set) and lazy on-demand 7p DTM
+ * files (`<dir>/tbc_<bm><bk><rm><rk>.bin`). Never called inside search, so
+ * 7-piece tables incur 0% RAM/L2/NPS cost during tree search.
+ */
+MAKHOS_API int32_t makhos_tbc_probe_root7(MakhosTBSet *opaque, const MakhosEndgamePosition *p,
+                                          MakhosTBProbe *out) {
+    MakhosTBCSet *set = (MakhosTBCSet *)(void *)opaque;
+    if (!set || !p || !out || out->struct_size != sizeof(*out) ||
+        out->version != MAKHOS_ENDGAME_API_V1) {
+        return MK_EG_INVALID;
+    }
+    uint32_t occupied = p->red | p->black;
+    if ((p->red & p->black) || (p->kings & ~occupied) || (p->turn != RED && p->turn != BLACK)) {
+        return MK_EG_INVALID;
+    }
+    uint32_t bm_bits = p->black & ~p->kings;
+    uint32_t bk_bits = p->black & p->kings;
+    uint32_t rm_bits = p->red & ~p->kings;
+    uint32_t rk_bits = p->red & p->kings;
+    uint32_t bm = (uint32_t)native_count_bits(bm_bits);
+    uint32_t bk = (uint32_t)native_count_bits(bk_bits);
+    uint32_t rm = (uint32_t)native_count_bits(rm_bits);
+    uint32_t rk = (uint32_t)native_count_bits(rk_bits);
+    uint32_t pieces = bm + bk + rm + rk;
+    if (pieces <= 6u) {
+        return makhos_tbc_set_probe(opaque, p, out);
+    }
+    if (pieces != 7u || bm + bk == 0u || rm + rk == 0u) {
+        return MK_EG_MISS;
+    }
+    if ((bm_bits & UINT32_C(0x0000000F)) != 0u || (rm_bits & UINT32_C(0xF0000000)) != 0u) {
+        return MK_EG_INVALID;
+    }
+    uint8_t counts[4] = {(uint8_t)bm, (uint8_t)bk, (uint8_t)rm, (uint8_t)rk};
+    uint32_t key7 = tbc7_count_key(counts);
+
+    makhos_os_mutex_lock(&set->lazy7_lock);
+    uint8_t slot = set->lazy7_index[key7];
+    if (slot == TBC7_SLOT_UNPROBED) {
+        int st = tbc7_ensure_completions(set);
+        if (st != MK_EG_OK || set->lazy7_count >= TBC7_MAX_SIGNATURES) {
+            makhos_os_mutex_unlock(&set->lazy7_lock);
+            return st != MK_EG_OK ? st : MK_EG_MISS;
+        }
+        char path[4128];
+        size_t dlen = strlen(set->directory);
+        char last = dlen > 0u ? set->directory[dlen - 1u] : '\0';
+        snprintf(path, sizeof(path), "%s%stbc_%u%u%u%u.bin", set->directory,
+                 (last == '/' || last == '\\') ? "" : "/", bm, bk, rm, rk);
+        TbcSignature *sig = &set->lazy7_sigs[set->lazy7_count];
+        memset(sig, 0, sizeof(*sig));
+        memcpy(sig->counts, counts, 4);
+        sig->pieces = 7u;
+        st = tbc_map(path, sig);
+        if (st == MK_EG_IO) {
+            set->lazy7_index[key7] = TBC7_SLOT_MISSING;
+            makhos_os_mutex_unlock(&set->lazy7_lock);
+            return MK_EG_MISS;
+        }
+        if (st != MK_EG_OK) {
+            makhos_os_mutex_unlock(&set->lazy7_lock);
+            return st;
+        }
+        st = tbc7_check_header(set, sig);
+        if (st != MK_EG_OK) {
+            tbc_unmap(sig);
+            set->lazy7_index[key7] = TBC7_SLOT_MISSING;
+            makhos_os_mutex_unlock(&set->lazy7_lock);
+            return st;
+        }
+        set->lazy7_count++;
+        slot = (uint8_t)set->lazy7_count;
+        set->lazy7_index[key7] = slot;
+    }
+    if (slot == TBC7_SLOT_MISSING) {
+        makhos_os_mutex_unlock(&set->lazy7_lock);
+        return MK_EG_MISS;
+    }
+    const TbcSignature *signature = &set->lazy7_sigs[slot - 1u];
+    const uint64_t *comp7 = set->comp7;
+    makhos_os_mutex_unlock(&set->lazy7_lock);
+
+    uint64_t rank = 0;
+    uint32_t occ = occupied;
+    while (occ != 0u) {
+        uint32_t square = (uint32_t)pop_lsb(&occ);
+        uint32_t bit = UINT32_C(1) << square;
+        uint32_t actual = ((p->black & bit) ? 0u : 2u) + ((p->kings & bit) ? 1u : 0u);
+        rank += comp7[(square + 1u) * TBC7_COUNT_KEYS + tbc7_count_key(counts)];
+        for (uint32_t type = 0; type < actual; type++) {
+            if (counts[type] && tbc_allowed(type, square)) {
+                counts[type]--;
+                rank += comp7[(square + 1u) * TBC7_COUNT_KEYS + tbc7_count_key(counts)];
+                counts[type]++;
+            }
+        }
+        counts[actual]--;
+    }
+    if (rank >= signature->boards) return MK_EG_CORRUPT;
+    uint64_t offset = TBC_HEADER_BYTES + (rank * 2u + (p->turn == BLACK ? 1u : 0u)) * 2u;
+    uint32_t code =
+        (uint32_t)signature->data[offset] | ((uint32_t)signature->data[offset + 1u] << 8);
+    out->material_count = 7u;
+    out->progress = 0;
+    if (code == 0u) {
+        out->outcome = 0;
+        out->distance = -1;
+        return MK_EG_OK;
+    }
+    uint32_t distance = code - 1u;
     if (distance > signature->max_distance) return MK_EG_CORRUPT;
     out->outcome = (distance & 1u) ? 1 : -1;
     out->distance = (int32_t)distance;

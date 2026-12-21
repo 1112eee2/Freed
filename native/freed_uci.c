@@ -520,14 +520,18 @@ static void on_search_info(int depth, int score, uint64_t nodes, uint32_t elapse
 
 static const char *wdl_text_for_search(FreedUciSession *s, Position root, FreedRulesProfile rules,
                                        int32_t score) {
-    if (rules == FREED_RULES_INVINCIBLE2 && s->tbc_set != NULL && s->ops->tbc_probe != NULL &&
-        freed_piece_count(root) <= 6) {
+    if (rules == FREED_RULES_INVINCIBLE2 && s->tbc_set != NULL &&
+        (s->ops->tbc_probe_root7 != NULL || s->ops->tbc_probe != NULL) &&
+        freed_piece_count(root) <= 7) {
         MakhosEndgamePosition ep = {root.red, root.black, root.kings, root.turn, 0U};
         MakhosTBProbe pr;
         memset(&pr, 0, sizeof(pr));
         pr.struct_size = sizeof(pr);
         pr.version = MAKHOS_ENDGAME_API_V1;
-        if (s->ops->tbc_probe((const MakhosTBSet *)s->tbc_set, &ep, &pr) == MK_EG_OK) {
+        int32_t rc = s->ops->tbc_probe_root7 != NULL
+                         ? s->ops->tbc_probe_root7((MakhosTBSet *)s->tbc_set, &ep, &pr)
+                         : s->ops->tbc_probe((const MakhosTBSet *)s->tbc_set, &ep, &pr);
+        if (rc == MK_EG_OK) {
             if (pr.outcome > 0) return "WIN";
             if (pr.outcome < 0) return "LOSS";
             return "DRAW";
@@ -1129,7 +1133,9 @@ static int clockless_child_value(FreedUciSession *s, Position child, int rep_lim
     memset(&pr, 0, sizeof(pr));
     pr.struct_size = sizeof(pr);
     pr.version = MAKHOS_ENDGAME_API_V1;
-    int32_t rc = s->ops->tbc_probe((const MakhosTBSet *)s->tbc_set, &ep, &pr);
+    int32_t rc = s->ops->tbc_probe_root7 != NULL
+                     ? s->ops->tbc_probe_root7((MakhosTBSet *)s->tbc_set, &ep, &pr)
+                     : s->ops->tbc_probe((const MakhosTBSet *)s->tbc_set, &ep, &pr);
     ++(*probes);
     if (rc != MK_EG_OK) return -1;
     if (pr.outcome == 0) {
@@ -1144,7 +1150,7 @@ static int clockless_child_value(FreedUciSession *s, Position child, int rep_lim
 
 static bool clockless_root_choose(FreedUciSession *s, const MoveList *legal, int rep_limit,
                                   char *best_notation, size_t best_size, int *best_score,
-                                  int *best_outcome, uint64_t *out_probes) {
+                                  int *best_outcome, int *best_dist, uint64_t *out_probes) {
     MoveList *child_moves = calloc(1U, sizeof(*child_moves));
     MoveList *reply_moves = calloc(1U, sizeof(*reply_moves));
     if (child_moves == NULL || reply_moves == NULL) {
@@ -1223,6 +1229,7 @@ static bool clockless_root_choose(FreedUciSession *s, const MoveList *legal, int
     if (!have_best || b_mv[0] == '\0') return false;
     snprintf(best_notation, best_size, "%s", b_mv);
     *best_outcome = b_outcome;
+    *best_dist = b_dist;
     *best_score = b_outcome == 1 ? (1000000 - b_dist) : (b_outcome == -1 ? (-1000000 + b_dist) : 0);
     *out_probes = probes;
     return true;
@@ -1295,14 +1302,17 @@ static void cmd_go(FreedUciSession *s, char *rest) {
     }
 
     if (!limits.is_infinite && s->rules == FREED_RULES_INVINCIBLE2 &&
-        freed_piece_count(s->state) <= 6 && s->clockless_tb_dir[0] != '\0') {
-        if (ensure_tbc_loaded(s, true) && s->tbc_set != NULL && s->ops->tbc_probe != NULL) {
+        freed_piece_count(s->state) <= 7 && s->clockless_tb_dir[0] != '\0') {
+        if (ensure_tbc_loaded(s, true) && s->tbc_set != NULL &&
+            (s->ops->tbc_probe_root7 != NULL || s->ops->tbc_probe != NULL)) {
             char best_mv[96] = "";
             int best_score = 0;
             int best_outcome = 0;
+            int best_dist = 0;
             uint64_t probes = 0U;
             if (clockless_root_choose(s, legal, rep_limit, best_mv, sizeof(best_mv), &best_score,
-                                      &best_outcome, &probes)) {
+                                      &best_outcome, &best_dist, &probes)) {
+                (void)best_dist;
                 const char *wdl = best_outcome > 0 ? "WIN" : (best_outcome < 0 ? "LOSS" : "DRAW");
                 free(legal);
                 uci_send(s, "info depth 1 score cp %d nodes %" PRIu64 " nps 0 time 0 pv %s",

@@ -89,6 +89,8 @@ typedef struct {
     int32_t (*tbc_verify)(void *set, uint32_t index);
     int32_t (*tbc_probe)(const MakhosTBSet *set, const MakhosEndgamePosition *p,
                          MakhosTBProbe *out);
+    int32_t (*tbc_probe_root7)(MakhosTBSet *set, const MakhosEndgamePosition *p,
+                               MakhosTBProbe *out);
 
     /* CLI utilities */
     int (*cmd_perft)(int depth);

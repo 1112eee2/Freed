@@ -16,10 +16,14 @@
 #include <unistd.h>
 #endif
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
 #define BOARD_COUNT 651008u
 #define VECTOR_START (BOARD_COUNT * 4u)
 #define COUNT_KEYS 2401u /* 7^4, material count <= 6 */
-#define COMPLETION_ENTRIES (33u * COUNT_KEYS)
+#define DENSE_STATES 210u /* C(6 + 4, 4) valid tuples with bm + bk + rm + rk <= 6 */
 typedef struct {
     uint8_t counts[4]; /* BM, BK, RM, RK */
     uint64_t boards, offset;
@@ -41,9 +45,43 @@ struct MakhosTBSet {
     atomic_uint references;
     uint32_t clock, vectors;
     uint8_t *image;
-    uint64_t *completions;
+    /* Dense L1/L2-friendly 32-bit pre-summed rank deltas:
+     * 210 * 32 * 4 * 4 = 107,520 B (~105 KB vs 619 KB sparse table). */
+    uint32_t (*rank_delta)[32][4];
+    uint32_t root_boards[DENSE_STATES];
+    uint8_t state_id[COUNT_KEYS];
+    uint8_t state_dec[DENSE_STATES][4];
     RankedMap ranked[3];
 };
+
+static inline uint32_t eg_popcount32(uint32_t bits) {
+#if defined(__clang__) || defined(__GNUC__)
+    return (uint32_t)__builtin_popcount(bits);
+#else
+    bits -= (bits >> 1) & UINT32_C(0x55555555);
+    bits = (bits & UINT32_C(0x33333333)) + ((bits >> 2) & UINT32_C(0x33333333));
+    return (((bits + (bits >> 4)) & UINT32_C(0x0F0F0F0F)) * UINT32_C(0x01010101)) >> 24;
+#endif
+}
+
+static inline uint32_t eg_pop_lsb(uint32_t *bits) {
+    uint32_t v = *bits;
+#if defined(__clang__) || defined(__GNUC__)
+    uint32_t sq = (uint32_t)__builtin_ctz(v);
+#elif defined(_MSC_VER)
+    unsigned long sq_ul = 0;
+    _BitScanForward(&sq_ul, v);
+    uint32_t sq = (uint32_t)sq_ul;
+#else
+    uint32_t sq = 0;
+    while ((v & 1u) == 0u) {
+        v >>= 1;
+        ++sq;
+    }
+#endif
+    *bits &= *bits - 1u;
+    return sq;
+}
 
 uint32_t makhos_tb_set_horizon(const MakhosTBSet *set) {
     return set ? set->clock : 0;
@@ -64,28 +102,61 @@ static int allowed(uint32_t type, uint32_t square) {
     return !((type == 0 && square < 4) || (type == 2 && square >= 28));
 }
 static uint64_t completion(const MakhosTBSet *set, uint32_t square, const uint8_t c[4]) {
-    return set->completions[square * COUNT_KEYS + count_key(c)];
+    (void)square;
+    uint8_t id = set->state_id[count_key(c)];
+    return id < DENSE_STATES ? (uint64_t)set->root_boards[id] : UINT64_C(0);
 }
 static int prepare_completions(MakhosTBSet *set) {
-    set->completions = calloc(COMPLETION_ENTRIES, sizeof(uint64_t));
-    if (!set->completions) return MK_EG_NO_MEMORY;
-    set->completions[32u * COUNT_KEYS] = 1;
-    for (int square = 31; square >= 0; square--) {
-        for (uint8_t bm = 0; bm <= 6; bm++)
-            for (uint8_t bk = 0; bk <= 6 - bm; bk++)
-                for (uint8_t rm = 0; rm <= 6 - bm - bk; rm++)
-                    for (uint8_t rk = 0; rk <= 6 - bm - bk - rm; rk++) {
-                        uint8_t c[4] = {bm, bk, rm, rk};
-                        uint64_t value = completion(set, (uint32_t)square + 1, c);
-                        for (uint32_t type = 0; type < 4; type++)
-                            if (c[type] && allowed(type, (uint32_t)square)) {
-                                c[type]--;
-                                value += completion(set, (uint32_t)square + 1, c);
-                                c[type]++;
-                            }
-                        set->completions[(uint32_t)square * COUNT_KEYS + count_key(c)] = value;
-                    }
+    memset(set->state_id, 0xff, sizeof(set->state_id));
+    memset(set->state_dec, 0xff, sizeof(set->state_dec));
+    uint8_t tuple_counts[DENSE_STATES][4];
+    uint32_t count = 0u;
+    for (uint8_t bm = 0; bm <= 6; bm++)
+        for (uint8_t bk = 0; bk <= 6 - bm; bk++)
+            for (uint8_t rm = 0; rm <= 6 - bm - bk; rm++)
+                for (uint8_t rk = 0; rk <= 6 - bm - bk - rm; rk++) {
+                    uint8_t c[4] = {bm, bk, rm, rk};
+                    tuple_counts[count][0] = bm;
+                    tuple_counts[count][1] = bk;
+                    tuple_counts[count][2] = rm;
+                    tuple_counts[count][3] = rk;
+                    set->state_id[count_key(c)] = (uint8_t)count;
+                    count++;
+                }
+    for (uint32_t id = 0; id < count; id++) {
+        for (uint32_t type = 0; type < 4; type++) {
+            if (tuple_counts[id][type] != 0u) {
+                uint8_t c[4] = {tuple_counts[id][0], tuple_counts[id][1], tuple_counts[id][2],
+                                tuple_counts[id][3]};
+                c[type]--;
+                set->state_dec[id][type] = set->state_id[count_key(c)];
+            }
+        }
     }
+    uint32_t (*comp)[DENSE_STATES] = calloc(33u, sizeof(*comp));
+    set->rank_delta = calloc(DENSE_STATES, sizeof(*set->rank_delta));
+    if (!comp || !set->rank_delta) {
+        free(comp);
+        free(set->rank_delta);
+        set->rank_delta = NULL;
+        return MK_EG_NO_MEMORY;
+    }
+    comp[32][set->state_id[0]] = 1u;
+    for (int square = 31; square >= 0; square--) {
+        for (uint32_t id = 0; id < count; id++) {
+            uint32_t prefix = comp[square + 1][id];
+            for (uint32_t type = 0; type < 4; type++) {
+                set->rank_delta[id][square][type] = prefix;
+                uint8_t dec = set->state_dec[id][type];
+                if (dec != 0xffu && allowed(type, (uint32_t)square)) {
+                    prefix += comp[square + 1][dec];
+                }
+            }
+            comp[square][id] = prefix;
+        }
+    }
+    memcpy(set->root_boards, comp[0], sizeof(set->root_boards));
+    free(comp);
     return MK_EG_OK;
 }
 static int compare_counts(const void *a, const void *b) {
@@ -293,7 +364,7 @@ void makhos_tb_set_release(MakhosTBSet *set) {
     if (set && atomic_fetch_sub_explicit(&set->references, 1, memory_order_acq_rel) == 1) {
         for (uint32_t i = 0; i < 3; i++)
             unmap_ranked(&set->ranked[i]);
-        free(set->completions);
+        free(set->rank_delta);
         free(set->image);
         free(set);
     }
@@ -381,34 +452,31 @@ static int probe_tb3(const MakhosTBSet *set, const MakhosEndgamePosition *p, Mak
 static int probe_ranked(const MakhosTBSet *set, const MakhosEndgamePosition *p, uint32_t pieces,
                         MakhosTBProbe *out) {
     const RankedMap *map = &set->ranked[pieces - 4];
-    if (!map->data) return MK_EG_MISS;
-    uint8_t types[32], counts[4] = {0};
-    for (uint32_t square = 0; square < 32; square++) {
-        uint32_t bit = UINT32_C(1) << square;
-        if (!((p->red | p->black) & bit)) {
-            types[square] = 4;
-            continue;
-        }
-        uint32_t type = ((p->black & bit) ? 0u : 2u) + ((p->kings & bit) ? 1u : 0u);
-        if (!allowed(type, square)) return MK_EG_INVALID;
-        types[square] = (uint8_t)type;
-        counts[type]++;
+    if (!map->data || !set->rank_delta) return MK_EG_MISS;
+    uint32_t bm_bits = p->black & ~p->kings;
+    uint32_t bk_bits = p->black & p->kings;
+    uint32_t rm_bits = p->red & ~p->kings;
+    uint32_t rk_bits = p->red & p->kings;
+    if ((bm_bits & UINT32_C(0x0000000F)) != 0u || (rm_bits & UINT32_C(0xF0000000)) != 0u) {
+        return MK_EG_INVALID;
     }
-    uint32_t id = map->signature_index[count_key(counts)];
+    uint32_t bm = eg_popcount32(bm_bits);
+    uint32_t bk = eg_popcount32(bk_bits);
+    uint32_t rm = eg_popcount32(rm_bits);
+    uint32_t rk = eg_popcount32(rk_bits);
+    uint32_t ckey = ((bm * 7u + bk) * 7u + rm) * 7u + rk;
+    uint32_t id = map->signature_index[ckey];
     if (!id) return MK_EG_MISS;
     const RankedSignature *signature = &map->signatures[id - 1];
+    uint32_t state = set->state_id[ckey];
     uint64_t rank = 0;
-    for (uint32_t square = 0; square < 32; square++) {
-        uint32_t actual = types[square];
-        if (actual == 4) continue;
-        rank += completion(set, square + 1, counts);
-        for (uint32_t type = 0; type < actual; type++)
-            if (counts[type] && allowed(type, square)) {
-                counts[type]--;
-                rank += completion(set, square + 1, counts);
-                counts[type]++;
-            }
-        counts[actual]--;
+    uint32_t occ = p->red | p->black;
+    while (occ != 0u) {
+        uint32_t square = eg_pop_lsb(&occ);
+        uint32_t bit = UINT32_C(1) << square;
+        uint32_t actual = ((p->black & bit) ? 0u : 2u) + ((p->kings & bit) ? 1u : 0u);
+        rank += (uint64_t)set->rank_delta[state][square][actual];
+        state = set->state_dec[state][actual];
     }
     if (rank >= signature->boards) return MK_EG_CORRUPT;
     uint8_t encoded = map->data[(size_t)(signature->offset + rank * 2 + p->turn - 1)];
@@ -429,9 +497,7 @@ int32_t makhos_tb_set_probe(const MakhosTBSet *set, const MakhosEndgamePosition 
     if ((p->red & p->black) || (p->kings & ~occupied) || (p->turn != 1 && p->turn != 2) ||
         p->reversible_plies > set->clock)
         return MK_EG_INVALID;
-    uint32_t pieces = 0;
-    for (uint32_t bits = occupied; bits; bits &= bits - 1)
-        pieces++;
+    uint32_t pieces = eg_popcount32(occupied);
     if (pieces <= 3) return probe_tb3(set, p, out);
     if (pieces <= 6) return probe_ranked(set, p, pieces, out);
     return MK_EG_MISS;
