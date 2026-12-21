@@ -31,6 +31,10 @@
                           "movbe,no-sse4.1,no-sse4.2")))
 #define MAKHOS_CPUID_NOINLINE __attribute__((noinline))
 #define MAKHOS_CPUID_UNUSED __attribute__((unused))
+#elif defined(__clang__) || defined(__GNUC__)
+#define MAKHOS_NO_AVX_TARGET
+#define MAKHOS_CPUID_NOINLINE __attribute__((noinline))
+#define MAKHOS_CPUID_UNUSED __attribute__((unused))
 #elif defined(_MSC_VER)
 #define MAKHOS_NO_AVX_TARGET
 #define MAKHOS_CPUID_NOINLINE __declspec(noinline)

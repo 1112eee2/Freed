@@ -14,6 +14,7 @@
 #define MAKHOS_NEON_PSQT_DIMS INPUT_DIMENSIONS
 #endif
 
+#if MAKHOS_NNUE_U2
 static inline int32x4_t neon_dpbusd_s32(int32x4_t acc, int8x16_t u_clamped, int8x16_t w) {
 #if defined(__ARM_FEATURE_DOTPROD)
     return vdotq_s32(acc, u_clamped, w);
@@ -41,7 +42,6 @@ static inline int32_t dot_u8_s8_neon(const int8_t *MAKHOS_NNUE_RESTRICT a,
     return sum;
 }
 
-#if MAKHOS_NNUE_U2
 static void activate_accumulator_u2_neon(const int16_t *MAKHOS_NNUE_RESTRICT input,
                                          int8_t *MAKHOS_NNUE_RESTRICT output) {
     const int16x8_t zero = vdupq_n_s16(0);

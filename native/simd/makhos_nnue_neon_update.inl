@@ -40,6 +40,7 @@ static int update_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_REST
     return 1;
 }
 
+#if MAKHOS_NNUE_FAST_AVX2
 static void update_accumulator_sums_fast_neon(
     const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model, const int16_t *MAKHOS_NNUE_RESTRICT src,
     int16_t *MAKHOS_NNUE_RESTRICT dst, const uint16_t *MAKHOS_NNUE_RESTRICT removed,
@@ -160,3 +161,4 @@ static void update_accumulator_sums_fast_neon(
     }
 #endif
 }
+#endif
