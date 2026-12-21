@@ -8,11 +8,7 @@
  * widening fallback (`vmull_s8` + `vpadalq_s16`).
  */
 
-#ifdef PSQT_DIMS
 #define MAKHOS_NEON_PSQT_DIMS PSQT_DIMS
-#else
-#define MAKHOS_NEON_PSQT_DIMS INPUT_DIMENSIONS
-#endif
 
 #if MAKHOS_NNUE_U2
 static inline int32x4_t neon_dpbusd_s32(int32x4_t acc, int8x16_t u_clamped, int8x16_t w) {
@@ -291,7 +287,7 @@ static inline uint64_t activate_leaf_delta_u2_neon_sparse(
     int32_t psqt_val = *psqt_io;
     for (uint32_t i = 0U; i < removed_count; ++i) {
         const uint16_t f = removed[i];
-#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
+#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
         if (f >= MAKHOS_NEON_PSQT_DIMS) break;
 #else
         if (f >= MAKHOS_NEON_PSQT_DIMS) continue;
@@ -300,7 +296,7 @@ static inline uint64_t activate_leaf_delta_u2_neon_sparse(
     }
     for (uint32_t i = 0U; i < added_count; ++i) {
         const uint16_t f = added[i];
-#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
+#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
         if (f >= MAKHOS_NEON_PSQT_DIMS) break;
 #else
         if (f >= MAKHOS_NEON_PSQT_DIMS) continue;
