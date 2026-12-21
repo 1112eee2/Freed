@@ -44,6 +44,9 @@ typedef struct {
 #if MAKHOS_NNUE_SPARSE_L1 && MAKHOS_NNUE_U2
     _Alignas(64) int8_t hidden_weights_t[OUTPUT_BUCKETS][HIDDEN_INPUT_WIDTH / 4U][HIDDEN_WIDTH][4U];
 #if MAKHOS_SPEEDPACK_V3B
+#if MAKHOS_NNUE_V5
+    _Alignas(64) int8_t l2_weights_perm[OUTPUT_BUCKETS][HIDDEN2_WIDTH][HIDDEN1_DUAL_WIDTH];
+#endif
     _Alignas(64) int8_t output_weights_perm[OUTPUT_BUCKETS][OUTPUT_INPUT_WIDTH];
 #endif
 #endif
@@ -64,6 +67,10 @@ _Static_assert(offsetof(MakhosNnueIncrementalModel, scalar) % 64U == 0U,
 _Static_assert(offsetof(MakhosNnueIncrementalModel, hidden_weights_t) % 64U == 0U,
                "hidden_weights_t must be 64B aligned");
 #if MAKHOS_SPEEDPACK_V3B
+#if MAKHOS_NNUE_V5
+_Static_assert(offsetof(MakhosNnueIncrementalModel, l2_weights_perm) % 64U == 0U,
+               "l2_weights_perm must be 64B aligned");
+#endif
 _Static_assert(offsetof(MakhosNnueIncrementalModel, output_weights_perm) % 64U == 0U,
                "output_weights_perm must be 64B aligned");
 #endif
@@ -561,6 +568,31 @@ static int evaluate_accumulator_sums(const MakhosNnueScalar *model,
         hidden[row] = u2_crelu_l1((int32_t)sum);
     }
     int64_t sum = model->output_bias[bucket];
+#if MAKHOS_NNUE_V5
+    int8_t h1_dual[HIDDEN1_DUAL_WIDTH];
+    for (size_t column = 0; column < HIDDEN_WIDTH; ++column) {
+        h1_dual[column] = hidden[column];
+        h1_dual[HIDDEN_WIDTH + column] = u4_screlu_from_crelu(hidden[column]);
+    }
+    int8_t h2[HIDDEN2_WIDTH];
+    for (size_t row = 0; row < HIDDEN2_WIDTH; ++row) {
+        int64_t l2_sum = model->l2_bias[bucket][row];
+        for (size_t column = 0; column < HIDDEN1_DUAL_WIDTH; ++column) {
+            l2_sum += (int32_t)model->l2_weights[bucket][row][column] * h1_dual[column];
+        }
+        if (l2_sum < INT32_MIN || l2_sum > INT32_MAX) {
+            set_error("incremental l2 dense sum overflow");
+            return 0;
+        }
+        h2[row] = u2_crelu_l1((int32_t)l2_sum);
+    }
+    for (size_t column = 0; column < HIDDEN2_WIDTH; ++column) {
+        sum += (int32_t)model->output_weights[bucket][column] * h2[column];
+    }
+    for (size_t column = 0; column < HIDDEN1_DUAL_WIDTH; ++column) {
+        sum += (int32_t)model->output_weights[bucket][HIDDEN2_WIDTH + column] * h1_dual[column];
+    }
+#else
     for (size_t column = 0; column < HIDDEN_WIDTH; ++column) {
         sum += (int32_t)model->output_weights[bucket][column] * hidden[column];
 #if MAKHOS_NNUE_V4
@@ -568,6 +600,7 @@ static int evaluate_accumulator_sums(const MakhosNnueScalar *model,
                u4_screlu_from_crelu(hidden[column]);
 #endif
     }
+#endif
     sum += ((int64_t)psqt_first - (int64_t)psqt_second) / 2;
     if (sum < INT32_MIN || sum > INT32_MAX) {
         set_error("incremental output dense sum overflow");
@@ -676,6 +709,32 @@ MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
                 }
             }
         }
+#if MAKHOS_NNUE_V5
+        for (size_t r2 = 0U; r2 < HIDDEN2_WIDTH; ++r2) {
+            model->output_weights_perm[b][r2] = model->scalar.output_weights[b][r2];
+            for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+                const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+#else
+                const size_t src_r = r;
+#endif
+                model->l2_weights_perm[b][r2][r] = model->scalar.l2_weights[b][r2][src_r];
+                model->l2_weights_perm[b][r2][HIDDEN_WIDTH + r] =
+                    model->scalar.l2_weights[b][r2][HIDDEN_WIDTH + src_r];
+            }
+        }
+        for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+            const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+#else
+            const size_t src_r = r;
+#endif
+            model->output_weights_perm[b][HIDDEN2_WIDTH + r] =
+                model->scalar.output_weights[b][HIDDEN2_WIDTH + src_r];
+            model->output_weights_perm[b][HIDDEN2_WIDTH + HIDDEN_WIDTH + r] =
+                model->scalar.output_weights[b][HIDDEN2_WIDTH + HIDDEN_WIDTH + src_r];
+        }
+#else
         for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
 #if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
             const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
@@ -692,6 +751,7 @@ MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
 #endif
 #endif
         }
+#endif
     }
 #else
     for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {

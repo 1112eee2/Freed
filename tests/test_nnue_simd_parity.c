@@ -12,11 +12,19 @@
 #define MAKHOS_NNUE_SPARSE_L1 1
 #define MAKHOS_NNUE_U2 1
 #define MAKHOS_NNUE_U3 1
+#ifndef MAKHOS_NNUE_V5
+#define MAKHOS_NNUE_V5 0
+#endif
+#ifndef MAKHOS_NNUE_V4
+#define MAKHOS_NNUE_V4 0
+#endif
+#if !MAKHOS_NNUE_V4 && !MAKHOS_NNUE_V5
 #ifndef MAKHOS_NNUE_BUCKETS
 #define MAKHOS_NNUE_BUCKETS 2
 #endif
 #ifndef MAKHOS_NNUE_FEATURE_WIDTH
 #define MAKHOS_NNUE_FEATURE_WIDTH 256
+#endif
 #endif
 #ifndef MAKHOS_NNUE_HIDDEN_WIDTH
 #define MAKHOS_NNUE_HIDDEN_WIDTH 32
@@ -59,8 +67,10 @@ static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
         for (size_t col = 0U; col < FEATURE_WIDTH; ++col) {
             m->feature_weights[row][col] = (int16_t)next_range(-420, 420);
         }
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            m->psqt_weights[row][b] = next_range(-1500, 1500);
+        if (row < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                m->psqt_weights[row][b] = next_range(-1500, 1500);
+            }
         }
     }
     for (size_t col = 0U; col < FEATURE_WIDTH; ++col) {
@@ -73,7 +83,17 @@ static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
                 m->hidden_weights[b][r][c] = (int8_t)next_range(-64, 64);
             }
             m->hidden_bias[b][r] = next_range(-2000, 4000);
-            m->output_weights[b][r] = (int8_t)next_range(-64, 64);
+        }
+#if MAKHOS_NNUE_V5
+        for (size_t r2 = 0U; r2 < HIDDEN2_WIDTH; ++r2) {
+            for (size_t c = 0U; c < HIDDEN1_DUAL_WIDTH; ++c) {
+                m->l2_weights[b][r2][c] = (int8_t)next_range(-64, 64);
+            }
+            m->l2_bias[b][r2] = next_range(-2000, 4000);
+        }
+#endif
+        for (size_t c = 0U; c < OUTPUT_INPUT_WIDTH; ++c) {
+            m->output_weights[b][c] = (int8_t)next_range(-64, 64);
         }
         m->output_bias[b] = next_range(-1000, 1000);
     }
@@ -102,14 +122,48 @@ static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
                 }
             }
         }
+#if MAKHOS_NNUE_V5
+        for (size_t r2 = 0U; r2 < HIDDEN2_WIDTH; ++r2) {
+            inc->output_weights_perm[b][r2] = m->output_weights[b][r2];
+            for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+                const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+#else
+                const size_t src_r = r;
+#endif
+                inc->l2_weights_perm[b][r2][r] = m->l2_weights[b][r2][src_r];
+                inc->l2_weights_perm[b][r2][HIDDEN_WIDTH + r] =
+                    m->l2_weights[b][r2][HIDDEN_WIDTH + src_r];
+            }
+        }
         for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
 #if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
-            inc->output_weights_perm[b][r] =
-                m->output_weights[b][(r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U]];
+            const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+#else
+            const size_t src_r = r;
+#endif
+            inc->output_weights_perm[b][HIDDEN2_WIDTH + r] =
+                m->output_weights[b][HIDDEN2_WIDTH + src_r];
+            inc->output_weights_perm[b][HIDDEN2_WIDTH + HIDDEN_WIDTH + r] =
+                m->output_weights[b][HIDDEN2_WIDTH + HIDDEN_WIDTH + src_r];
+        }
+#else
+        for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+            const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+            inc->output_weights_perm[b][r] = m->output_weights[b][src_r];
+#if MAKHOS_NNUE_V4
+            inc->output_weights_perm[b][HIDDEN_WIDTH + r] =
+                m->output_weights[b][HIDDEN_WIDTH + src_r];
+#endif
 #else
             inc->output_weights_perm[b][r] = m->output_weights[b][r];
+#if MAKHOS_NNUE_V4
+            inc->output_weights_perm[b][HIDDEN_WIDTH + r] = m->output_weights[b][HIDDEN_WIDTH + r];
+#endif
 #endif
         }
+#endif
     }
 #else
     for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
@@ -133,16 +187,20 @@ static void scalar_apply_delta(const MakhosNnueScalar *m, const int16_t *src, in
         for (size_t c = 0U; c < FEATURE_WIDTH; ++c) {
             dst[c] = (int16_t)((uint16_t)dst[c] - (uint16_t)m->feature_weights[rem[i]][c]);
         }
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            psqt_dst[b] -= m->psqt_weights[rem[i]][b];
+        if (rem[i] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                psqt_dst[b] -= m->psqt_weights[rem[i]][b];
+            }
         }
     }
     for (uint32_t i = 0U; i < ac; ++i) {
         for (size_t c = 0U; c < FEATURE_WIDTH; ++c) {
             dst[c] = (int16_t)((uint16_t)dst[c] + (uint16_t)m->feature_weights[add[i]][c]);
         }
-        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
-            psqt_dst[b] += m->psqt_weights[add[i]][b];
+        if (add[i] < PSQT_DIMS) {
+            for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+                psqt_dst[b] += m->psqt_weights[add[i]][b];
+            }
         }
     }
 }
@@ -221,16 +279,28 @@ int main(void) {
         }
 
         /* Test incremental dual update + fused leaf-delta parity. */
-        uint32_t rc = (uint32_t)next_range(1, 6);
-        uint32_t ac = (uint32_t)next_range(1, 6);
+        uint32_t rc_base = (uint32_t)next_range(1, 3);
+        uint32_t rc_pair = (uint32_t)next_range(0, 3);
+        uint32_t rc = rc_base + rc_pair;
+        uint32_t ac_base = (uint32_t)next_range(1, 3);
+        uint32_t ac_pair = (uint32_t)next_range(0, 3);
+        uint32_t ac = ac_base + ac_pair;
         uint16_t rem_r[8], rem_b[8], add_r[8], add_b[8];
-        for (uint32_t i = 0U; i < rc; ++i) {
-            rem_r[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
-            rem_b[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
+        for (uint32_t i = 0U; i < rc_base; ++i) {
+            rem_r[i] = (uint16_t)next_range(0, PSQT_DIMS - 1);
+            rem_b[i] = (uint16_t)next_range(0, PSQT_DIMS - 1);
         }
-        for (uint32_t i = 0U; i < ac; ++i) {
-            add_r[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
-            add_b[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
+        for (uint32_t i = rc_base; i < rc; ++i) {
+            rem_r[i] = (uint16_t)next_range(PSQT_DIMS, INPUT_DIMENSIONS - 1);
+            rem_b[i] = (uint16_t)next_range(PSQT_DIMS, INPUT_DIMENSIONS - 1);
+        }
+        for (uint32_t i = 0U; i < ac_base; ++i) {
+            add_r[i] = (uint16_t)next_range(0, PSQT_DIMS - 1);
+            add_b[i] = (uint16_t)next_range(0, PSQT_DIMS - 1);
+        }
+        for (uint32_t i = ac_base; i < ac; ++i) {
+            add_r[i] = (uint16_t)next_range(PSQT_DIMS, INPUT_DIMENSIONS - 1);
+            add_b[i] = (uint16_t)next_range(PSQT_DIMS, INPUT_DIMENSIONS - 1);
         }
 
         _Alignas(64) int16_t ref_r[FEATURE_WIDTH], ref_b[FEATURE_WIDTH];
