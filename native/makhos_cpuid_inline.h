@@ -16,6 +16,9 @@
 #include <intrin.h>
 #endif
 #if (defined(__aarch64__) || defined(_M_ARM64)) && defined(__APPLE__)
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE 1
+#endif
 #include <sys/sysctl.h>
 #elif (defined(__aarch64__) || defined(_M_ARM64)) && defined(__linux__)
 #include <sys/auxv.h>

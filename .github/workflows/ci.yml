@@ -242,7 +242,7 @@ jobs:
       - name: Verify bit-exact NNUE scalar-vs-NEON parity (ARMv8 NEON + ARMv8.2 DotProd, FT=256/384/512)
         run: |
           make nnue-parity CC=clang BUILD_DIR=build/ci_parity
-          clang -O3 -march=armv8.2-a+dotprod -std=c17 -Wall -Wextra -Werror -Wno-unused-function -Inative -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_NNUE_FEATURE_WIDTH=384 -DMAKHOS_NNUE_HIDDEN_WIDTH=64 tests/test_nnue_simd_parity.c -o build/ci_parity/test_nnue_parity_384x64 -lm
+          clang -O3 -march=armv8.2-a+dotprod -std=c17 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -Wno-unused-function -Inative -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_NNUE_FEATURE_WIDTH=384 -DMAKHOS_NNUE_HIDDEN_WIDTH=64 tests/test_nnue_simd_parity.c -o build/ci_parity/test_nnue_parity_384x64 -lm
           ./build/ci_parity/test_nnue_parity_384x64
 
       - name: Build 2-tier ARM64 standalone UCI binary (arm64-neon + arm64-dotprod, HCE + NNUE)

@@ -32,7 +32,7 @@ NNUE_LDFLAGS := -lm
 
 ifeq ($(UNAME_S),Darwin)
   SHLIB_EXT := .dylib
-  OS_CFLAGS :=
+  OS_CFLAGS := -D_DARWIN_C_SOURCE
   LDFLAGS   := -lpthread -lm
 endif
 ifneq (,$(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring CYGWIN,$(UNAME_S)))
