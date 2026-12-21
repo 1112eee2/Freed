@@ -279,13 +279,14 @@ int main(void) {
         }
 
         /* Test incremental dual update + fused leaf-delta parity. */
+        uint16_t rem_r[8], rem_b[8], add_r[8], add_b[8];
+#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
         uint32_t rc_base = (uint32_t)next_range(1, 3);
         uint32_t rc_pair = (uint32_t)next_range(0, 3);
         uint32_t rc = rc_base + rc_pair;
         uint32_t ac_base = (uint32_t)next_range(1, 3);
         uint32_t ac_pair = (uint32_t)next_range(0, 3);
         uint32_t ac = ac_base + ac_pair;
-        uint16_t rem_r[8], rem_b[8], add_r[8], add_b[8];
         for (uint32_t i = 0U; i < rc_base; ++i) {
             rem_r[i] = (uint16_t)next_range(0, PSQT_DIMS - 1);
             rem_b[i] = (uint16_t)next_range(0, PSQT_DIMS - 1);
@@ -302,6 +303,18 @@ int main(void) {
             add_r[i] = (uint16_t)next_range(PSQT_DIMS, INPUT_DIMENSIONS - 1);
             add_b[i] = (uint16_t)next_range(PSQT_DIMS, INPUT_DIMENSIONS - 1);
         }
+#else
+        uint32_t rc = (uint32_t)next_range(1, 6);
+        uint32_t ac = (uint32_t)next_range(1, 6);
+        for (uint32_t i = 0U; i < rc; ++i) {
+            rem_r[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
+            rem_b[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
+        }
+        for (uint32_t i = 0U; i < ac; ++i) {
+            add_r[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
+            add_b[i] = (uint16_t)next_range(0, INPUT_DIMENSIONS - 1);
+        }
+#endif
 
         _Alignas(64) int16_t ref_r[FEATURE_WIDTH], ref_b[FEATURE_WIDTH];
         _Alignas(64) int16_t got_r[FEATURE_WIDTH], got_b[FEATURE_WIDTH];
