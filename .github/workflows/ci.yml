@@ -218,7 +218,7 @@ jobs:
 
   macos-arm64:
     name: macOS ARM64 (Apple Silicon NEON + DotProd + Tests)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
