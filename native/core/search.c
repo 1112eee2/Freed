@@ -522,7 +522,7 @@ static bool search_tablebase_draw(NativeSearchContext *context, Position positio
 }
 #endif
 
-#if MAKHOS_REVERSE_FUTILITY || MAKHOS_RFP_CENSUS
+#if MAKHOS_REVERSE_FUTILITY || MAKHOS_RFP_CENSUS || MAKHOS_RAZORING
 enum {
     RFP_ELIGIBLE = 0,
     RFP_REJECT_MATE_WINDOW = 1,
@@ -721,7 +721,8 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
     uint8_t singular_tt_flag = SEARCH_TT_EMPTY;
 #endif
     int16_t node_static_eval = MAKHOS_TT_EVAL_NONE;
-#if (MAKHOS_NULL_EVAL_GUARD || MAKHOS_REVERSE_FUTILITY) && MAKHOS_TT_CLUSTER16
+#if (MAKHOS_NULL_EVAL_GUARD || MAKHOS_REVERSE_FUTILITY || MAKHOS_RAZORING || MAKHOS_PROBCUT) &&    \
+    MAKHOS_TT_CLUSTER16
     int tt_hit_score = 0;
     uint8_t tt_hit_flag = SEARCH_TT_EMPTY;
 #endif
@@ -733,7 +734,8 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         int entry_depth = (int)entry_snapshot.depth;
         int tt_score = score_from_tt(unpack_tt16_score(entry_snapshot.score), ply);
         node_static_eval = entry_snapshot.static_eval;
-#if (MAKHOS_NULL_EVAL_GUARD || MAKHOS_REVERSE_FUTILITY) && MAKHOS_TT_CLUSTER16
+#if (MAKHOS_NULL_EVAL_GUARD || MAKHOS_REVERSE_FUTILITY || MAKHOS_RAZORING || MAKHOS_PROBCUT) &&    \
+    MAKHOS_TT_CLUSTER16
         tt_hit_score = tt_score;
         tt_hit_flag = entry_flag;
 #endif
@@ -865,6 +867,45 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                 if (context->stopped) return 0;
                 context->pv_length[ply] = 0;
                 return beta;
+            }
+        }
+    }
+#endif
+
+#if MAKHOS_RAZORING
+    if (ply > 0 && !is_pv && depth <= 2 && !has_cap &&
+        alpha > -MAKHOS_SEARCH_MATE + MAKHOS_SEARCH_MAX_PLY &&
+        alpha < MAKHOS_SEARCH_MATE - MAKHOS_SEARCH_MAX_PLY && repetition_count <= 1 &&
+        native_count_bits(position->red | position->black) >= MAKHOS_RFP_MIN_PIECES &&
+        (int)position->reversible_plies + MAKHOS_RFP_NO_PROGRESS_MARGIN <
+            (int)context->no_progress_plies) {
+        Position self_flip = *position;
+        self_flip.turn = other(position->turn);
+        if (!opponent_can_promote_quietly(self_flip)) {
+#if MAKHOS_TT_CLUSTER16
+            if (node_static_eval == MAKHOS_TT_EVAL_NONE) {
+                int raw_eval = native_search_evaluate_ptr(context, position, position->turn, ply);
+                if (raw_eval > 27999) raw_eval = 27999;
+                if (raw_eval < -27999) raw_eval = -27999;
+                node_static_eval = (int16_t)raw_eval;
+            }
+            int razor_eval = (int)node_static_eval;
+            if (tt_found && tt_hit_score > -300000 && tt_hit_score < 300000) {
+                if (tt_hit_flag == SEARCH_TT_EXACT) {
+                    razor_eval = tt_hit_score;
+                } else if (tt_hit_flag == SEARCH_TT_LOWER && tt_hit_score > razor_eval) {
+                    razor_eval = tt_hit_score;
+                } else if (tt_hit_flag == SEARCH_TT_UPPER && tt_hit_score < razor_eval) {
+                    razor_eval = tt_hit_score;
+                }
+            }
+#else
+            int razor_eval = native_search_evaluate_ptr(context, position, position->turn, ply);
+#endif
+            if (razor_eval + RAZOR_MARGIN_VAL * depth <= alpha) {
+                if (context->stopped) return 0;
+                context->pv_length[ply] = 0;
+                return alpha;
             }
         }
     }
@@ -1115,6 +1156,66 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             }
             keys[i] = v3b_pack_order_key(w, i);
         }
+#if MAKHOS_PROBCUT
+        if (ply > 0 && !is_pv && depth >= 5 && has_cap && move_count >= 1U &&
+            beta > -MAKHOS_SEARCH_MATE + MAKHOS_SEARCH_MAX_PLY &&
+            beta < MAKHOS_SEARCH_MATE - MAKHOS_SEARCH_MAX_PLY && repetition_count <= 1) {
+            int pc_beta = beta + PROBCUT_MARGIN_VAL;
+            int pc_depth = depth - 4;
+            bool skip_pc =
+                (tt_found && (int)entry_snapshot.depth >= pc_depth && tt_hit_score < pc_beta &&
+                 (tt_hit_flag == SEARCH_TT_UPPER || tt_hit_flag == SEARCH_TT_EXACT));
+            if (!skip_pc) {
+                for (uint32_t pidx = 0U; pidx < move_count; ++pidx) {
+                    uint32_t mi = v3b_pick_best_move_idx(keys, pidx, move_count);
+                    sorted_upto = pidx + 1U;
+                    Move *move = &moves[mi];
+                    context->line[ply + 1] = move->next;
+                    if (!native_search_prepare_child(context, move->next, ply + 1)) {
+                        context->move_arena_top = saved_arena_top;
+                        return 0;
+                    }
+                    int qscore = -native_quiescence_ptr(context, &move->next, -pc_beta,
+                                                        -pc_beta + 1, ply + 1);
+                    if (context->stopped) {
+                        context->move_arena_top = saved_arena_top;
+                        return 0;
+                    }
+                    if (qscore >= pc_beta) {
+                        uint64_t child_key;
+                        size_t child_tt_index;
+                        bool child_has_key;
+                        v3b_prefetch_child_tt(context, &move->next, pc_depth, &child_key,
+                                              &child_tt_index, &child_has_key);
+                        int pc_score = -native_negamax_ptr(context, &move->next, pc_depth, -pc_beta,
+                                                           -pc_beta + 1, ply + 1, true, child_key,
+                                                           child_tt_index, child_has_key);
+                        if (context->stopped) {
+                            context->move_arena_top = saved_arena_top;
+                            return 0;
+                        }
+                        if (pc_score >= pc_beta) {
+                            bool pc_rep = (context->repetition_dependent[ply + 1] != 0);
+                            context->repetition_dependent[ply] = pc_rep ? 1 : 0;
+                            if (!pc_rep) {
+                                (void)store_native_tt_entry(context, tt_index, key, pc_score,
+                                                            pc_depth + 1, SEARCH_TT_LOWER, move,
+                                                            ply, node_static_eval
+#if MAKHOS_NMP_TAINT_VERIFY
+                                                            ,
+                                                            (context->nmp_tainted[ply + 1] != 0)
+#endif
+                                );
+                            }
+                            context->move_arena_top = saved_arena_top;
+                            context->pv_length[ply] = 0;
+                            return pc_score;
+                        }
+                    }
+                }
+            }
+        }
+#endif
 #if MAKHOS_SINGULAR
         if (may_singular && tt_move_idx >= 0 && move_count > 1U) {
             (void)v3b_pick_best_move_idx(keys, 0U, move_count);

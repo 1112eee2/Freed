@@ -100,6 +100,8 @@ static int *tunable_slot(const char *name) {
     if (strcmp(name, "rfp_margin") == 0) return &tune_rfp_margin;
     if (strcmp(name, "deep_nmp_div") == 0) return &tune_deep_nmp_div;
     if (strcmp(name, "singular_margin") == 0) return &tune_singular_margin;
+    if (strcmp(name, "probcut_margin") == 0) return &tune_probcut_margin;
+    if (strcmp(name, "razor_margin") == 0) return &tune_razor_margin;
     return NULL;
 }
 
@@ -129,6 +131,8 @@ static void load_tunables_body(void) {
     if (tune_rfp_margin < 20) tune_rfp_margin = 20;
     if (tune_deep_nmp_div < 40) tune_deep_nmp_div = 40;
     if (tune_singular_margin < 1) tune_singular_margin = 1;
+    if (tune_probcut_margin < 40) tune_probcut_margin = 40;
+    if (tune_razor_margin < 40) tune_razor_margin = 40;
 #if MAKHOS_LMR_LOG
     if (tune_lmr_base != 75 || tune_lmr_div != 225) {
         for (int depth = 0; depth < 64; ++depth) {

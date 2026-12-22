@@ -33,12 +33,16 @@ static int tune_history_bonus = 32; /* quiet history bonus per depth squared */
 static int tune_rfp_margin = 130;
 static int tune_deep_nmp_div = 180;
 static int tune_singular_margin = 2;
+static int tune_probcut_margin = 180;
+static int tune_razor_margin = 220;
 #define NULL_DEEP_REDUCTION tune_null_deep_reduction
 #define NULL_DEEP_DEPTH tune_null_deep_depth
 #define HISTORY_BONUS_SCALE tune_history_bonus
 #define RFP_MARGIN_VAL tune_rfp_margin
 #define DEEP_NMP_DIV_VAL tune_deep_nmp_div
 #define SINGULAR_MARGIN_VAL tune_singular_margin
+#define PROBCUT_MARGIN_VAL tune_probcut_margin
+#define RAZOR_MARGIN_VAL tune_razor_margin
 #else
 #define NULL_DEEP_REDUCTION MAKHOS_NULL_DEEP_REDUCTION
 #define NULL_DEEP_DEPTH 6
@@ -46,6 +50,8 @@ static int tune_singular_margin = 2;
 #define RFP_MARGIN_VAL MAKHOS_RFP_MARGIN
 #define DEEP_NMP_DIV_VAL MAKHOS_DEEP_NMP_EVAL_DIV
 #define SINGULAR_MARGIN_VAL MAKHOS_SINGULAR_MARGIN
+#define PROBCUT_MARGIN_VAL MAKHOS_PROBCUT_MARGIN
+#define RAZOR_MARGIN_VAL MAKHOS_RAZOR_MARGIN
 #endif
 #ifndef MAKHOS_SEARCH_TELEMETRY
 #define MAKHOS_SEARCH_TELEMETRY 0
@@ -254,7 +260,7 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_RFP_CENSUS
 #define MAKHOS_RFP_CENSUS 0
 #endif
-#if MAKHOS_REVERSE_FUTILITY || MAKHOS_RFP_CENSUS
+#if MAKHOS_REVERSE_FUTILITY || MAKHOS_RFP_CENSUS || MAKHOS_RAZORING
 #ifndef MAKHOS_RFP_MAX_DEPTH
 #define MAKHOS_RFP_MAX_DEPTH 3
 #endif
@@ -267,6 +273,18 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_RFP_NO_PROGRESS_MARGIN
 #define MAKHOS_RFP_NO_PROGRESS_MARGIN 16
 #endif
+#endif
+#ifndef MAKHOS_PROBCUT
+#define MAKHOS_PROBCUT 0
+#endif
+#ifndef MAKHOS_PROBCUT_MARGIN
+#define MAKHOS_PROBCUT_MARGIN 180
+#endif
+#ifndef MAKHOS_RAZORING
+#define MAKHOS_RAZORING 0
+#endif
+#ifndef MAKHOS_RAZOR_MARGIN
+#define MAKHOS_RAZOR_MARGIN 220
 #endif
 #ifndef MAKHOS_ITERATIVE_SESSION
 #define MAKHOS_ITERATIVE_SESSION 0
