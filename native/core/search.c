@@ -535,18 +535,21 @@ enum {
 };
 
 /* A man of the side not to move that could promote with a quiet step. */
-static bool opponent_can_promote_quietly(Position position) {
+static inline bool opponent_can_promote_quietly(Position position) {
     uint8_t opponent = other(position.turn);
     uint32_t men = pieces_for(position, opponent) & ~position.kings;
+    uint32_t promo_men = opponent == RED ? (men & 0x0F000000U) : (men & 0x000000F0U);
+    if (MAKHOS_LIKELY(promo_men == 0U)) {
+        return false;
+    }
     uint32_t occupancy = occupied(position);
-    int from_row = opponent == RED ? 6 : 1;
     int to_row = opponent == RED ? 7 : 0;
-    while (men != 0) {
-        int square = pop_lsb(&men);
+    while (promo_men != 0U) {
+        int square = pop_lsb(&promo_men);
         int row;
         int col;
         index_to_coord(square, &row, &col);
-        if (row != from_row) continue;
+        (void)row;
         for (int dc = -1; dc <= 1; dc += 2) {
             int landing = coord_to_index(to_row, col + dc);
             if (landing >= 0 && (occupancy & bit_at(landing)) == 0) {
@@ -622,7 +625,7 @@ static void record_rfp_census_outcome(NativeSearchContext *context, int slot, in
 }
 #endif
 
-#if !MAKHOS_SEARCH_TELEMETRY && !MAKHOS_IIR_CENSUS && !MAKHOS_RFP_CENSUS && !MAKHOS_REVERSE_FUTILITY
+#if !MAKHOS_SEARCH_TELEMETRY && !MAKHOS_IIR_CENSUS && !MAKHOS_RFP_CENSUS
 static inline void v3b_prefetch_child_tt(const NativeSearchContext *context, const Position *child,
                                          int child_depth, uint64_t *out_key, size_t *out_tt_index,
                                          bool *out_has_key) {
@@ -718,7 +721,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
     uint8_t singular_tt_flag = SEARCH_TT_EMPTY;
 #endif
     int16_t node_static_eval = MAKHOS_TT_EVAL_NONE;
-#if MAKHOS_NULL_EVAL_GUARD && MAKHOS_TT_CLUSTER16
+#if (MAKHOS_NULL_EVAL_GUARD || MAKHOS_REVERSE_FUTILITY) && MAKHOS_TT_CLUSTER16
     int tt_hit_score = 0;
     uint8_t tt_hit_flag = SEARCH_TT_EMPTY;
 #endif
@@ -730,7 +733,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         int entry_depth = (int)entry_snapshot.depth;
         int tt_score = score_from_tt(unpack_tt16_score(entry_snapshot.score), ply);
         node_static_eval = entry_snapshot.static_eval;
-#if MAKHOS_NULL_EVAL_GUARD && MAKHOS_TT_CLUSTER16
+#if (MAKHOS_NULL_EVAL_GUARD || MAKHOS_REVERSE_FUTILITY) && MAKHOS_TT_CLUSTER16
         tt_hit_score = tt_score;
         tt_hit_flag = entry_flag;
 #endif
@@ -822,6 +825,51 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         return -MAKHOS_SEARCH_MATE + ply;
     }
 
+#if MAKHOS_IIR && MAKHOS_TT_CLUSTER16
+    if (ply > 0 && depth >= MAKHOS_IIR_MIN_DEPTH && tt_move_sig == 0U && !has_cap) {
+        --depth;
+    }
+#endif
+
+#if MAKHOS_REVERSE_FUTILITY
+    if (ply > 0 && beta - alpha == 1 && depth <= MAKHOS_RFP_MAX_DEPTH && !has_cap &&
+        beta > -MAKHOS_SEARCH_MATE + MAKHOS_SEARCH_MAX_PLY &&
+        beta < MAKHOS_SEARCH_MATE - MAKHOS_SEARCH_MAX_PLY && repetition_count <= 1 &&
+        native_count_bits(position->red | position->black) >= MAKHOS_RFP_MIN_PIECES &&
+        (int)position->reversible_plies + MAKHOS_RFP_NO_PROGRESS_MARGIN <
+            (int)context->no_progress_plies) {
+        Position opp_pos = *position;
+        opp_pos.turn = other(position->turn);
+        if (!fast_has_capture_bitboard_ptr(&opp_pos) && !opponent_can_promote_quietly(*position)) {
+#if MAKHOS_TT_CLUSTER16
+            if (node_static_eval == MAKHOS_TT_EVAL_NONE) {
+                int raw_eval = native_search_evaluate_ptr(context, position, position->turn, ply);
+                if (raw_eval > 27999) raw_eval = 27999;
+                if (raw_eval < -27999) raw_eval = -27999;
+                node_static_eval = (int16_t)raw_eval;
+            }
+            int rfp_eval = (int)node_static_eval;
+            if (tt_found && tt_hit_score > -300000 && tt_hit_score < 300000) {
+                if (tt_hit_flag == SEARCH_TT_EXACT) {
+                    rfp_eval = tt_hit_score;
+                } else if (tt_hit_flag == SEARCH_TT_LOWER && tt_hit_score > rfp_eval) {
+                    rfp_eval = tt_hit_score;
+                } else if (tt_hit_flag == SEARCH_TT_UPPER && tt_hit_score < rfp_eval) {
+                    rfp_eval = tt_hit_score;
+                }
+            }
+#else
+            int rfp_eval = native_search_evaluate_ptr(context, position, position->turn, ply);
+#endif
+            if (rfp_eval - RFP_MARGIN_VAL * depth >= beta) {
+                if (context->stopped) return 0;
+                context->pv_length[ply] = 0;
+                return beta;
+            }
+        }
+    }
+#endif
+
     bool best_rep_dep = false;
     bool any_rep_dep = false;
     if (allow_null && depth >= 3 && ply > 0 &&
@@ -862,6 +910,13 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
 #endif
         if (nmp_eval_ok) {
             int reduction = depth >= NULL_DEEP_DEPTH ? NULL_DEEP_REDUCTION : 2;
+#if MAKHOS_DEEP_NMP_EVAL && MAKHOS_NULL_EVAL_GUARD && MAKHOS_TT_CLUSTER16
+            if (nmp_eval > beta) {
+                int extra_r = (nmp_eval - beta) / DEEP_NMP_DIV_VAL;
+                if (extra_r > 2) extra_r = 2;
+                reduction += extra_r;
+            }
+#endif
             Position null_position = *position;
             null_position.turn = other(position->turn);
             ++null_position.reversible_plies;
@@ -1064,7 +1119,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         if (may_singular && tt_move_idx >= 0 && move_count > 1U) {
             (void)v3b_pick_best_move_idx(keys, 0U, move_count);
             sorted_upto = 1U;
-            int singular_beta = singular_tt_score - MAKHOS_SINGULAR_MARGIN * depth;
+            int singular_beta = singular_tt_score - SINGULAR_MARGIN_VAL * depth;
             int singular_depth = (depth - 1) / 2;
             bool singular = true;
             for (uint32_t sidx = 1U; sidx < move_count; ++sidx) {
@@ -1129,7 +1184,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         if (may_singular && tt_move != NULL && tt_move_idx >= 0 && move_count > 1U) {
             (void)v3b_pick_best_move_idx(keys, 0U, move_count);
             sorted_upto = 1U;
-            int singular_beta = singular_tt_score - MAKHOS_SINGULAR_MARGIN * depth;
+            int singular_beta = singular_tt_score - SINGULAR_MARGIN_VAL * depth;
             int singular_depth = (depth - 1) / 2;
             bool singular = true;
             for (uint32_t sidx = 1U; sidx < move_count; ++sidx) {

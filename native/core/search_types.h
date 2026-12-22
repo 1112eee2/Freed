@@ -30,13 +30,22 @@ static int tune_lmr_div = 225;
 static int tune_null_deep_reduction = 3;
 static int tune_null_deep_depth = 6;
 static int tune_history_bonus = 32; /* quiet history bonus per depth squared */
+static int tune_rfp_margin = 130;
+static int tune_deep_nmp_div = 180;
+static int tune_singular_margin = 2;
 #define NULL_DEEP_REDUCTION tune_null_deep_reduction
 #define NULL_DEEP_DEPTH tune_null_deep_depth
 #define HISTORY_BONUS_SCALE tune_history_bonus
+#define RFP_MARGIN_VAL tune_rfp_margin
+#define DEEP_NMP_DIV_VAL tune_deep_nmp_div
+#define SINGULAR_MARGIN_VAL tune_singular_margin
 #else
 #define NULL_DEEP_REDUCTION MAKHOS_NULL_DEEP_REDUCTION
 #define NULL_DEEP_DEPTH 6
 #define HISTORY_BONUS_SCALE 32
+#define RFP_MARGIN_VAL MAKHOS_RFP_MARGIN
+#define DEEP_NMP_DIV_VAL MAKHOS_DEEP_NMP_EVAL_DIV
+#define SINGULAR_MARGIN_VAL MAKHOS_SINGULAR_MARGIN
 #endif
 #ifndef MAKHOS_SEARCH_TELEMETRY
 #define MAKHOS_SEARCH_TELEMETRY 0
@@ -134,6 +143,18 @@ static void makhos_aligned_free64(void *ptr) {
 }
 #ifndef MAKHOS_IIR_CENSUS
 #define MAKHOS_IIR_CENSUS 0
+#endif
+#ifndef MAKHOS_IIR
+#define MAKHOS_IIR 0
+#endif
+#ifndef MAKHOS_IIR_MIN_DEPTH
+#define MAKHOS_IIR_MIN_DEPTH 4
+#endif
+#ifndef MAKHOS_DEEP_NMP_EVAL
+#define MAKHOS_DEEP_NMP_EVAL 0
+#endif
+#ifndef MAKHOS_DEEP_NMP_EVAL_DIV
+#define MAKHOS_DEEP_NMP_EVAL_DIV 180
 #endif
 #ifndef MAKHOS_REPETITION_CENSUS
 #define MAKHOS_REPETITION_CENSUS 0
