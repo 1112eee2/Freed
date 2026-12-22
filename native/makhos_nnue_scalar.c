@@ -31,6 +31,21 @@
 #endif
 #endif
 
+#ifndef MAKHOS_NNUE_V5
+#define MAKHOS_NNUE_V5 0
+#endif
+
+#if MAKHOS_NNUE_V5
+#undef MAKHOS_NNUE_V4
+#define MAKHOS_NNUE_V4 1
+#ifndef MAKHOS_NNUE_FEATURE_WIDTH
+#define MAKHOS_NNUE_FEATURE_WIDTH 256
+#endif
+#ifndef MAKHOS_NNUE_HIDDEN2_WIDTH
+#define MAKHOS_NNUE_HIDDEN2_WIDTH 16
+#endif
+#endif
+
 #ifndef MAKHOS_NNUE_V4
 #define MAKHOS_NNUE_V4 0
 #endif
@@ -176,7 +191,12 @@ enum {
     PAIR_CHUNKS = PAIR_WIDTH / 4,
     HIDDEN_INPUT_WIDTH = PAIR_WIDTH * 2,
     HIDDEN_WIDTH = MAKHOS_NNUE_HIDDEN_WIDTH,
-#if MAKHOS_NNUE_V4
+#if MAKHOS_NNUE_V5
+    HIDDEN1_DUAL_WIDTH = HIDDEN_WIDTH * 2,
+    HIDDEN2_WIDTH = MAKHOS_NNUE_HIDDEN2_WIDTH,
+    OUTPUT_INPUT_WIDTH = HIDDEN2_WIDTH + HIDDEN1_DUAL_WIDTH,
+    PSQT_DIMS = 137,
+#elif MAKHOS_NNUE_V4
     OUTPUT_INPUT_WIDTH = HIDDEN_WIDTH * 2,
     PSQT_DIMS = 137,
 #else
@@ -196,10 +216,18 @@ enum {
     MAX_ACTIVE_FEATURES = 17,
 #endif
     HEADER_BYTES = 188,
+#if MAKHOS_NNUE_V5
+    PAYLOAD_BYTES = INPUT_DIMENSIONS * FEATURE_WIDTH * 2 + FEATURE_WIDTH * 2 +
+                    OUTPUT_BUCKETS * (HIDDEN_WIDTH * HIDDEN_INPUT_WIDTH + HIDDEN_WIDTH * 4 +
+                                      HIDDEN2_WIDTH * HIDDEN1_DUAL_WIDTH + HIDDEN2_WIDTH * 4 +
+                                      OUTPUT_INPUT_WIDTH + 4) +
+                    PSQT_DIMS * OUTPUT_BUCKETS * 4
+#else
     PAYLOAD_BYTES = INPUT_DIMENSIONS * FEATURE_WIDTH * 2 + FEATURE_WIDTH * 2 +
                     OUTPUT_BUCKETS * (HIDDEN_WIDTH * HIDDEN_INPUT_WIDTH + HIDDEN_WIDTH * 4 +
                                       OUTPUT_INPUT_WIDTH + 4) +
                     PSQT_DIMS * OUTPUT_BUCKETS * 4
+#endif
 };
 _Static_assert(FEATURE_WIDTH % 64 == 0, "MAKHOS_NNUE_U2 requires FEATURE_WIDTH % 64 == 0");
 _Static_assert(HIDDEN_WIDTH == 32 || HIDDEN_WIDTH == 64,
@@ -207,7 +235,13 @@ _Static_assert(HIDDEN_WIDTH == 32 || HIDDEN_WIDTH == 64,
 _Static_assert(OUTPUT_BUCKETS == 1 || OUTPUT_BUCKETS == 2 || OUTPUT_BUCKETS == 5 ||
                    OUTPUT_BUCKETS == 8,
                "MAKHOS_NNUE_BUCKETS must be 1, 2, 5, or 8");
-#if MAKHOS_NNUE_V4
+#if MAKHOS_NNUE_V5
+_Static_assert(HIDDEN_WIDTH == 32 && HIDDEN2_WIDTH == 16,
+               "MAKHOS_NNUE_V5 requires HIDDEN_WIDTH == 32 and HIDDEN2_WIDTH == 16");
+_Static_assert(FEATURE_WIDTH != 256 || HIDDEN_WIDTH != 32 || HIDDEN2_WIDTH != 16 ||
+                   OUTPUT_BUCKETS != 8 || PAYLOAD_BYTES == 552384,
+               "mknnue5 921f 256x32x16 b8 payload size");
+#elif MAKHOS_NNUE_V4
 _Static_assert(FEATURE_WIDTH != 256 || HIDDEN_WIDTH != 32 || OUTPUT_BUCKETS != 8 ||
                    PAYLOAD_BYTES == 543552,
                "mknnue4 921f 256x32 b8 payload size");
@@ -244,6 +278,10 @@ typedef struct {
     int16_t feature_bias[FEATURE_WIDTH];
     int8_t hidden_weights[OUTPUT_BUCKETS][HIDDEN_WIDTH][HIDDEN_INPUT_WIDTH];
     int32_t hidden_bias[OUTPUT_BUCKETS][HIDDEN_WIDTH];
+#if MAKHOS_NNUE_V5
+    int8_t l2_weights[OUTPUT_BUCKETS][HIDDEN2_WIDTH][HIDDEN1_DUAL_WIDTH];
+    int32_t l2_bias[OUTPUT_BUCKETS][HIDDEN2_WIDTH];
+#endif
     int8_t output_weights[OUTPUT_BUCKETS][OUTPUT_INPUT_WIDTH];
     int32_t output_bias[OUTPUT_BUCKETS];
     int32_t psqt_weights[PSQT_DIMS][OUTPUT_BUCKETS];
@@ -299,7 +337,10 @@ typedef struct {
 
 static MAKHOS_THREAD_LOCAL char last_error[256];
 
-#if MAKHOS_NNUE_V4
+#if MAKHOS_NNUE_V5
+static const uint8_t expected_magic[8] = {'M', 'K', 'N', 'N', 'U', 'E', '5', 0};
+#define EXPECTED_FORMAT_VERSION 5U
+#elif MAKHOS_NNUE_V4
 static const uint8_t expected_magic[8] = {'M', 'K', 'N', 'N', 'U', 'E', '4', 0};
 #define EXPECTED_FORMAT_VERSION 4U
 #elif MAKHOS_NNUE_U2
@@ -652,6 +693,17 @@ static int decode_payload(MakhosNnueScalar *model, const uint8_t *payload) {
             model->hidden_bias[b][row] = read_le_i32(payload + offset);
             offset += 4U;
         }
+#if MAKHOS_NNUE_V5
+        for (size_t row = 0; row < HIDDEN2_WIDTH; ++row) {
+            for (size_t column = 0; column < HIDDEN1_DUAL_WIDTH; ++column) {
+                model->l2_weights[b][row][column] = (int8_t)payload[offset++];
+            }
+        }
+        for (size_t row = 0; row < HIDDEN2_WIDTH; ++row) {
+            model->l2_bias[b][row] = read_le_i32(payload + offset);
+            offset += 4U;
+        }
+#endif
         for (size_t column = 0; column < OUTPUT_INPUT_WIDTH; ++column) {
             model->output_weights[b][column] = (int8_t)payload[offset++];
         }
@@ -739,6 +791,20 @@ static int validate_model_bounds(const MakhosNnueScalar *model) {
                 return 0;
             }
         }
+#if MAKHOS_NNUE_V5
+        for (size_t row = 0; row < HIDDEN2_WIDTH; ++row) {
+            int64_t l2_weight_sum = 0;
+            for (size_t column = 0; column < HIDDEN1_DUAL_WIDTH; ++column) {
+                l2_weight_sum += absolute_i32(model->l2_weights[b][row][column]);
+            }
+            int64_t l2_bound =
+                absolute_i32(model->l2_bias[b][row]) + ACTIVATION_SCALE * l2_weight_sum;
+            if (l2_bound > INT32_MAX) {
+                set_error("quantized model l2 dense bound is unsafe");
+                return 0;
+            }
+        }
+#endif
         int64_t output_weight_sum = 0;
         for (size_t column = 0; column < OUTPUT_INPUT_WIDTH; ++column) {
             output_weight_sum += absolute_i32(model->output_weights[b][column]);
@@ -1030,6 +1096,31 @@ MAKHOS_API int makhos_nnue_scalar_eval(const void *opaque_model,
         hidden[row] = u2_crelu_l1((int32_t)sum);
     }
     int64_t sum = model->output_bias[bucket];
+#if MAKHOS_NNUE_V5
+    int8_t h1_dual[HIDDEN1_DUAL_WIDTH];
+    for (size_t column = 0; column < HIDDEN_WIDTH; ++column) {
+        h1_dual[column] = hidden[column];
+        h1_dual[HIDDEN_WIDTH + column] = u4_screlu_from_crelu(hidden[column]);
+    }
+    int8_t h2[HIDDEN2_WIDTH];
+    for (size_t row = 0; row < HIDDEN2_WIDTH; ++row) {
+        int64_t l2_sum = model->l2_bias[bucket][row];
+        for (size_t column = 0; column < HIDDEN1_DUAL_WIDTH; ++column) {
+            l2_sum += (int32_t)model->l2_weights[bucket][row][column] * h1_dual[column];
+        }
+        if (l2_sum < INT32_MIN || l2_sum > INT32_MAX) {
+            set_error("l2 dense sum overflow");
+            return 0;
+        }
+        h2[row] = u2_crelu_l1((int32_t)l2_sum);
+    }
+    for (size_t column = 0; column < HIDDEN2_WIDTH; ++column) {
+        sum += (int32_t)model->output_weights[bucket][column] * h2[column];
+    }
+    for (size_t column = 0; column < HIDDEN1_DUAL_WIDTH; ++column) {
+        sum += (int32_t)model->output_weights[bucket][HIDDEN2_WIDTH + column] * h1_dual[column];
+    }
+#else
     for (size_t column = 0; column < HIDDEN_WIDTH; ++column) {
         sum += (int32_t)model->output_weights[bucket][column] * hidden[column];
 #if MAKHOS_NNUE_V4
@@ -1037,6 +1128,7 @@ MAKHOS_API int makhos_nnue_scalar_eval(const void *opaque_model,
                u4_screlu_from_crelu(hidden[column]);
 #endif
     }
+#endif
     int64_t psqt_stm = 0;
     for (uint32_t index = 0U; index < side_to_move_count; ++index) {
         if (side_to_move_indices[index] < PSQT_DIMS) {

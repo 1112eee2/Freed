@@ -104,7 +104,7 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
                   (int)u3_count_pieces(removed, removed_count));
-#if MAKHOS_NNUE_V4
+#if MAKHOS_NNUE_V4 || MAKHOS_NNUE_V5
     accumulator->king_count[slot] =
         (uint8_t)((int)accumulator->king_count[slot] + (int)v4_count_kings(added, added_count) -
                   (int)v4_count_kings(removed, removed_count));
@@ -342,7 +342,7 @@ MAKHOS_API int makhos_nnue_avx2_update(const void *opaque_model, void *opaque_ac
     accumulator->piece_count[slot] =
         (uint8_t)((int)accumulator->piece_count[slot] + (int)u3_count_pieces(added, added_count) -
                   (int)u3_count_pieces(removed, removed_count));
-#if MAKHOS_NNUE_V4
+#if MAKHOS_NNUE_V4 || MAKHOS_NNUE_V5
     accumulator->king_count[slot] =
         (uint8_t)((int)accumulator->king_count[slot] + (int)v4_count_kings(added, added_count) -
                   (int)v4_count_kings(removed, removed_count));
@@ -777,8 +777,8 @@ static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
     int32x4_t pb0 = vld1q_s32(psqt_src_b + 0U);
     int32x4_t pb1 = vld1q_s32(psqt_src_b + 4U);
     for (uint32_t i = 0U; i < rc; ++i) {
-#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
-        if (rem_r[i] >= MAKHOS_NEON_PSQT_DIMS) break;
+#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
+        if (rem_r[i] >= PSQT_DIMS) break;
 #endif
         pr0 = vsubq_s32(pr0, vld1q_s32(model->psqt_weights[rem_r[i]] + 0U));
         pr1 = vsubq_s32(pr1, vld1q_s32(model->psqt_weights[rem_r[i]] + 4U));
@@ -786,8 +786,8 @@ static MAKHOS_AVX2_TARGET void update_accumulator_dual_fast_avx2(
         pb1 = vsubq_s32(pb1, vld1q_s32(model->psqt_weights[rem_b[i]] + 4U));
     }
     for (uint32_t i = 0U; i < ac; ++i) {
-#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
-        if (add_r[i] >= MAKHOS_NEON_PSQT_DIMS) break;
+#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
+        if (add_r[i] >= PSQT_DIMS) break;
 #endif
         pr0 = vaddq_s32(pr0, vld1q_s32(model->psqt_weights[add_r[i]] + 0U));
         pr1 = vaddq_s32(pr1, vld1q_s32(model->psqt_weights[add_r[i]] + 4U));

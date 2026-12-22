@@ -322,9 +322,15 @@ ifneq ($(IS_ARM64),)
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_neon$(EXT))
 	$(CC) -O3 -march=armv8.2-a+dotprod $(BASE_CFLAGS) -Inative -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_dotprod$(EXT) $(NNUE_LDFLAGS)
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_dotprod$(EXT))
+	$(CC) -O3 -march=armv8-a $(BASE_CFLAGS) -Inative -DMAKHOS_NNUE_V5=1 -DMAKHOS_ISA_TIER=10 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v5_neon$(EXT) $(NNUE_LDFLAGS)
+	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v5_neon$(EXT))
+	$(CC) -O3 -march=armv8.2-a+dotprod $(BASE_CFLAGS) -Inative -DMAKHOS_NNUE_V5=1 -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v5_dotprod$(EXT) $(NNUE_LDFLAGS)
+	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v5_dotprod$(EXT))
 else
 	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) -Inative -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity$(EXT) $(NNUE_LDFLAGS)
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity$(EXT))
+	$(CC) $(OPT_CFLAGS) $(BASE_CFLAGS) -Inative -DMAKHOS_NNUE_V5=1 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v5$(EXT) $(NNUE_LDFLAGS)
+	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v5$(EXT))
 endif
 
 universal:
