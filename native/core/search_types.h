@@ -286,6 +286,9 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_RAZOR_MARGIN
 #define MAKHOS_RAZOR_MARGIN 220
 #endif
+#ifndef MAKHOS_NULL_VERIFY_V2
+#define MAKHOS_NULL_VERIFY_V2 0
+#endif
 #ifndef MAKHOS_ITERATIVE_SESSION
 #define MAKHOS_ITERATIVE_SESSION 0
 #endif
