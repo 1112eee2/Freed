@@ -1135,6 +1135,90 @@ MAKHOS_API int makhos_smart_time_v3_available(void) {
     return 1;
 }
 
+#ifndef MAKHOS_SMART_TIME_V4
+#define MAKHOS_SMART_TIME_V4 0
+#endif
+
+#if MAKHOS_SMART_TIME_V4
+MAKHOS_API int makhos_smart_time_v4_available(void) {
+    return 1;
+}
+
+/* Single-source-of-truth SmartTimeV4 budget allocator used by both freed_uci.c
+ * (via FreedTierOps) and Python makhos/search.py (via ctypes). */
+MAKHOS_API int makhos_smart_time_v4_budget(int time_ms, int inc_ms, int moves_to_go,
+                                           int piece_count, int clock_off, int *out_opt_ms,
+                                           int *out_max_ms) {
+    if (out_opt_ms == NULL || out_max_ms == NULL) return 1;
+    if (inc_ms < 0) inc_ms = 0;
+    if (time_ms <= 0) {
+        *out_opt_ms = 20;
+        *out_max_ms = 40;
+        return 0;
+    }
+
+    double mtg;
+    double opt_ratio;
+    if (moves_to_go > 0) {
+        mtg = (double)(moves_to_go < 4 ? 4 : moves_to_go);
+        opt_ratio = 0.78;
+    } else if (piece_count <= 0) {
+        mtg = 11.0;
+        opt_ratio = 0.82;
+    } else if (piece_count >= 15) {
+        /* 15-16p opening: trim early waste, save clock for middlegame/7-8p horizon */
+        mtg = 14.5;
+        opt_ratio = 0.68;
+    } else if (piece_count >= 11) {
+        /* 11-14p decisive middlegame: front-load heavily */
+        mtg = 10.0;
+        opt_ratio = 0.88;
+    } else if (piece_count >= 9) {
+        /* 9-10p king-creation transition: high tactical leverage */
+        mtg = 8.5;
+        opt_ratio = 0.86;
+    } else if (clock_off) {
+        /* 7-8p invincible2: 1-2 captures from exact TB6 adjudication */
+        mtg = 5.8;
+        opt_ratio = 0.86;
+    } else {
+        /* 7-8p project rules: 80-ply no-progress clock can grind longer */
+        mtg = 10.5;
+        opt_ratio = 0.68;
+    }
+
+    /* Overhead-safe usable clock: prevent low-clock BelowNormal/IPC overruns */
+    double overhead_ms = (double)time_ms * 0.12;
+    if (overhead_ms < 35.0) overhead_ms = 35.0;
+    if (overhead_ms > 160.0) overhead_ms = 160.0;
+
+    double usable_ms = (double)time_ms - overhead_ms;
+    if (usable_ms < 15.0) usable_ms = 15.0;
+
+    double inc_weight = (time_ms < 400) ? 0.70 : 0.85;
+    double target_ms = (usable_ms / mtg) + (double)inc_ms * inc_weight;
+    double opt_ms = target_ms * opt_ratio;
+    double cap_a = target_ms * 2.40;
+    double cap_b = usable_ms * 0.36;
+    double hard_cap = cap_a < cap_b ? cap_a : cap_b;
+
+    double abs_ceiling = (double)time_ms - (time_ms > 120 ? 55.0 : (double)time_ms * 0.45);
+    if (abs_ceiling < 15.0) abs_ceiling = 15.0;
+    if (hard_cap > abs_ceiling) hard_cap = abs_ceiling;
+
+    int max_ms = (int)hard_cap;
+    if (max_ms < 15) max_ms = 15;
+    int opt_int = (int)opt_ms;
+    if (opt_int > max_ms) opt_int = max_ms;
+    if (opt_int < 10) opt_int = 10;
+    if (opt_int > max_ms) opt_int = max_ms;
+
+    *out_opt_ms = opt_int;
+    *out_max_ms = max_ms;
+    return 0;
+}
+#endif
+
 MAKHOS_API int makhos_search_request_stop(void *handle) {
     if (handle == NULL) return 1;
     NativeSearchContext *context = handle;

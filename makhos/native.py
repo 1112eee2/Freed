@@ -532,6 +532,58 @@ def _clock_off_supported(library) -> bool:
     return library.makhos_search_clock_off_version() >= 1
 
 
+def _configure_smart_time_v4(library) -> bool:
+    """Configure SmartTimeV4 ctypes exports and report whether the DLL enables V4."""
+
+    if not (
+        hasattr(library, "makhos_smart_time_v4_available")
+        and hasattr(library, "makhos_smart_time_v4_budget")
+    ):
+        return False
+    library.makhos_smart_time_v4_available.argtypes = []
+    library.makhos_smart_time_v4_available.restype = ctypes.c_int
+    library.makhos_smart_time_v4_budget.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+    ]
+    library.makhos_smart_time_v4_budget.restype = ctypes.c_int
+    return bool(library.makhos_smart_time_v4_available())
+
+
+def _call_smart_time_v4_budget(
+    library,
+    *,
+    my_time_ms: int,
+    my_inc_ms: int = 0,
+    moves_to_go: int | None = None,
+    pieces: int | None = None,
+    clock_off: bool = False,
+) -> tuple[int, int]:
+    """Call the single-source C SmartTimeV4 budget allocator."""
+
+    opt_ms = ctypes.c_int(0)
+    max_ms = ctypes.c_int(0)
+    status = int(
+        library.makhos_smart_time_v4_budget(
+            int(my_time_ms),
+            int(my_inc_ms),
+            int(moves_to_go) if (moves_to_go and moves_to_go > 0) else 0,
+            int(pieces) if pieces is not None else 0,
+            1 if clock_off else 0,
+            ctypes.byref(opt_ms),
+            ctypes.byref(max_ms),
+        )
+    )
+    if status != 0:
+        raise RuntimeError(f"makhos_smart_time_v4_budget failed ({status})")
+    return (int(opt_ms.value), int(max_ms.value))
+
+
 def native_tablebase_wdl_available(library: str | Path) -> bool:
     """Whether the DLL at ``library`` can use an attached tablebase for exact
     WIN/LOSS/DRAW results in the main search (MAKHOS_SEARCH_TB_WDL)."""
@@ -695,6 +747,7 @@ class NativeSearch(_NnueCandidateBinding):
         self.supports_smart_time = False
         self.supports_smart_time_v2 = False
         self.supports_smart_time_v3 = False
+        self.supports_smart_time_v4 = False
         self.supports_stop = False
         self.supports_info_callback = False
         self._tablebase = None
@@ -829,6 +882,7 @@ class NativeSearch(_NnueCandidateBinding):
         self.supports_smart_time = hasattr(library, "makhos_search_set_soft_time_ms")
         self.supports_smart_time_v2 = hasattr(library, "makhos_smart_time_v2_available")
         self.supports_smart_time_v3 = hasattr(library, "makhos_smart_time_v3_available")
+        self.supports_smart_time_v4 = _configure_smart_time_v4(library)
         if self.supports_smart_time:
             library.makhos_search_set_soft_time_ms.argtypes = [
                 ctypes.c_void_p,
@@ -1602,6 +1656,28 @@ class NativeSearch(_NnueCandidateBinding):
             common_depth=int(result.depth),
         )
 
+    def allocate_smart_time_v4(
+        self,
+        *,
+        my_time_ms: int,
+        my_inc_ms: int = 0,
+        moves_to_go: int | None = None,
+        pieces: int | None = None,
+        clock_off: bool = False,
+    ) -> tuple[int, int]:
+        """Compute (soft_time_ms, max_time_ms) via C makhos_smart_time_v4_budget."""
+
+        if not self.supports_smart_time_v4:
+            raise RuntimeError("SmartTimeV4 is unavailable in this DLL")
+        return _call_smart_time_v4_budget(
+            self._library,
+            my_time_ms=my_time_ms,
+            my_inc_ms=my_inc_ms,
+            moves_to_go=moves_to_go,
+            pieces=pieces,
+            clock_off=clock_off,
+        )
+
     def search_fixed(
         self,
         state: State,
@@ -1816,6 +1892,7 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         self.supports_smart_time = False
         self.supports_smart_time_v2 = False
         self.supports_smart_time_v3 = False
+        self.supports_smart_time_v4 = False
         self.supports_stop = False
         self.supports_info_callback = False
         self._tablebase = None
@@ -1912,6 +1989,7 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         self.supports_smart_time_v3 = hasattr(
             library, "makhos_smart_time_v3_available"
         )
+        self.supports_smart_time_v4 = _configure_smart_time_v4(library)
         if self.supports_smart_time:
             library.makhos_lazy_smp_set_soft_time_ms.argtypes = [
                 ctypes.c_void_p,
@@ -2203,4 +2281,26 @@ class NativeLazySmpSearch(_NnueCandidateBinding):
         return replace(
             NativeSearch._decode_native_result(result, None),
             nodes=self.stats.aggregate_nodes,
+        )
+
+    def allocate_smart_time_v4(
+        self,
+        *,
+        my_time_ms: int,
+        my_inc_ms: int = 0,
+        moves_to_go: int | None = None,
+        pieces: int | None = None,
+        clock_off: bool = False,
+    ) -> tuple[int, int]:
+        """Compute (soft_time_ms, max_time_ms) via C makhos_smart_time_v4_budget."""
+
+        if not self.supports_smart_time_v4:
+            raise RuntimeError("SmartTimeV4 is unavailable in this DLL")
+        return _call_smart_time_v4_budget(
+            self._library,
+            my_time_ms=my_time_ms,
+            my_inc_ms=my_inc_ms,
+            moves_to_go=moves_to_go,
+            pieces=pieces,
+            clock_off=clock_off,
         )
