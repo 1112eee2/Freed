@@ -49,12 +49,6 @@ static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
     .lazy_smp_compiled = MAKHOS_NATIVE_LAZY_SMP ? 1 : 0,
     .tb_clockless_compiled = MAKHOS_SEARCH_TB_CLOCKLESS ? 1 : 0,
     .smart_time_v2_compiled = 1,
-    .smart_time_v4_compiled = MAKHOS_SMART_TIME_V4 ? 1 : 0,
-#if MAKHOS_SMART_TIME_V4
-    .smart_time_v4_budget = makhos_smart_time_v4_budget,
-#else
-    .smart_time_v4_budget = NULL,
-#endif
 
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
     .nnue_load_model = makhos_search_nnue_load_model,

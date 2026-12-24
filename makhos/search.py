@@ -209,40 +209,6 @@ class TimeManager:
         soft_ms = max(15, min(int(opt_ms), max_ms))
         return (soft_ms, max_ms)
 
-    @staticmethod
-    def allocate_time_bounds_v4(
-        native_search: object | None,
-        my_time_ms: int,
-        opp_time_ms: int = 0,
-        my_inc_ms: int = 0,
-        opp_inc_ms: int = 0,
-        moves_to_go: int | None = None,
-        pieces: int | None = None,
-        clock_off: bool = False,
-    ) -> tuple[int, int]:
-        """SmartTime v4: delegates directly to C makhos_smart_time_v4_budget (single source)."""
-        if (
-            native_search is not None
-            and bool(getattr(native_search, "supports_smart_time_v4", False))
-            and hasattr(native_search, "allocate_smart_time_v4")
-        ):
-            return native_search.allocate_smart_time_v4(
-                my_time_ms=my_time_ms,
-                my_inc_ms=my_inc_ms,
-                moves_to_go=moves_to_go,
-                pieces=pieces,
-                clock_off=clock_off,
-            )
-        return TimeManager.allocate_time_bounds_v2(
-            my_time_ms=my_time_ms,
-            opp_time_ms=opp_time_ms,
-            my_inc_ms=my_inc_ms,
-            opp_inc_ms=opp_inc_ms,
-            moves_to_go=moves_to_go,
-            pieces=pieces,
-            clock_off=clock_off,
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class EndgameDistance:

@@ -1,7 +1,3 @@
-#ifndef MAKHOS_SMART_TIME_V4
-#define MAKHOS_SMART_TIME_V4 0
-#endif
-
 static uint32_t search_elapsed_ms(const NativeSearchContext *context) {
     double elapsed = search_now_seconds() - context->start;
     if (elapsed <= 0) return 0;
@@ -461,12 +457,6 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
     const bool track_root_nodes = root_moves->count <= 256U;
     bool has_root_move_nodes = false;
     memset(root_move_nodes, 0, sizeof(root_move_nodes));
-#if MAKHOS_SMART_TIME_V4
-    uint64_t cum_root_nodes[256];
-    uint64_t cum_total_nodes = 0;
-    int zero_streak = 0;
-    memset(cum_root_nodes, 0, sizeof(cum_root_nodes));
-#endif
     uint64_t root_key = SEARCH_KEY_FOR(search_clock_off(context), root);
     if (start_depth > 1 && context->has_cached_root_best && context->cached_root_key == root_key) {
         previous_best = context->cached_root_best;
@@ -495,33 +485,19 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 uint64_t tmp_n = root_move_nodes[0];
                 root_move_nodes[0] = root_move_nodes[best_idx];
                 root_move_nodes[best_idx] = tmp_n;
-#if MAKHOS_SMART_TIME_V4
-                uint64_t tmp_c = cum_root_nodes[0];
-                cum_root_nodes[0] = cum_root_nodes[best_idx];
-                cum_root_nodes[best_idx] = tmp_c;
-#endif
             }
             uint32_t sort_start = found_best ? 1U : 0U;
             for (uint32_t i = sort_start + 1U; i < root_moves->count; ++i) {
                 Move cur_m = root_moves->moves[i];
                 uint64_t cur_n = root_move_nodes[i];
-#if MAKHOS_SMART_TIME_V4
-                uint64_t cur_c = cum_root_nodes[i];
-#endif
                 uint32_t j = i;
                 while (j > sort_start && root_move_nodes[j - 1] < cur_n) {
                     root_moves->moves[j] = root_moves->moves[j - 1];
                     root_move_nodes[j] = root_move_nodes[j - 1];
-#if MAKHOS_SMART_TIME_V4
-                    cum_root_nodes[j] = cum_root_nodes[j - 1];
-#endif
                     --j;
                 }
                 root_moves->moves[j] = cur_m;
                 root_move_nodes[j] = cur_n;
-#if MAKHOS_SMART_TIME_V4
-                cum_root_nodes[j] = cur_c;
-#endif
             }
         } else {
             order_search_moves(context, root, root_moves->moves, root_moves->count,
@@ -551,9 +527,6 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
         uint8_t iteration_pv_length = 0;
         uint64_t iter_start_nodes = context->nodes;
         uint64_t iter_best_nodes = 0;
-#if MAKHOS_SMART_TIME_V4
-        uint32_t iter_best_idx = 0;
-#endif
         double iter_start_sec =
             (lazy_worker_index == 0 && context->soft_time_sec > 0.0) ? search_now_seconds() : 0.0;
         for (uint32_t index = 0; index < root_moves->count; ++index) {
@@ -588,9 +561,6 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 iteration_score = score;
                 iteration_move = *move;
                 iter_best_nodes = context->nodes - move_start_nodes;
-#if MAKHOS_SMART_TIME_V4
-                iter_best_idx = index;
-#endif
                 store_native_pv_move(&iteration_pv[0], move);
                 uint8_t child_length = context->pv_length[1];
                 if (child_length > MAKHOS_SEARCH_MAX_PLY - 1) {
@@ -608,14 +578,6 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
         if (track_root_nodes) {
             memcpy(root_move_nodes, iter_root_nodes, (size_t)root_moves->count * sizeof(uint64_t));
             has_root_move_nodes = true;
-#if MAKHOS_SMART_TIME_V4
-            if (depth >= 6) {
-                for (uint32_t i = 0; i < root_moves->count; ++i) {
-                    cum_root_nodes[i] += iter_root_nodes[i];
-                    cum_total_nodes += iter_root_nodes[i];
-                }
-            }
-#endif
         }
 
         completed_move = iteration_move;
@@ -657,23 +619,12 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 }
             }
             double falling = 1.0;
-#if MAKHOS_SMART_TIME_V4
-            double surge_mult = 1.0;
-#endif
             if (depth >= 6 && abs_score < 300000) {
                 int drop = 0;
                 if (has_prev_score && prev_completed_score > -300000 &&
                     prev_completed_score < 300000) {
                     int d1 = prev_completed_score - completed_score;
                     if (d1 > drop) drop = d1;
-#if MAKHOS_SMART_TIME_V4
-                    int surge = completed_score - prev_completed_score;
-                    if (surge > 30) {
-                        double s = 1.0 + (double)(surge - 30) / 120.0;
-                        if (s > 1.55) s = 1.55;
-                        surge_mult = s;
-                    }
-#endif
                 }
                 if (has_prev2_score && prev2_completed_score > -300000 &&
                     prev2_completed_score < 300000) {
@@ -696,36 +647,12 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 double cur_frac = (double)iter_best_nodes / (double)iter_nodes;
                 best_frac_ema = 0.50 * best_frac_ema + 0.50 * cur_frac;
             }
-#if MAKHOS_SMART_TIME_V4
-            /* Cumulative nodeTM across depth >= 6 + conversion/draw-rate scaling */
-            double best_frac = best_frac_ema;
-            if (track_root_nodes && cum_total_nodes > 0) {
-                best_frac = (double)cum_root_nodes[iter_best_idx] / (double)cum_total_nodes;
-            }
-            double nodetm = depth >= 9 ? (1.62 - 1.20 * best_frac) : 1.0;
-            if (nodetm < 0.42) nodetm = 0.42;
-            if (nodetm > 1.65) nodetm = 1.65;
-            double phase_mult = (abs_score >= 25 && abs_score <= 220) ? 1.15 : 1.0;
-            if (depth >= 10 && completed_score == 0 && !best_changed) {
-                ++zero_streak;
-            } else {
-                zero_streak = 0;
-            }
-            double draw_mult =
-                (depth >= 14 && zero_streak >= 5 && instability < 0.04 && best_frac > 0.78) ? 0.72
-                                                                                            : 1.0;
-            double scale =
-                nodetm * falling * surge_mult * phase_mult * draw_mult * (1.0 + instability);
-            if (scale < 0.38) scale = 0.38;
-            if (scale > 2.40) scale = 2.40;
-#else
             double nodetm = depth >= 10 ? (1.42 - 0.85 * best_frac_ema) : 1.0;
             if (nodetm < 0.55) nodetm = 0.55;
             if (nodetm > 1.35) nodetm = 1.35;
             double scale = nodetm * falling * (1.0 + instability);
             if (scale < 0.45) scale = 0.45;
             if (scale > 2.35) scale = 2.35;
-#endif
             double eff_soft = context->soft_time_sec * scale;
             if (eff_soft > max_sec) eff_soft = max_sec;
             if (has_prev_score) {
@@ -734,27 +661,6 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
             }
             prev_completed_score = completed_score;
             has_prev_score = true;
-#if MAKHOS_SMART_TIME_V4
-            if (depth >= 11 && best_frac > 0.92 && instability < 0.04 && falling <= 1.0 &&
-                surge_mult <= 1.0) {
-                double bank_ratio = (root_moves->count <= 4U) ? 0.65 : 0.76;
-                if (elapsed >= eff_soft * bank_ratio) {
-                    break;
-                }
-            }
-            if (depth >= 8 && iter_start_sec > 0.0) {
-                double iter_elapsed = (context->start + elapsed) - iter_start_sec;
-                if (iter_elapsed > 0.0) {
-                    if (elapsed + iter_elapsed * 0.55 >= max_sec) {
-                        break;
-                    }
-                    if (depth >= 10 && instability < 0.05 && falling <= 1.0 && surge_mult <= 1.0 &&
-                        elapsed + iter_elapsed * 0.45 >= eff_soft * 1.08) {
-                        break;
-                    }
-                }
-            }
-#else
             if (depth >= 12 && best_frac_ema > 0.90 && instability < 0.05 && falling <= 1.0 &&
                 elapsed >= eff_soft * 0.78) {
                 break;
@@ -765,7 +671,6 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                     break;
                 }
             }
-#endif
             if (depth >= 6 && elapsed >= eff_soft) {
                 break;
             }

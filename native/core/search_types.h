@@ -286,18 +286,6 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_RAZOR_MARGIN
 #define MAKHOS_RAZOR_MARGIN 220
 #endif
-#ifndef MAKHOS_PVS_LMR_FIX
-#define MAKHOS_PVS_LMR_FIX 0
-#endif
-#ifndef MAKHOS_SINGULAR_MULTICUT_NEG
-#define MAKHOS_SINGULAR_MULTICUT_NEG 0
-#endif
-#ifndef MAKHOS_HIST_LMR
-#define MAKHOS_HIST_LMR 0
-#endif
-#ifndef MAKHOS_CAP_PROMO_ORDER
-#define MAKHOS_CAP_PROMO_ORDER 0
-#endif
 #ifndef MAKHOS_ITERATIVE_SESSION
 #define MAKHOS_ITERATIVE_SESSION 0
 #endif

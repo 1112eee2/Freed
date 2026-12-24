@@ -109,12 +109,7 @@ static inline int32_t move_order_weight_no_tt_ptr(const NativeSearchContext *con
                 ++king_captures;
             }
         }
-#if MAKHOS_CAP_PROMO_ORDER
-        return 1000000 + move->capture_count * 10000 + (move->promotes ? 5000 : 0) +
-               king_captures * 100;
-#else
         return 1000000 + move->capture_count * 10000 + king_captures * 100;
-#endif
     }
     if (move->promotes) return 500000;
     if (ply < MAKHOS_SEARCH_MAX_PLY) {
@@ -1253,27 +1248,10 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                 }
                 if (score >= singular_beta) {
                     singular = false;
-#if MAKHOS_SINGULAR_MULTICUT_NEG
-                    if (!is_pv && singular_beta >= beta &&
-                        singular_beta > -MAKHOS_SEARCH_MATE + 1000 &&
-                        singular_beta < MAKHOS_SEARCH_MATE - 1000 && !any_rep_dep) {
-                        context->move_arena_top = saved_arena_top;
-                        context->pv_length[ply] = 0;
-                        return singular_beta;
-                    }
-#endif
                     break;
                 }
             }
-#if MAKHOS_SINGULAR_MULTICUT_NEG
-            if (singular) {
-                singular_extension = 1;
-            } else if (!is_pv && singular_tt_score >= beta) {
-                singular_extension = -1;
-            }
-#else
             singular_extension = singular ? 1 : 0;
-#endif
         }
 #endif
 #else
@@ -1374,17 +1352,6 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             if (quiet && index >= 2U && depth >= 3) {
                 reduction = LMR_TABLE[depth < 64 ? depth : 63][index + 1U < 32U ? index + 1U : 31U];
                 if (beta - alpha > 1 && reduction > 0) --reduction;
-#if MAKHOS_HIST_LMR
-                {
-                    int32_t qstat = context->history[position->turn][move->path[0]]
-                                                    [move->path[move->path_len - 1]];
-                    int hadj = qstat / 10240;
-                    if (hadj > 1) hadj = 1;
-                    if (hadj < -1) hadj = -1;
-                    reduction -= hadj;
-                    if (reduction < 0) reduction = 0;
-                }
-#endif
                 if (reduction > depth - 2) reduction = depth - 2;
             }
 #else
@@ -1403,29 +1370,6 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             }
             score = -native_negamax_ptr(context, &move->next, child_depth, -alpha - 1, -alpha,
                                         ply + 1, true, child_key, child_tt_index, child_has_key);
-#if MAKHOS_PVS_LMR_FIX
-            if (!context->stopped && reduction > 0 && score > alpha) {
-                if (!child_has_key) {
-                    v3b_prefetch_child_tt(context, &move->next, depth - 1, &child_key,
-                                          &child_tt_index, &child_has_key);
-                } else if (depth - 1 > 0) {
-                    __builtin_prefetch(&context->tt[child_tt_index], 0, 3);
-                }
-                score =
-                    -native_negamax_ptr(context, &move->next, depth - 1, -alpha - 1, -alpha,
-                                        ply + 1, true, child_key, child_tt_index, child_has_key);
-            }
-            if (!context->stopped && is_pv && score > alpha && score < beta) {
-                if (!child_has_key) {
-                    v3b_prefetch_child_tt(context, &move->next, depth - 1, &child_key,
-                                          &child_tt_index, &child_has_key);
-                } else if (depth - 1 > 0) {
-                    __builtin_prefetch(&context->tt[child_tt_index], 0, 3);
-                }
-                score = -native_negamax_ptr(context, &move->next, depth - 1, -beta, -alpha, ply + 1,
-                                            true, child_key, child_tt_index, child_has_key);
-            }
-#else
             if (!context->stopped && score > alpha) {
                 if (!child_has_key) {
                     v3b_prefetch_child_tt(context, &move->next, depth - 1, &child_key,
@@ -1436,7 +1380,6 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                 score = -native_negamax_ptr(context, &move->next, depth - 1, -beta, -alpha, ply + 1,
                                             true, child_key, child_tt_index, child_has_key);
             }
-#endif
         }
         bool child_rep_dep = (context->repetition_dependent[ply + 1] != 0);
         if (child_rep_dep) {

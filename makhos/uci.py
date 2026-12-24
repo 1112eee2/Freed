@@ -377,52 +377,29 @@ class UciSession:
         if time_ms is None and f"{own}time" in fields:
             use_smart = False
             use_smart_v2 = False
-            use_smart_v3 = False
-            use_smart_v4 = False
-            native_search = None
             if engine_manager.GLOBAL_ENGINE is not None:
-                native_search = engine_manager.GLOBAL_ENGINE.native_search
                 use_smart = bool(
                     getattr(
-                        native_search,
+                        engine_manager.GLOBAL_ENGINE.native_search,
                         "supports_smart_time",
                         False,
                     )
                 )
                 use_smart_v2 = bool(
                     getattr(
-                        native_search,
+                        engine_manager.GLOBAL_ENGINE.native_search,
                         "supports_smart_time_v2",
                         False,
                     )
                 )
                 use_smart_v3 = bool(
                     getattr(
-                        native_search,
+                        engine_manager.GLOBAL_ENGINE.native_search,
                         "supports_smart_time_v3",
                         False,
                     )
                 )
-                use_smart_v4 = bool(
-                    getattr(
-                        native_search,
-                        "supports_smart_time_v4",
-                        False,
-                    )
-                )
-            if use_smart_v4:
-                pieces = sum(p != EMPTY for p in self.state.board)
-                soft_time_ms, time_ms = TimeManager.allocate_time_bounds_v4(
-                    native_search=native_search,
-                    my_time_ms=fields[f"{own}time"],
-                    opp_time_ms=fields.get(f"{other}time", 0),
-                    my_inc_ms=fields.get(f"{own}inc", 0),
-                    opp_inc_ms=fields.get(f"{other}inc", 0),
-                    moves_to_go=fields.get("movestogo"),
-                    pieces=pieces,
-                    clock_off=(self.rules_profile == "invincible2"),
-                )
-            elif use_smart_v2:
+            if use_smart_v2:
                 pieces = sum(p != EMPTY for p in self.state.board)
                 soft_time_ms, time_ms = TimeManager.allocate_time_bounds_v2(
                     my_time_ms=fields[f"{own}time"],

@@ -1096,15 +1096,8 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
     if (has_movetime) {
         time_ms = (int)movetime;
     } else if (has_own_time) {
-        if (s->ops->smart_time_v4_compiled && s->ops->smart_time_v4_budget != NULL) {
-            s->ops->smart_time_v4_budget(
-                own_time, own_inc, has_mtg ? (int)mtg : 0, freed_piece_count(s->state),
-                s->rules == FREED_RULES_INVINCIBLE2 ? 1 : 0, &soft_ms, &time_ms);
-        } else {
-            allocate_smart_time_v2(own_time, own_inc, has_mtg, (int)mtg,
-                                   freed_piece_count(s->state), s->rules == FREED_RULES_INVINCIBLE2,
-                                   &soft_ms, &time_ms);
-        }
+        allocate_smart_time_v2(own_time, own_inc, has_mtg, (int)mtg, freed_piece_count(s->state),
+                               s->rules == FREED_RULES_INVINCIBLE2, &soft_ms, &time_ms);
     }
 
     if (!has_depth && time_ms == 0 && !has_nodes) {

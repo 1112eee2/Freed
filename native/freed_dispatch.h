@@ -27,9 +27,6 @@ typedef struct {
     int lazy_smp_compiled;
     int tb_clockless_compiled;
     int smart_time_v2_compiled;
-    int smart_time_v4_compiled;
-    int (*smart_time_v4_budget)(int time_ms, int inc_ms, int moves_to_go, int piece_count,
-                                int clock_off, int *out_opt_ms, int *out_max_ms);
 
     /* NNUE */
     int (*nnue_load_model)(const char *path);
