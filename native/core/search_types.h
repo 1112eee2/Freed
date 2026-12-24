@@ -289,6 +289,9 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_NULL_VERIFY_V2
 #define MAKHOS_NULL_VERIFY_V2 0
 #endif
+#ifndef MAKHOS_LAZY_SMP_V3
+#define MAKHOS_LAZY_SMP_V3 0
+#endif
 #ifndef MAKHOS_ITERATIVE_SESSION
 #define MAKHOS_ITERATIVE_SESSION 0
 #endif
@@ -720,6 +723,11 @@ typedef struct {
     int last_root_score;
     uint8_t last_root_turn;
     bool has_last_root_score;
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+    MakhosPackedMove smp_pre_zero_move;
+    bool smp_pre_zero_valid;
+    bool smp_warmup_active;
+#endif
 #if MAKHOS_ITERATIVE_SESSION
     bool session_active;
     Position session_root;
@@ -1885,6 +1893,9 @@ typedef struct {
     uint32_t pool_created_helpers;
     bool pool_shutdown;
     Position pool_root;
+#if MAKHOS_LAZY_SMP_V3
+    int pool_start_depth;
+#endif
     int pool_max_depth;
     int pool_no_progress_plies;
     int pool_repetition_limit;

@@ -427,6 +427,11 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
     context->verify_nmp_side = 0;
     context->verify_nmp_draw = false;
 #endif
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+    if (start_depth == 1) {
+        context->smp_pre_zero_valid = false;
+    }
+#endif
     if (!native_search_refresh_root(context, root)) return 2;
     MoveList *root_moves;
     if (!generate_search_moves(context, root, 0, &root_moves)) {
@@ -503,7 +508,26 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
             order_search_moves(context, root, root_moves->moves, root_moves->count,
                                has_previous_best ? &previous_best : NULL, 0);
         }
-#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_NATIVE_LAZY_SMP_ROOT_ROTATION
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+        /* Lazy SMP v3 (0% 1T drift: worker 0 untouched):
+         * Keep helpers aligned with Worker-0 through shallow pre-plateau depths
+         * (no depth-1 rotation that pollutes TT with bad trap moves!). On deep
+         * 0-cp draw plateaus (depth >= 18), lightly rotate odd helpers among
+         * top-3 moves so helpers verify competing 0-cp moves independently. */
+        if (lazy_worker_index != 0 && root_moves->count > 2 && depth >= 18 &&
+            (lazy_worker_index & 1U) != 0U && has_previous_best && completed_score == 0) {
+            uint32_t band = root_moves->count < 4U ? root_moves->count : 4U;
+            uint32_t pick = 1U + ((lazy_worker_index / 2U + (uint32_t)depth) % (band - 1U));
+            Move tmp_m = root_moves->moves[0];
+            root_moves->moves[0] = root_moves->moves[pick];
+            root_moves->moves[pick] = tmp_m;
+            if (track_root_nodes) {
+                uint64_t tmp_n = root_move_nodes[0];
+                root_move_nodes[0] = root_move_nodes[pick];
+                root_move_nodes[pick] = tmp_n;
+            }
+        }
+#elif MAKHOS_NATIVE_LAZY_SMP && MAKHOS_NATIVE_LAZY_SMP_ROOT_ROTATION
         /* Worker zero retains the ordinary root order.  Helpers use a small,
          * deterministic rotation only at the root to diversify TT discovery
          * without sharing mutable history, PV, or move lists. */
@@ -585,6 +609,14 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
         completed_pv_length = iteration_pv_length;
         memcpy(completed_pv, iteration_pv, (size_t)iteration_pv_length * sizeof(NativePVMove));
         completed_depth = (uint32_t)depth;
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+        if ((context->lazy_smp_control != NULL || context->smp_warmup_active) && depth >= 8 &&
+            depth <= 16 && completed_score != 0 && completed_score > -300000 &&
+            completed_score < 300000) {
+            pack_move(&context->smp_pre_zero_move, &completed_move);
+            context->smp_pre_zero_valid = true;
+        }
+#endif
         bool best_changed = has_previous_best && !same_move(&iteration_move, &previous_best);
         previous_best = iteration_move;
         has_previous_best = true;
@@ -736,6 +768,9 @@ static MAKHOS_OS_THREAD_RET run_persistent_lazy_smp_helper(void *argument) {
         }
         seen_epoch = lazy->pool_epoch;
         Position root = lazy->pool_root;
+#if MAKHOS_LAZY_SMP_V3
+        int helper_start_depth = lazy->pool_start_depth > 0 ? lazy->pool_start_depth : 1;
+#endif
         int max_depth = lazy->pool_max_depth;
         int no_progress_plies = lazy->pool_no_progress_plies;
         int repetition_limit = lazy->pool_repetition_limit;
@@ -764,8 +799,13 @@ static MAKHOS_OS_THREAD_RET run_persistent_lazy_smp_helper(void *argument) {
         if (atomic_load_explicit(&lazy->control.stop, memory_order_relaxed)) {
             job->status = 0;
         } else {
+#if MAKHOS_LAZY_SMP_V3
+            job->status = execute_native_search(context, root, helper_start_depth, max_depth,
+                                                job->worker_index, &job->result);
+#else
             job->status =
                 execute_native_search(context, root, 1, max_depth, job->worker_index, &job->result);
+#endif
             if (job->status == 2) {
                 atomic_store_explicit(&lazy->control.stop, true, memory_order_release);
             }
