@@ -47,15 +47,17 @@ jobs:
           URL="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
           make net MODEL_URL="$URL"
 
-      - name: Verify contracts, build PGO NNUE standalone freed & verify Perft(10)
+      - name: Verify contracts, build static PGO NNUE standalone freed & verify Perft(10) + bench 16
         run: |
           make check-ruleset
-          make profile-build CC=clang STANDALONE_NNUE=1 PGO_MODEL=model.mknnue PGO_DEPTH=16 BUILD_DIR=build/release_standalone
+          make profile-build CC=clang STANDALONE_NNUE=1 PGO_MODEL=model.mknnue PGO_DEPTH=16 EXTRA_LDFLAGS="-static" BUILD_DIR=build/release_standalone
           for obj in build/release_standalone/freed_objs/tier_*.o; do
             ! readelf -S "$obj" | grep -q '\.init_array' || { echo "Static ctor found in $obj"; exit 1; }
           done
+          ! readelf -d build/release_standalone/freed | grep -q 'NEEDED' || { echo "Expected static Linux binary with zero NEEDED libs"; exit 1; }
           ./build/release_standalone/freed --version
           ./build/release_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
+          ./build/release_standalone/freed --nnue-model model.mknnue bench 16 | grep -q "Nodes searched  : 1946884"
 
       - name: Package Linux x64 archive and smoke-test from another directory
         run: |
@@ -106,12 +108,14 @@ jobs:
           if ($got -ne $env:MODEL_SHA256) { throw "model.mknnue SHA-256 mismatch: $got != $($env:MODEL_SHA256)" }
           Write-Host "Verified model.mknnue ($got)"
 
-      - name: Build PGO+ThinLTO 6-tier NNUE standalone freed.exe & verify Perft(10)
+      - name: Build PGO+ThinLTO 6-tier NNUE standalone freed.exe & verify Perft(10) + bench 16
         shell: pwsh
         run: |
           & .\build.ps1 -OutputDir build\release_standalone -Lto -Pgo -PgoModel (Resolve-Path model.mknnue).Path -PgoDepth 16
           $perft = & build\release_standalone\freed.exe perft 10
           if (-not ($perft -contains 'depth 10: 861842812')) { throw "Perft(10) mismatch" }
+          $bench = & build\release_standalone\freed.exe --nnue-model model.mknnue bench 16
+          if (-not ($bench | Select-String -Quiet "Nodes searched\s*:\s*1946884")) { throw "bench 16 node mismatch" }
 
       - name: Package Windows x64 archive and smoke-test from another directory
         shell: pwsh
@@ -166,7 +170,7 @@ jobs:
           URL="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
           make net MODEL_URL="$URL"
 
-      - name: Verify contracts, NEON/DotProd parity, build PGO ARM64 standalone & verify Perft(10)
+      - name: Verify contracts, NEON/DotProd parity, build PGO ARM64 standalone & verify Perft(10) + bench 16
         run: |
           make check-ruleset
           make nnue-parity CC=clang BUILD_DIR=build/release_parity
@@ -175,6 +179,7 @@ jobs:
           ./build/release_standalone/freed --isa arm64-neon --version
           ./build/release_standalone/freed --isa arm64-dotprod --version
           ./build/release_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
+          ./build/release_standalone/freed --nnue-model model.mknnue bench 16 | grep -q "Nodes searched  : 1946884"
 
       - name: Package macOS ARM64 archive and smoke-test from another directory
         run: |

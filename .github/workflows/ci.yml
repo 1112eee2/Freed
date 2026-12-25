@@ -82,9 +82,10 @@ jobs:
       - name: ThreadSanitizer (4T Lazy SMP V3 + MKNNUE9)
         run: make tsan CC=clang BUILD_DIR=build/ci_tsan
 
-      - name: Standalone PGO + UCI/CLI smoke suite (synthetic pinned MKNNUE9 + HCE)
+      - name: Standalone static PGO + UCI/CLI smoke suite (synthetic pinned MKNNUE9 + HCE)
         run: |
-          make profile-build CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h PGO_MODEL=build/ci_san/san/synth.mknnue PGO_DEPTH=8 BUILD_DIR=build/ci_synth
+          make profile-build CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h PGO_MODEL=build/ci_san/san/synth.mknnue PGO_DEPTH=8 EXTRA_LDFLAGS="-static" BUILD_DIR=build/ci_synth
+          ! readelf -d build/ci_synth/freed | grep -q 'NEEDED' || { echo "Expected static Linux binary"; exit 1; }
           FREED_STANDALONE_BIN=build/ci_synth/freed FREED_TEST_MODEL=build/ci_san/san/synth.mknnue make test PYTHON=python3
           make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/ci_hce
           FREED_STANDALONE_BIN=build/ci_hce/freed make test PYTHON=python3

@@ -34,8 +34,8 @@ Major NNUE architecture, search, Lazy SMP, pure-C17 standalone, and cross-platfo
   build paths, and dead experimental flags; single-binary `freed` / `freed.exe`
   (`KERNEL32.dll`-only on Windows) with baseline-safe CPUID/XGETBV + Zen 1/2 slow-PEXT
   dispatch, UTF-8 Windows path handling (`GetModuleFileNameW` / `_wfopen_s`),
-  executable-relative `model.mknnue` auto-load, and explicit 4 MiB POSIX pthread
-  worker stacks for macOS Apple Silicon.
+  executable-relative `model.mknnue` auto-load, and explicit 4 MiB worker stacks on
+  both Windows and POSIX/macOS Apple Silicon.
 - **Reproducible Builders & 4-Job CI:** unified `Makefile` (Linux x64 + macOS ARM64,
   per-tier isolated PGO, 6-tier x86-64 / 2-tier ARM64 compilation + host-supported
   runtime SIMD parity, ASan/UBSan, 4T TSan) and Windows `build.ps1` (Clang ThinLTO +

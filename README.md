@@ -66,8 +66,9 @@ make tsan                  # ThreadSanitizer on 4T Lazy SMP V3 + MKNNUE9
 ### Windows (PowerShell + LLVM Clang)
 
 ```powershell
-# Download pinned MKNNUE9 model.mknnue (verify SHA-256 == 0d8f04a8...e024)
+# Download pinned MKNNUE9 model.mknnue and verify SHA-256 == 0d8f04a8...e024
 Invoke-WebRequest -Uri https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue -OutFile .\model.mknnue
+(Get-FileHash -Algorithm SHA256 .\model.mknnue).Hash
 
 # Build 6-tier Multi-ISA ThinLTO + Per-Tier PGO freed.exe
 .\build.ps1 -OutputDir build\standalone -Lto -Pgo -PgoModel .\model.mknnue -PgoDepth 18

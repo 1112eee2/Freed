@@ -200,7 +200,7 @@ ifneq ($(IS_CLANG),)
 	  TDIR="$(PGO_DIR)/$$TNAME"; mkdir -p "$$TDIR"; \
 	  $(CC) $(OPT_CFLAGS) $$TARCH $(TIER_COMMON) -DMAKHOS_ISA_TIER=$$TID -DFREED_TIER_ID=$$TID -DFREED_TIER_NAME=$$TNAME -DFREED_TIER_ENTRY=$$TSYM -fprofile-generate=$$TDIR -mllvm -vp-counters-per-site=6 -c native/freed_tier_tu.c -o "$$TDIR/tier.o"; \
 	  $(CC) $(OPT_CFLAGS) $(STANDALONE_HOST_ARCH) $(BASE_CFLAGS) -D$$TDEF=1 -c native/freed_main.c -o "$$TDIR/main.o"; \
-	  $(CC) "$$TDIR/tier.o" $(PGO_DIR)/freed_inflate.o $(PGO_DIR)/freed_book.o $(PGO_DIR)/freed_uci.o "$$TDIR/main.o" -fprofile-generate=$$TDIR -o "$$TDIR/probe$(EXT)" $(LDFLAGS) $(EXTRA_LDFLAGS); \
+	  $(CC) "$$TDIR/tier.o" $(PGO_DIR)/freed_inflate.o $(PGO_DIR)/freed_book.o $(PGO_DIR)/freed_uci.o "$$TDIR/main.o" -fprofile-generate=$$TDIR -o "$$TDIR/probe$(EXT)" $(LDFLAGS); \
 	  if "$$TDIR/probe$(EXT)" --isa $$TNAME --version >/dev/null 2>&1; then \
 	    LLVM_PROFILE_FILE="$$TDIR/freed_%p.profraw" "$$TDIR/probe$(EXT)" --isa $$TNAME $$MODEL_ARG bench $(PGO_DEPTH) >/dev/null; \
 	    $(LLVM_PROFDATA) merge -output="$$TDIR/merged.profdata" "$$TDIR"/freed_*.profraw; \
