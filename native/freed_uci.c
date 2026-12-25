@@ -1478,13 +1478,19 @@ int freed_uci_run(const FreedTierOps *ops, const FreedUciConfig *config) {
 }
 
 int freed_cli_bench(const FreedTierOps *ops, const FreedUciConfig *config, int depth) {
-    if (ops->nnue_compiled && config->nnue_model_path != NULL &&
-        config->nnue_model_path[0] != '\0') {
-        int rc = ops->nnue_load_model(config->nnue_model_path);
-        if (rc != 0) {
-            const char *msg = ops->nnue_last_error != NULL ? ops->nnue_last_error() : "";
-            fprintf(stderr, "bench: NNUE load failed (code %d): %s\n", rc, msg != NULL ? msg : "");
-            return rc;
+    if (ops->nnue_compiled) {
+        if (config->nnue_model_path != NULL && config->nnue_model_path[0] != '\0') {
+            int rc = ops->nnue_load_model(config->nnue_model_path);
+            if (rc != 0) {
+                const char *msg = ops->nnue_last_error != NULL ? ops->nnue_last_error() : "";
+                fprintf(stderr, "bench: NNUE load failed (code %d): %s\n", rc,
+                        msg != NULL ? msg : "");
+                return rc;
+            }
+        } else if (ops->nnue_ready == NULL || !ops->nnue_ready()) {
+            fprintf(stderr,
+                    "bench: NNUE model not loaded (run 'make net' or pass --nnue-model <path>)\n");
+            return 2;
         }
     }
     const size_t case_count = sizeof(FREED_BENCH_CASES) / sizeof(FREED_BENCH_CASES[0]);

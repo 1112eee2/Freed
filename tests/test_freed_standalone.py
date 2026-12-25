@@ -149,6 +149,19 @@ class FreedStandaloneTests(unittest.TestCase):
         nps_line = next(ln for ln in bench.stdout.splitlines() if ln.startswith("Nodes/second"))
         self.assertGreater(int(nps_line.split(":")[1].strip()), 0)
 
+        if "nnue=yes" in ver.stdout and not (self.exe.parent / "model.mknnue").is_file():
+            with tempfile.TemporaryDirectory() as empty_dir:
+                no_net = subprocess.run(
+                    [str(self.exe), "bench", "4"],
+                    text=True,
+                    capture_output=True,
+                    cwd=empty_dir,
+                    check=False,
+                )
+            self.assertEqual(no_net.returncode, 2)
+            self.assertIn("NNUE model not loaded", no_net.stderr)
+            self.assertIn("--nnue-model", no_net.stderr)
+
     def test_uci_handshake_and_options(self) -> None:
         lines = self._run_uci(
             "uci\n"
