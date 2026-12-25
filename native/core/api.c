@@ -688,9 +688,65 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
     }
     memset(&jobs[0].result, 0, sizeof(jobs[0].result));
     jobs[0].status = 0;
+#if MAKHOS_LAZY_SMP_V3
+    /* Brief clean 1T warmup (d<=14, <=20ms) on Worker-0 before waking helpers
+     * on multi-thread searches with >=200ms budget: anchors TT, killers, history,
+     * and root move ordering without early helper TT races (0% 1T diff). */
+    int smp_helper_start_depth = 1;
+    bool smp_has_warmup = false;
+    MakhosSearchResult smp_warmup_res;
+    memset(&smp_warmup_res, 0, sizeof(smp_warmup_res));
+    if (lazy->threads > 1U && max_depth > 14 && (time_ms == 0 || time_ms >= 200)) {
+        NativeSearchContext *w0 = &lazy->workers[0];
+        double saved_dl = w0->deadline;
+        int64_t saved_dl_ticks = w0->deadline_ticks;
+        bool saved_has_dl = w0->has_deadline;
+        double saved_soft = w0->soft_time_sec;
+        int warm_ms = (time_ms > 0 && time_ms / 40 < 20) ? (time_ms / 40) : 20;
+        if (warm_ms < 5) warm_ms = 5;
+        w0->has_deadline = true;
+        w0->deadline = common_start + (double)warm_ms / 1000.0;
+        w0->deadline_ticks = search_deadline_ticks_from_now(common_start_ticks, warm_ms);
+        w0->soft_time_sec = 0.0;
+        w0->lazy_smp_control = NULL;
+        w0->smp_warmup_active = true;
+        int wst = execute_native_search(w0, root, 1, 14, 0U, &smp_warmup_res);
+        bool ext_stopped = atomic_load_explicit(&w0->external_stop, memory_order_relaxed);
+        w0->smp_warmup_active = false;
+        w0->stopped = ext_stopped;
+        w0->has_deadline = saved_has_dl;
+        w0->deadline = saved_dl;
+        w0->deadline_ticks = saved_dl_ticks;
+        w0->soft_time_sec = saved_soft;
+        w0->lazy_smp_control = &lazy->control;
+        atomic_store_explicit(&lazy->control.stop, ext_stopped, memory_order_release);
+        if (wst == 0 && ((smp_warmup_res.depth >= 6U && w0->has_cached_root_best) ||
+                         (ext_stopped && smp_warmup_res.depth >= 1U))) {
+            smp_has_warmup = true;
+            smp_helper_start_depth = (int)smp_warmup_res.depth + 1;
+            if (smp_helper_start_depth > max_depth) smp_helper_start_depth = max_depth;
+            if (!ext_stopped) {
+                for (uint32_t hi = 1U; hi < lazy->threads; ++hi) {
+                    lazy->workers[hi].cached_root_key = w0->cached_root_key;
+                    lazy->workers[hi].cached_root_best = w0->cached_root_best;
+                    lazy->workers[hi].has_cached_root_best = true;
+                    lazy->workers[hi].smp_pre_zero_move = w0->smp_pre_zero_move;
+                    lazy->workers[hi].smp_pre_zero_valid = w0->smp_pre_zero_valid;
+                    memcpy(lazy->workers[hi].history, w0->history, sizeof(w0->history));
+                    memcpy(lazy->workers[hi].killers, w0->killers, sizeof(w0->killers));
+                    memcpy(lazy->workers[hi].killer_count, w0->killer_count,
+                           sizeof(w0->killer_count));
+                }
+            }
+        }
+    }
+#endif
     if (lazy->pool_created_helpers > 0U) {
         makhos_os_mutex_lock(&lazy->pool_lock);
         lazy->pool_root = root;
+#if MAKHOS_LAZY_SMP_V3
+        lazy->pool_start_depth = smp_has_warmup ? smp_helper_start_depth : 1;
+#endif
         lazy->pool_max_depth = max_depth;
         lazy->pool_no_progress_plies = no_progress_plies;
         lazy->pool_repetition_limit = repetition_limit;
@@ -703,8 +759,19 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
         makhos_os_cond_broadcast(&lazy->pool_wake_cv);
         makhos_os_mutex_unlock(&lazy->pool_lock);
     }
+#if MAKHOS_LAZY_SMP_V3
+    jobs[0].status =
+        execute_native_search(&lazy->workers[0], root, smp_has_warmup ? smp_helper_start_depth : 1,
+                              max_depth, 0U, &jobs[0].result);
+    if (smp_has_warmup && jobs[0].status == 0 && jobs[0].result.depth == 0U) {
+        jobs[0].result = smp_warmup_res;
+        jobs[0].result.nodes = lazy->workers[0].nodes;
+        jobs[0].result.elapsed_ms = search_elapsed_ms(&lazy->workers[0]);
+    }
+#else
     jobs[0].status =
         execute_native_search(&lazy->workers[0], root, 1, max_depth, 0U, &jobs[0].result);
+#endif
     atomic_store_explicit(&lazy->control.stop, true, memory_order_release);
     if (lazy->pool_created_helpers > 0U) {
         makhos_os_mutex_lock(&lazy->pool_lock);
@@ -821,6 +888,143 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
                         }
                     }
                 } else {
+#if MAKHOS_LAZY_SMP_V3
+                    uint32_t frontier = max_d > 2 ? max_d - 2 : 1;
+                    int min_sc = 0;
+                    int max_sc = 0;
+                    bool init_min = false;
+                    for (uint32_t i = 0; i < created; ++i) {
+                        if (jobs[i].status != 0 || jobs[i].result.depth < frontier) continue;
+                        if (jobs[i].result.score <= -300000) continue;
+                        int sc = jobs[i].result.score;
+                        if (!init_min) {
+                            min_sc = sc;
+                            max_sc = sc;
+                            init_min = true;
+                        } else {
+                            if (sc < min_sc) min_sc = sc;
+                            if (sc > max_sc) max_sc = sc;
+                        }
+                    }
+                    bool zero_plateau = (init_min && min_sc == 0 && max_sc == 0);
+                    int64_t best_vote = -1;
+                    uint32_t best_idx = 0;
+                    for (uint32_t i = 0; i < created; ++i) {
+                        if (jobs[i].status != 0 || jobs[i].result.depth < frontier) continue;
+                        if (jobs[i].result.score <= -300000) continue;
+                        int64_t v = 0;
+                        uint32_t rep = i;
+                        for (uint32_t j = 0; j < created; ++j) {
+                            if (jobs[j].status != 0 || jobs[j].result.depth < frontier) continue;
+                            if (jobs[j].result.score <= -300000) continue;
+                            if (jobs[j].result.best_move.path_len ==
+                                    jobs[i].result.best_move.path_len &&
+                                memcmp(jobs[j].result.best_move.path, jobs[i].result.best_move.path,
+                                       jobs[i].result.best_move.path_len) == 0) {
+                                int sc_diff = jobs[j].result.score - min_sc;
+                                if (sc_diff > 200) sc_diff = 200;
+                                int64_t sc_term = (int64_t)sc_diff + 14;
+                                if (sc_term < 1) sc_term = 1;
+                                uint32_t gap = max_d - jobs[j].result.depth;
+                                int64_t dw = (gap == 0) ? 4 : (gap == 1 ? 3 : 2);
+                                v += sc_term * (int64_t)jobs[j].result.depth * dw;
+                                if (jobs[j].result.depth > jobs[rep].result.depth ||
+                                    (jobs[j].result.depth == jobs[rep].result.depth &&
+                                     jobs[j].result.score > jobs[rep].result.score)) {
+                                    rep = j;
+                                }
+                            }
+                        }
+                        if (v > best_vote) {
+                            best_vote = v;
+                            best_idx = rep;
+                        }
+                    }
+                    chosen = best_idx;
+                    /* On a 0-cp draw plateau (multiple distinct 0-cp moves on frontier),
+                     * break ties using Worker-0's pre-plateau non-zero root preference
+                     * captured during iterative deepening (before TB/horizon draw lock-in)
+                     * and root_verify cached results. Zero extra search cost, zero 1T drift. */
+                    if (zero_plateau && lazy->workers[0].workspace[0] != NULL) {
+                        MoveList *tie_moves = lazy->workers[0].workspace[0];
+                        uint32_t tie_chosen = chosen;
+                        int64_t tie_best = -1;
+#if MAKHOS_NMP_TAINT_VERIFY
+                        uint64_t tie_root_key =
+                            SEARCH_KEY_FOR(search_clock_off(&lazy->workers[0]), root);
+#endif
+                        for (uint32_t i = 0; i < created; ++i) {
+                            if (jobs[i].status != 0 || jobs[i].result.depth < frontier) continue;
+                            if (jobs[i].result.score <= -300000) continue;
+                            int64_t tv = 0;
+                            uint32_t rep = i;
+                            for (uint32_t j = 0; j < created; ++j) {
+                                if (jobs[j].status != 0 || jobs[j].result.depth < frontier) {
+                                    continue;
+                                }
+                                if (jobs[j].result.score <= -300000) continue;
+                                if (jobs[j].result.best_move.path_len ==
+                                        jobs[i].result.best_move.path_len &&
+                                    memcmp(jobs[j].result.best_move.path,
+                                           jobs[i].result.best_move.path,
+                                           jobs[i].result.best_move.path_len) == 0) {
+                                    uint32_t gap = max_d - jobs[j].result.depth;
+                                    int64_t dw = (gap == 0) ? 4 : (gap == 1 ? 3 : 2);
+                                    tv += 14 * (int64_t)jobs[j].result.depth * dw;
+                                    if (jobs[j].result.depth > jobs[rep].result.depth) {
+                                        rep = j;
+                                    }
+                                }
+                            }
+                            for (uint32_t j = 0; j < created; ++j) {
+                                if (lazy->workers[j].smp_pre_zero_valid &&
+                                    jobs[i].result.best_move.path_len ==
+                                        lazy->workers[j].smp_pre_zero_move.path_len &&
+                                    memcmp(jobs[i].result.best_move.path,
+                                           lazy->workers[j].smp_pre_zero_move.path,
+                                           jobs[i].result.best_move.path_len) == 0) {
+                                    tv += (j == 0U) ? 8000 : 3000;
+                                }
+                            }
+#if MAKHOS_NMP_TAINT_VERIFY
+                            NativeSharedTT *shared = lazy->workers[0].shared_tt;
+                            if (shared != NULL && tie_moves->count <= 256U) {
+                                for (uint32_t m = 0U; m < tie_moves->count; ++m) {
+                                    if (same_packed_killer(&tie_moves->moves[m],
+                                                           &jobs[i].result.best_move)) {
+                                        uint64_t mtag =
+                                            tie_root_key ^
+                                            ((uint64_t)encode_tt16_move(&tie_moves->moves[m]) *
+                                             UINT64_C(0x9E3779B97F4A7C15));
+                                        size_t sl = (size_t)((mtag ^ (mtag >> 16) ^ (mtag >> 32)) &
+                                                             (MAKHOS_ROOT_VERIFY_SLOTS - 1U));
+                                        uint64_t rv = atomic_load_explicit(
+                                            &shared->root_verify[sl].val, memory_order_acquire);
+                                        uint64_t rk = atomic_load_explicit(
+                                            &shared->root_verify[sl].key, memory_order_relaxed);
+                                        if ((rk ^ rv) == mtag) {
+                                            int csc = (int)((uint32_t)(rv >> 16)) - 1000000;
+                                            if (csc <= -MAKHOS_TAINT_DRAW_BAND) {
+                                                tv /= 8;
+                                            } else if (csc >= 0) {
+                                                tv += 4000;
+                                            }
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+#else
+                            (void)tie_moves;
+#endif
+                            if (tv > tie_best) {
+                                tie_best = tv;
+                                tie_chosen = rep;
+                            }
+                        }
+                        chosen = tie_chosen;
+                    }
+#else
                     uint32_t frontier = max_d > 1 ? max_d - 1 : 1;
                     int min_sc = 0;
                     bool init_min = false;
@@ -865,6 +1069,7 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
                         }
                     }
                     chosen = best_idx;
+#endif
                 }
             }
             *result = jobs[chosen].result;

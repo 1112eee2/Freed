@@ -4,7 +4,8 @@ on:
   push:
     branches:
       - main
-      - "swarm/**"
+      - "release/**"
+      - "feat/**"
   pull_request:
   workflow_dispatch:
 
@@ -13,274 +14,170 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  linux-x64:
-    name: Linux x64 (Clang Universal + Sanitizer + Tests)
-    runs-on: ubuntu-latest
+  hygiene-and-contracts:
+    name: Hygiene, Format & Contracts
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Clang, clang-format, LLD, LLVM, and Make toolchain
+      - name: Install pinned clang-format (LLVM 22) and make
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang clang-format lld llvm make
-          clang --version
+          sudo apt-get install -y --no-install-recommends make python3-pip
+          python3 -m pip install --break-system-packages --quiet clang-format==22.1.5
           clang-format --version
-          ld.lld --version
-          make --version | head -n 2
+
+      - name: Verify RULESET.json SHA-256 contract
+        run: make check-ruleset
 
       - name: Check C17 formatting (.clang-format)
         run: make format-check
 
-      - name: Syntax-check Linux universal build script
+      - name: Scan for forbidden strings and local paths
         run: |
-          bash -n tools/build/build_universal.sh
-          bash tools/build/build_universal.sh --verify-only
+          ! git grep -InE '(MakhosIndy|GameIndy|learned_losses|CODE_OF_CONDUCT|Co-Authored-By:|C:\\Users\\|D:\\ThaiMakhos|D:\\sw\\)' -- ':!.github/workflows/ci.yml' || {
+            echo "ERROR: forbidden string or local path found in tracked files"; exit 1;
+          }
+          echo "Forbidden-string hygiene scan PASS"
 
-      - name: Build native V2 binary and verify Perft(1..10) + differential movegen via Makefile
-        run: |
-          make help
-          make build perft verify ARCH=x86-64 CC=clang PYTHON=python
+  linux-x64:
+    name: Linux x64 (Clang/GCC Multi-ISA + PGO + ASan/UBSan + TSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Clang PGO profile-build + bench node-count parity
+      - name: Install Clang, GCC, LLD, LLVM, and Make
         run: |
-          ./build/makhos_native bench | tee build/bench_clang_std.txt
-          make profile-build ARCH=x86-64 CC=clang BUILD_DIR=build/ci_clang_pgo
-          ./build/ci_clang_pgo/makhos_native bench | tee build/bench_clang_pgo.txt
-          python -B -c "import pathlib, re; p=lambda f: (int(re.search(r'Nodes searched\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1)), int(re.search(r'Nodes/second\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1))); sn, ss = p('build/bench_clang_std.txt'); pn, ps = p('build/bench_clang_pgo.txt'); assert sn == pn, f'Node mismatch: {sn} != {pn}'; print(f'Clang PGO parity OK: {pn} nodes | NPS {ss} -> {ps} ({(ps/ss-1)*100:+.1f}%)')"
-
-      - name: GCC portability smoke + PGO profile-build parity (C17 -Wall -Wextra -Werror + Perft 8)
-        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang gcc lld llvm make python3
+          clang --version
           gcc --version | head -n 1
-          make build ARCH=x86-64 CC=gcc BUILD_DIR=build/ci_gcc
-          ./build/ci_gcc/makhos_native perft 8 | tee build/ci_gcc/perft8.txt
-          grep -Fx "depth 8: 14533014" build/ci_gcc/perft8.txt
-          ./build/ci_gcc/makhos_native bench | tee build/ci_gcc/bench_std.txt
-          make profile-build ARCH=x86-64 CC=gcc BUILD_DIR=build/ci_gcc_pgo
-          ./build/ci_gcc_pgo/makhos_native bench | tee build/ci_gcc_pgo/bench_pgo.txt
-          python -B -c "import pathlib, re; p=lambda f: (int(re.search(r'Nodes searched\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1)), int(re.search(r'Nodes/second\s*:\s*(\d+)', pathlib.Path(f).read_text()).group(1))); sn, ss = p('build/ci_gcc/bench_std.txt'); pn, ps = p('build/ci_gcc_pgo/bench_pgo.txt'); assert sn == pn, f'Node mismatch: {sn} != {pn}'; print(f'GCC PGO parity OK: {pn} nodes | NPS {ss} -> {ps} ({(ps/ss-1)*100:+.1f}%)')"
 
-      - name: Build Universal Multi-ISA Linux bundle (6 tiers + CPUID + C4)
+      - name: Build 6-tier NNUE standalone binary (Clang + 0 static ctors + config check)
         run: |
-          bash tools/build/build_universal.sh \
-            --output build/ci_universal \
-            --cc clang \
-            --tiers x86-64,sse41-popcnt,avx2,bmi2,avxvnni,avx512vnni \
-            --speedpack-v3b \
-            --persistent-smp-pool
-          python -B -c "import json, pathlib; m = json.loads(pathlib.Path('build/ci_universal/universal_manifest.json').read_text()); assert len(m['native_library_variants']) == 6; assert len(m['native_endgame_library_variants']) == 6; print('Linux universal manifest OK:', list(m['native_library_variants']))"
-
-      - name: Verify generated NNUE SHA-256 header
-        run: make check-nnue PYTHON=python
-
-      - name: Build 6-tier standalone UCI binary (HCE + NNUE link check, 0 static ctors)
-        run: |
-          make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/ci_standalone
-          for obj in build/ci_standalone/freed_objs/tier_*.o; do
+          make standalone CC=clang STANDALONE_NNUE=1 BUILD_DIR=build/ci_clang
+          for obj in build/ci_clang/freed_objs/tier_*.o; do
             ! readelf -S "$obj" | grep -q '\.init_array' || { echo "Static ctor found in $obj"; exit 1; }
           done
-          ./build/ci_standalone/freed --version
-          ./build/ci_standalone/freed --isa x86-64 --version
-          ./build/ci_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
-          ./build/ci_standalone/freed bench
-          make standalone CC=clang STANDALONE_NNUE=1 BUILD_DIR=build/ci_standalone_nnue
-          for obj in build/ci_standalone_nnue/freed_objs/tier_*.o; do
-            ! readelf -S "$obj" | grep -q '\.init_array' || { echo "Static ctor found in $obj"; exit 1; }
-          done
-          ./build/ci_standalone_nnue/freed --version
+          ./build/ci_clang/freed --version | tee build/ci_clang/ver.txt
+          grep -q "cfg=v3.0.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune" build/ci_clang/ver.txt
+          grep -q "model_pin=0D8F04A83934935F" build/ci_clang/ver.txt
+          ./build/ci_clang/freed perft 10 | grep -Fx "depth 10: 861842812"
 
-      - name: ASan + UBSan native smoke (Perft + SpeedPackV3B + PersistentSmpPool + NNUE scalar + standalone)
-        run: make sanitize CC=clang
+      - name: Build 6-tier NNUE standalone binary (GCC C17 portability check)
+        run: |
+          make standalone CC=gcc STANDALONE_NNUE=1 BUILD_DIR=build/ci_gcc
+          ./build/ci_gcc/freed --version | grep -q "cfg=v3.0.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
+          ./build/ci_gcc/freed perft 8 | grep -Fx "depth 8: 14533014"
 
-      - name: Run Python & native unit test suite
-        env:
-          FREED_STANDALONE_BIN: build/ci_standalone/freed
-        run: make test PYTHON=python
+      - name: Verify LMR 75/223, 256 golden positions & 1M ref-vs-fast movegen
+        run: make test-movegen CC=clang BUILD_DIR=build/ci_movegen
+
+      - name: Verify 0-drift MKNNUE9 SIMD parity across all 6 x86-64 tiers (compile all, run host-supported)
+        run: make nnue-parity CC=clang BUILD_DIR=build/ci_parity
+
+      - name: ASan + UBSan on full MKNNUE9 search, PARITY_GUARD, 4T SMP, and standalone UCI
+        run: make sanitize CC=clang BUILD_DIR=build/ci_san
+
+      - name: ThreadSanitizer (4T Lazy SMP V3 + MKNNUE9)
+        run: make tsan CC=clang BUILD_DIR=build/ci_tsan
+
+      - name: Standalone static PGO + UCI/CLI smoke suite (synthetic pinned MKNNUE9 + HCE)
+        run: |
+          make profile-build CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h PGO_MODEL=build/ci_san/san/synth.mknnue PGO_DEPTH=8 EXTRA_LDFLAGS="-static" BUILD_DIR=build/ci_synth
+          ! readelf -d build/ci_synth/freed | grep -q 'NEEDED' || { echo "Expected static Linux binary"; exit 1; }
+          FREED_STANDALONE_BIN=build/ci_synth/freed FREED_TEST_MODEL=build/ci_san/san/synth.mknnue make test PYTHON=python3
+          make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/ci_hce
+          FREED_STANDALONE_BIN=build/ci_hce/freed make test PYTHON=python3
 
   windows-x64:
-    name: Windows x64 (Clang Orchestrator + Tests)
+    name: Windows x64 (Clang build.ps1 + Movegen + PARITY_GUARD + Smoke)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Verify LLVM Clang toolchain
+      - name: Verify LLVM Clang toolchain and PowerShell AST
         shell: pwsh
         run: |
           clang --version
           lld-link --version
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path build.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { throw "Parse errors in build.ps1: $($errors -join '; ')" }
+          Write-Host "AST OK: build.ps1"
 
-      - name: PowerShell AST check on build scripts
+      - name: Build 6-tier NNUE standalone freed.exe via build.ps1 (-Lto) & verify Perft(10)
         shell: pwsh
         run: |
-          foreach ($script in @('tools/build/build_orchestrator.ps1', 'tools/build/build_universal.ps1')) {
-            $tokens = $null
-            $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path, [ref]$tokens, [ref]$errors)
-            if ($errors.Count -gt 0) {
-              throw "Parse errors in ${script}: $($errors -join '; ')"
-            }
-            Write-Host "AST OK: $script"
+          & .\build.ps1 -OutputDir build\ci_win -Lto
+          $ver = & build\ci_win\freed.exe --version
+          if ($ver -notmatch 'cfg=v3\.0\.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune') {
+            throw "Unexpected config fingerprint: $ver"
           }
+          $perft = & build\ci_win\freed.exe perft 10
+          if (-not ($perft -contains 'depth 10: 861842812')) { throw "Perft(10) mismatch" }
+          Write-Host "Perft(10) PASS: 861842812"
 
-      - name: Build native HCE binary and verify Perft(1..10) + differential movegen
+      - name: Verify LMR 75/223, 256 golden positions & 1M ref-vs-fast movegen
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path build | Out-Null
-          clang -O3 -std=c17 -Wall -Wextra -Werror -Wno-unused-function native/makhos_native.c -o build/makhos_native.exe
-          if ($LASTEXITCODE -ne 0) { throw "HCE build failed" }
-          $perft = & build/makhos_native.exe perft 10
-          $perft | ForEach-Object { Write-Host $_ }
-          if (-not ($perft -contains 'depth 10: 861842812')) {
-            throw "Perft(10) mismatch"
-          }
-          python -B -m makhos verify-native --executable build/makhos_native.exe
-          & build/makhos_native.exe bench
+          New-Item -ItemType Directory -Force -Path build\ci_win_tests | Out-Null
+          clang -O3 -march=x86-64-v3 -fno-math-errno -std=c17 -Wall -Wextra -Werror -Wno-unused-function -Inative -Itests tests/test_movegen_diff.c -o build/ci_win_tests/test_movegen_diff.exe
+          if ($LASTEXITCODE -ne 0) { throw "test_movegen_diff compile failed" }
+          & build/ci_win_tests/test_movegen_diff.exe 1000000
+          if ($LASTEXITCODE -ne 0) { throw "test_movegen_diff failed" }
 
-      - name: Verify build_orchestrator.ps1 (cpuid + x86-64 + bmi2 SP3B/Pool)
+      - name: Verify MKNNUE9 PARITY_GUARD 1T/4T search + standalone UCI smoke suite
         shell: pwsh
         run: |
-          & tools/build/build_orchestrator.ps1 -Variant cpuid -OutputDirectory build/ci_win/cpuid
-          foreach ($tier in @('x86-64', 'bmi2')) {
-            & tools/build/build_orchestrator.ps1 -Variant nnue_search_candidate `
-              -OutputDirectory "build/ci_win/search/$tier" -IsaTier $tier `
-              -StrictSearchKey -TablebaseDrawCutoff -TablebaseWdl -TablebaseClockless `
-              -NullEvalGuard -LogLmr -HistoryMalus -Singular -NullVerify `
-              -TtClocklessKey -TtCluster16 -NnueFastAvx2 -NnueU2 -NnueU3 `
-              -NnueBuckets 2 -FeatureWidth 256 -LazySmp -Tunable -SmartTime -SmartTimeV2 `
-              -SmpFrontierVote -SmpNmpTaintVerify -SpeedPackV2 -SpeedPackV3 `
-              -SpeedPackV3B -PersistentSmpPool -SkipV1Prereqs
-          }
-
-      - name: Run Python & native unit test suite
-        shell: pwsh
-        run: |
-          $root = (Get-Location).Path
-          $dir = "$root\build\ci_win_standalone"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $common = @(
-            "-O3","-std=c17","-Wall","-Wextra","-Werror","-Wno-unused-function","-Inative",
-            "-DMAKHOS_STRICT_SEARCH_POSITION_KEY=1","-DMAKHOS_SEARCH_TB_DRAW=1","-DMAKHOS_SEARCH_TB_WDL=1",
-            "-DMAKHOS_SEARCH_TB_CLOCKLESS=1","-DMAKHOS_NULL_EVAL_GUARD=1","-DMAKHOS_LMR_LOG=1",
-            "-DMAKHOS_HISTORY_GRAVITY=1","-DMAKHOS_HISTORY_MALUS=1","-DMAKHOS_SINGULAR=1","-DMAKHOS_NULL_VERIFY=1",
-            "-DMAKHOS_TT_CLOCKLESS_KEY=1","-DMAKHOS_TT_CLUSTER16=1","-DMAKHOS_NNUE_SEARCH_CANDIDATE=1",
-            "-DMAKHOS_NNUE_FAST_AVX2=1","-DMAKHOS_NNUE_U2=1","-DMAKHOS_NNUE_U3=1",
-            "-DMAKHOS_NNUE_BUCKETS=2","-DMAKHOS_NNUE_FEATURE_WIDTH=256","-DMAKHOS_NNUE_HIDDEN_WIDTH=32",
-            "-DMAKHOS_NATIVE_LAZY_SMP=1","-DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1",
-            "-DMAKHOS_SHARED_TT=1","-DMAKHOS_LOCKLESS_TT=1","-DMAKHOS_TUNABLE=1",
-            "-DMAKHOS_SMART_TIME=1","-DMAKHOS_SMART_TIME_V2=1",
-            "-DMAKHOS_SMP_FRONTIER_VOTE=1","-DMAKHOS_NMP_TAINT_VERIFY=1","-DMAKHOS_NMP_TAINT_SMP_ONLY=1",
-            "-DMAKHOS_QSEARCH_CAPTURE_ONLY=1","-DMAKHOS_FAST_QUIET_MOBILITY=1",
-            "-DMAKHOS_QSEARCH_FAST_MAN_CAPTURE_GEOMETRY=1","-DMAKHOS_QSEARCH_FAST_KING_CAPTURE_GEOMETRY=1",
-            "-DMAKHOS_QSEARCH_FAST_CAPTURE_EXISTS=1","-DMAKHOS_QSEARCH_FAST_CAPTURE_EXISTS_MAN_GEOMETRY=1",
-            "-DMAKHOS_FAST_SEARCH_MOVEGEN=1","-DMAKHOS_TT_PREFETCH=1","-DMAKHOS_NNUE_SPARSE_L1=1",
-            "-DMAKHOS_SPEEDPACK_V3=1","-DMAKHOS_SPEEDPACK_V3B=1","-DMAKHOS_PERSISTENT_SMP_POOL=1"
-          )
-          $tiers = @(
-            @{ name="x86-64"; sym="freed_tier_ops_x86_64"; id=0; flags=@("-march=x86-64","-DMAKHOS_NNUE_ALLOW_NON_AVX2=1","-DMAKHOS_USE_PEXT=0") },
-            @{ name="sse41-popcnt"; sym="freed_tier_ops_sse41_popcnt"; id=1; flags=@("-march=x86-64","-msse4.1","-mpopcnt","-DMAKHOS_NNUE_ALLOW_NON_AVX2=1","-DMAKHOS_USE_PEXT=0") },
-            @{ name="avx2"; sym="freed_tier_ops_avx2"; id=2; flags=@("-march=x86-64","-mavx2","-mfma","-mpopcnt","-mbmi","-DMAKHOS_USE_PEXT=0") },
-            @{ name="bmi2"; sym="freed_tier_ops_bmi2"; id=3; flags=@("-march=x86-64","-mavx2","-mfma","-mpopcnt","-mbmi","-mbmi2","-DMAKHOS_USE_PEXT=1") },
-            @{ name="avxvnni"; sym="freed_tier_ops_avxvnni"; id=4; flags=@("-march=x86-64","-mavx2","-mfma","-mpopcnt","-mbmi","-mbmi2","-mavxvnni","-DMAKHOS_USE_PEXT=1") },
-            @{ name="avx512vnni"; sym="freed_tier_ops_avx512vnni"; id=5; flags=@("-march=x86-64","-mavx512f","-mavx512bw","-mavx512dq","-mavx512vl","-mavx512vnni","-mpopcnt","-mbmi","-mbmi2","-DMAKHOS_USE_PEXT=1") }
-          )
-          $objs = @()
-          foreach ($t in $tiers) {
-            $obj = "$dir\tier_$($t.name).o"
-            clang @common @($t.flags) "-DMAKHOS_ISA_TIER=$($t.id)" "-DFREED_TIER_ID=$($t.id)" "-DFREED_TIER_NAME=$($t.name)" "-DFREED_TIER_ENTRY=$($t.sym)" -c native/freed_tier_tu.c -o $obj
-            if ($LASTEXITCODE -ne 0) { throw "tier $($t.name) failed" }
-            $objs += $obj
-          }
-          $base = @("-O3","-march=x86-64","-std=c17","-Wall","-Wextra","-Werror","-Wno-unused-function","-Inative",
-            "-DFREED_HAS_TIER_X86_64=1","-DFREED_HAS_TIER_SSE41_POPCNT=1","-DFREED_HAS_TIER_AVX2=1",
-            "-DFREED_HAS_TIER_BMI2=1","-DFREED_HAS_TIER_AVXVNNI=1","-DFREED_HAS_TIER_AVX512VNNI=1")
-          foreach ($src in "freed_inflate","freed_book","freed_uci","freed_main") {
-            $obj = "$dir\$src.o"
-            clang @base -c "native/$src.c" -o $obj
-            if ($LASTEXITCODE -ne 0) { throw "$src failed" }
-            $objs += $obj
-          }
-          clang @objs -o "$dir\freed.exe"
-          if ($LASTEXITCODE -ne 0) { throw "link freed.exe failed" }
-          & "$dir\freed.exe" --version
-          if ($LASTEXITCODE -ne 0) { throw "freed.exe --version failed" }
-          python -B -m unittest discover -s tests -p "test_*.py" -v
+          clang -O2 -std=c17 -Wall -Wextra -Werror -Wno-unused-function -Inative tests/gen_synth_v9.c -o build/ci_win_tests/gen_synth_v9.exe
+          if ($LASTEXITCODE -ne 0) { throw "gen_synth_v9 compile failed" }
+          & build/ci_win_tests/gen_synth_v9.exe build/ci_win_tests/synth.mknnue build/ci_win_tests/synth_pin.h
+          if ($LASTEXITCODE -ne 0) { throw "gen_synth_v9 failed" }
+          clang -O2 -march=x86-64 -fno-math-errno -std=c17 -Wall -Wextra -Werror -Wno-unused-function -Inative -include build/ci_win_tests/synth_pin.h -DMAKHOS_ISA_TIER=0 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DMAKHOS_NNUE_PARITY_GUARD=1 tests/test_v3_search_nnue.c -o build/ci_win_tests/test_v3_search_nnue.exe
+          if ($LASTEXITCODE -ne 0) { throw "test_v3_search_nnue compile failed" }
+          & build/ci_win_tests/test_v3_search_nnue.exe build/ci_win_tests/synth.mknnue build/ci_win_tests 8
+          if ($LASTEXITCODE -ne 0) { throw "test_v3_search_nnue failed" }
+          & .\build.ps1 -OutputDir build\ci_win_synth -Lto -Pgo -PgoModel (Resolve-Path build\ci_win_tests\synth.mknnue).Path -PgoDepth 8 -ModelPin (Resolve-Path build\ci_win_tests\synth_pin.h).Path
+          $env:FREED_STANDALONE_BIN = (Resolve-Path build\ci_win_synth\freed.exe).Path
+          $env:FREED_TEST_MODEL = (Resolve-Path build\ci_win_tests\synth.mknnue).Path
+          python -B -m unittest tests/test_freed_standalone.py -v
+          if ($LASTEXITCODE -ne 0) { throw "test_freed_standalone.py failed" }
 
   macos-arm64:
-    name: macOS ARM64 (Apple Silicon NEON + DotProd + Tests)
+    name: macOS ARM64 (Apple Silicon NEON + DotProd + Sanitizer + Smoke)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
       - name: Verify Apple Clang & host architecture
         run: |
           uname -a
           clang --version
-          make --version | head -n 2
 
-      - name: Build native binary (ARCH=apple-silicon) and verify Perft(1..10) + differential movegen
+      - name: Build 2-tier ARM64 NNUE standalone binary & verify Perft(10)
         run: |
-          make build perft verify ARCH=apple-silicon CC=clang PYTHON=python
-          ./build/makhos_native bench
+          make standalone CC=clang STANDALONE_NNUE=1 BUILD_DIR=build/ci_arm64
+          ./build/ci_arm64/freed --version | grep -q "cfg=v3.0.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
+          ./build/ci_arm64/freed --isa arm64-neon --version
+          ./build/ci_arm64/freed --isa arm64-dotprod --version
+          ./build/ci_arm64/freed perft 10 | grep -Fx "depth 10: 861842812"
 
-      - name: Verify bit-exact NNUE scalar-vs-NEON parity (ARMv8 NEON + ARMv8.2 DotProd, FT=256/384/512)
+      - name: Verify LMR 75/223, 256 golden positions & 1M ref-vs-fast movegen
+        run: make test-movegen CC=clang BUILD_DIR=build/ci_movegen
+
+      - name: Verify 0-drift MKNNUE9 scalar-vs-NEON & DotProd parity
+        run: make nnue-parity CC=clang BUILD_DIR=build/ci_parity
+
+      - name: ASan + UBSan on MKNNUE9 search, 4 MiB worker stack, PARITY_GUARD & 4T SMP
+        run: make sanitize CC=clang BUILD_DIR=build/ci_san
+
+      - name: Verify RULESET.json contract & Standalone PGO + UCI/CLI smoke suite (synthetic pinned MKNNUE9)
         run: |
-          make nnue-parity CC=clang BUILD_DIR=build/ci_parity
-          clang -O3 -march=armv8.2-a+dotprod -std=c17 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -Wno-unused-function -Inative -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_NNUE_FEATURE_WIDTH=384 -DMAKHOS_NNUE_HIDDEN_WIDTH=64 tests/test_nnue_simd_parity.c -o build/ci_parity/test_nnue_parity_384x64 -lm
-          ./build/ci_parity/test_nnue_parity_384x64
-
-      - name: Build 2-tier ARM64 standalone UCI binary (arm64-neon + arm64-dotprod, HCE + NNUE)
-        run: |
-          make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/ci_standalone
-          ./build/ci_standalone/freed --version
-          ./build/ci_standalone/freed --isa arm64-neon --version
-          ./build/ci_standalone/freed --isa arm64-dotprod --version
-          ./build/ci_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
-          ./build/ci_standalone/freed bench
-          make standalone CC=clang STANDALONE_NNUE=1 BUILD_DIR=build/ci_standalone_nnue
-          ./build/ci_standalone_nnue/freed --version
-          ./build/ci_standalone_nnue/freed --isa arm64-neon --version
-          ./build/ci_standalone_nnue/freed --isa arm64-dotprod --version
-
-      - name: ASan + UBSan native smoke on Apple Silicon
-        run: make sanitize CC=clang
-
-      - name: Run Python & native unit test suite
-        env:
-          FREED_STANDALONE_BIN: build/ci_standalone/freed
-        run: make test PYTHON=python
-
-  packaging-check:
-    name: Packaging Metadata (pyproject.toml)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Validate pyproject.toml and editable install
-        run: |
-          python -B -m pip install --upgrade pip setuptools wheel
-          python -B -c "import tomllib, pathlib; data = tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8')); assert data['project']['name'] == 'freed'; assert 'dev' in data['project']['optional-dependencies']; assert 'test' in data['project']['optional-dependencies']; print('pyproject.toml valid:', data['project']['version'])"
-          python -B -m pip install --no-build-isolation --no-deps .
-          freed --help > /dev/null
+          make check-ruleset
+          make profile-build CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h PGO_MODEL=build/ci_san/san/synth.mknnue PGO_DEPTH=8 BUILD_DIR=build/ci_synth
+          FREED_STANDALONE_BIN=build/ci_synth/freed FREED_TEST_MODEL=build/ci_san/san/synth.mknnue make test PYTHON=python3

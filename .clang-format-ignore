@@ -1,11 +1,7 @@
-# Auto-generated headers (verified byte-for-byte by tools/nnue2/gen_nnue_sha_header.py --check)
+# Hash-bound contract headers and unity driver
+native/freed_v3_model_pin.h
 native/makhos_nnue_known_hashes.h
-
-# Hash-bound generator sources (TABLEBASE_PROVENANCE.json & tools/tb_clockless/manifest.py)
 native/makhos_native.c
-native/makhos_tb4.c
-native/makhos_tb5.c
-native/makhos_tb6.c
-native/makhos_tb_clockless.c
 native/makhos_types.h
 native/makhos_format.h
+tests/movegen_golden.h

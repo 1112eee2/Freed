@@ -119,8 +119,7 @@ static inline int32_t move_order_weight_no_tt_ptr(const NativeSearchContext *con
             }
         }
     }
-    int32_t score = context->history[position->turn][move->path[0]][move->path[move->path_len - 1]];
-    return score;
+    return context->history[position->turn][move->path[0]][move->path[move->path_len - 1]];
 }
 
 static inline uint64_t *v3b_order_keys_buf(NativeSearchContext *context, uint32_t move_count,
@@ -835,6 +834,9 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
 
 #if MAKHOS_REVERSE_FUTILITY
     if (ply > 0 && beta - alpha == 1 && depth <= MAKHOS_RFP_MAX_DEPTH && !has_cap &&
+#if MAKHOS_NULL_VERIFY_V2
+        allow_null &&
+#endif
         beta > -MAKHOS_SEARCH_MATE + MAKHOS_SEARCH_MAX_PLY &&
         beta < MAKHOS_SEARCH_MATE - MAKHOS_SEARCH_MAX_PLY && repetition_count <= 1 &&
         native_count_bits(position->red | position->black) >= MAKHOS_RFP_MIN_PIECES &&
@@ -982,8 +984,21 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             }
 #if MAKHOS_NULL_VERIFY
             if (null_score >= beta && depth >= MAKHOS_NULL_VERIFY_MIN_DEPTH) {
-                bool saved_any_rep = any_rep_dep;
                 int vdepth = depth - 1 - reduction;
+#if MAKHOS_NULL_VERIFY_V2
+                if (vdepth >= 1) {
+                    bool saved_any_rep = any_rep_dep;
+                    int verified = native_negamax_ptr(context, position, vdepth, beta - 1, beta,
+                                                      ply, false, key, tt_index, true);
+                    any_rep_dep = saved_any_rep || (context->repetition_dependent[ply] != 0);
+                    context->repetition_dependent[ply] = any_rep_dep ? 1 : 0;
+                    if (context->stopped) {
+                        return 0;
+                    }
+                    if (verified < beta) null_score = verified;
+                }
+#else
+                bool saved_any_rep = any_rep_dep;
                 int verified = native_negamax_ptr(context, position, vdepth, beta - 1, beta, ply,
                                                   false, key, tt_index, true);
                 any_rep_dep = saved_any_rep || (context->repetition_dependent[ply] != 0);
@@ -992,6 +1007,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
                     return 0;
                 }
                 if (verified < beta) null_score = verified;
+#endif
             }
 #endif
             if (null_score >= beta) {
@@ -1329,11 +1345,11 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         Move *move = &moves[mi];
         int score;
         if (index == 0U) {
+            int ext = 0;
 #if MAKHOS_SINGULAR
-            int first_depth = depth - 1 + singular_extension;
-#else
-            int first_depth = depth - 1;
+            ext = singular_extension;
 #endif
+            int first_depth = depth - 1 + ext;
             uint64_t child_key;
             size_t child_tt_index;
             bool child_has_key;

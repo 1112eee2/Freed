@@ -26,8 +26,8 @@
 #endif
 #if MAKHOS_TUNABLE
 static int tune_lmr_base = 75; /* LMR: floor(base/100 + ln d ln m / (div/100)) */
-static int tune_lmr_div = 225;
-static int tune_null_deep_reduction = 3;
+static int tune_lmr_div = 223;
+static int tune_null_deep_reduction = 5;
 static int tune_null_deep_depth = 6;
 static int tune_history_bonus = 32; /* quiet history bonus per depth squared */
 static int tune_rfp_margin = 130;
@@ -202,7 +202,7 @@ static void makhos_aligned_free64(void *ptr) {
 #define MAKHOS_NULL_EVAL_GUARD 0
 #endif
 #ifndef MAKHOS_NULL_DEEP_REDUCTION
-#define MAKHOS_NULL_DEEP_REDUCTION 3
+#define MAKHOS_NULL_DEEP_REDUCTION 5
 #endif
 #ifndef MAKHOS_SHARED_TT
 #define MAKHOS_SHARED_TT 0
@@ -286,6 +286,12 @@ static void makhos_aligned_free64(void *ptr) {
 #ifndef MAKHOS_RAZOR_MARGIN
 #define MAKHOS_RAZOR_MARGIN 220
 #endif
+#ifndef MAKHOS_NULL_VERIFY_V2
+#define MAKHOS_NULL_VERIFY_V2 0
+#endif
+#ifndef MAKHOS_LAZY_SMP_V3
+#define MAKHOS_LAZY_SMP_V3 0
+#endif
 #ifndef MAKHOS_ITERATIVE_SESSION
 #define MAKHOS_ITERATIVE_SESSION 0
 #endif
@@ -322,7 +328,7 @@ typedef int32_t (*NativeSearchTBProbe)(const MakhosTBSet *set,
 #if MAKHOS_LMR_LOG
 /*
  * Late-move reduction by depth and move number:
- * floor(0.75 + ln(depth) * ln(move number) / 2.25).  The integers are
+ * floor(0.75 + ln(depth) * ln(move number) / 2.23).  The integers are
  * precomputed so every platform reduces identically.
  */
 static const uint8_t lmr_log_table[64][32] = {
@@ -337,35 +343,33 @@ static const uint8_t lmr_log_table[64][32] = {
     {0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2,
      2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2},
     {0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-     2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3},
+     2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3},
     {0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
      2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
     {0, 0, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3,
      3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
     {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3,
      3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3},
-    {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3,
-     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
     {0, 0, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3,
+     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+    {0, 0, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3,
      3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4},
     {0, 0, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3,
-     3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+     3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
     {0, 0, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3,
      3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
     {0, 0, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3,
-     3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
+     3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
     {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3,
      4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
     {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4,
      4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
     {0, 0, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4,
-     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4,
-     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5},
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5},
     {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4,
-     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
-     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5},
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5},
+    {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4,
+     4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5},
     {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
      4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5},
     {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4,
@@ -374,7 +378,7 @@ static const uint8_t lmr_log_table[64][32] = {
      4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5},
     {0, 0, 1, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4,
      4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4,
      4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
     {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
      4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
@@ -382,7 +386,7 @@ static const uint8_t lmr_log_table[64][32] = {
      4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
     {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
      4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
-    {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
+    {0, 0, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4,
      4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
     {0, 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4,
      4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5},
@@ -399,28 +403,26 @@ static const uint8_t lmr_log_table[64][32] = {
     {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
      5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6},
     {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
-     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6},
+     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 5,
      5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
      5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
-     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
      5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
      5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5,
      5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
-     5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
      5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
      5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
-     5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
+     5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5,
      5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
      5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
@@ -434,7 +436,7 @@ static const uint8_t lmr_log_table[64][32] = {
      5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
      5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
-    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
+    {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5,
      5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 1, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
      5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
@@ -447,13 +449,17 @@ static const uint8_t lmr_log_table[64][32] = {
     {0, 0, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5,
      5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
     {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
-     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6},
+     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
     {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
      5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
     {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
      5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7},
     {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5,
      5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7},
+    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5,
+     5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7},
+    {0, 0, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5,
+     5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7},
 };
 #if MAKHOS_TUNABLE
 static uint8_t lmr_tuned_table[64][32];
@@ -717,6 +723,11 @@ typedef struct {
     int last_root_score;
     uint8_t last_root_turn;
     bool has_last_root_score;
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+    MakhosPackedMove smp_pre_zero_move;
+    bool smp_pre_zero_valid;
+    bool smp_warmup_active;
+#endif
 #if MAKHOS_ITERATIVE_SESSION
     bool session_active;
     Position session_root;
@@ -841,6 +852,152 @@ static inline uint16_t u3_black_cat_ptr(const Position *position, int square) {
     uint16_t is_king = (position->kings & bit) != 0U ? 1U : 0U;
     return (uint16_t)(is_red | is_king);
 }
+
+#if defined(MAKHOS_SPEEDPACK_V4_NNUE) && MAKHOS_SPEEDPACK_V4_NNUE
+typedef struct {
+    uint16_t rem_r[MAKHOS_NNUE_MAX_ACTIVE];
+    uint16_t rem_b[MAKHOS_NNUE_MAX_ACTIVE];
+    uint16_t add_r[MAKHOS_NNUE_MAX_ACTIVE];
+    uint16_t add_b[MAKHOS_NNUE_MAX_ACTIVE];
+    uint32_t rc_base;
+    uint32_t rc;
+    uint32_t ac_base;
+    uint32_t ac;
+    uint32_t child_occ;
+} U3DualDelta;
+
+static MAKHOS_COLD MAKHOS_NOINLINE void
+u3_emit_both_v4(uint32_t both_m, uint32_t p_red, uint32_t p_kings, uint32_t c_red, uint32_t c_kings,
+                int shift, const uint8_t *etable, U3DualDelta *MAKHOS_RESTRICT d,
+                uint32_t *MAKHOS_RESTRICT rc_io, uint32_t *MAKHOS_RESTRICT ac_io) {
+    uint32_t rc = *rc_io;
+    uint32_t ac = *ac_io;
+    do {
+        const int pa = pop_lsb(&both_m);
+        const int pb = pa + shift;
+        const uint16_t oca = (uint16_t)((((p_red >> pa) & 1U) << 1U) | ((p_kings >> pa) & 1U));
+        const uint16_t ocb = (uint16_t)((((p_red >> pb) & 1U) << 1U) | ((p_kings >> pb) & 1U));
+        const uint16_t nca = (uint16_t)((((c_red >> pa) & 1U) << 1U) | ((c_kings >> pa) & 1U));
+        const uint16_t ncb = (uint16_t)((((c_red >> pb) & 1U) << 1U) | ((c_kings >> pb) & 1U));
+        if (oca != nca || ocb != ncb) {
+            const uint32_t e = (uint32_t)etable[pa];
+            const uint32_t b_base = MAKHOS_NNUE_PAIR_OFFSET + e * 16U;
+            const uint32_t r_base = MAKHOS_NNUE_PAIR_OFFSET + (48U - e) * 16U;
+            d->rem_b[rc] = (uint16_t)(b_base + oca * 4U + ocb);
+            d->rem_r[rc] = (uint16_t)(r_base + (ocb ^ 2U) * 4U + (oca ^ 2U));
+            ++rc;
+            d->add_b[ac] = (uint16_t)(b_base + nca * 4U + ncb);
+            d->add_r[ac] = (uint16_t)(r_base + (ncb ^ 2U) * 4U + (nca ^ 2U));
+            ++ac;
+        }
+    } while (both_m != 0U);
+    *rc_io = rc;
+    *ac_io = ac;
+}
+
+#if defined(__clang__) || defined(__GNUC__)
+static __attribute__((always_inline)) inline void
+#else
+static inline void
+#endif
+u3_emit_dir_v4(uint32_t parent_occ, uint32_t child_occ, uint32_t changed, uint32_t p_red,
+               uint32_t p_kings, uint32_t c_red, uint32_t c_kings, int shift, uint32_t mask,
+               const uint8_t *etable, U3DualDelta *MAKHOS_RESTRICT d,
+               uint32_t *MAKHOS_RESTRICT rc_io, uint32_t *MAKHOS_RESTRICT ac_io) {
+    const uint32_t pp = (parent_occ & (parent_occ >> shift)) & mask;
+    const uint32_t cp = (child_occ & (child_occ >> shift)) & mask;
+    uint32_t rc = *rc_io;
+    uint32_t ac = *ac_io;
+    uint32_t rem_m = pp & ~cp;
+    while (rem_m != 0U) {
+        const int pa = pop_lsb(&rem_m);
+        const int pb = pa + shift;
+        const uint32_t e = (uint32_t)etable[pa];
+        const uint16_t oca = (uint16_t)((((p_red >> pa) & 1U) << 1U) | ((p_kings >> pa) & 1U));
+        const uint16_t ocb = (uint16_t)((((p_red >> pb) & 1U) << 1U) | ((p_kings >> pb) & 1U));
+        d->rem_b[rc] = (uint16_t)(MAKHOS_NNUE_PAIR_OFFSET + e * 16U + oca * 4U + ocb);
+        d->rem_r[rc] =
+            (uint16_t)(MAKHOS_NNUE_PAIR_OFFSET + (48U - e) * 16U + (ocb ^ 2U) * 4U + (oca ^ 2U));
+        ++rc;
+    }
+    uint32_t add_m = cp & ~pp;
+    while (add_m != 0U) {
+        const int pa = pop_lsb(&add_m);
+        const int pb = pa + shift;
+        const uint32_t e = (uint32_t)etable[pa];
+        const uint16_t nca = (uint16_t)((((c_red >> pa) & 1U) << 1U) | ((c_kings >> pa) & 1U));
+        const uint16_t ncb = (uint16_t)((((c_red >> pb) & 1U) << 1U) | ((c_kings >> pb) & 1U));
+        d->add_b[ac] = (uint16_t)(MAKHOS_NNUE_PAIR_OFFSET + e * 16U + nca * 4U + ncb);
+        d->add_r[ac] =
+            (uint16_t)(MAKHOS_NNUE_PAIR_OFFSET + (48U - e) * 16U + (ncb ^ 2U) * 4U + (nca ^ 2U));
+        ++ac;
+    }
+    const uint32_t both_m = (pp & cp) & (changed | (changed >> shift));
+    if (MAKHOS_UNLIKELY(both_m != 0U)) {
+        u3_emit_both_v4(both_m, p_red, p_kings, c_red, c_kings, shift, etable, d, &rc, &ac);
+    }
+    *rc_io = rc;
+    *ac_io = ac;
+}
+
+static void u3_compute_dual_delta_v4(const Position *MAKHOS_RESTRICT parent,
+                                     const Position *MAKHOS_RESTRICT child,
+                                     U3DualDelta *MAKHOS_RESTRICT d, bool pin_clock_zero) {
+    const uint32_t p_red = parent->red;
+    const uint32_t p_kings = parent->kings;
+    const uint32_t c_red = child->red;
+    const uint32_t c_kings = child->kings;
+    const uint32_t parent_occ = p_red | parent->black;
+    const uint32_t child_occ = c_red | child->black;
+    d->child_occ = child_occ;
+    const uint32_t changed = (p_red ^ c_red) | (parent->black ^ child->black) | (p_kings ^ c_kings);
+    uint32_t rc = 0U;
+    uint32_t ac = 0U;
+    uint32_t ch = changed;
+    while (ch != 0U) {
+        const int sq = pop_lsb(&ch);
+        const uint32_t bit = UINT32_C(1) << sq;
+        if ((parent_occ & bit) != 0U) {
+            const uint16_t bc = (uint16_t)((((p_red >> sq) & 1U) << 1U) | ((p_kings >> sq) & 1U));
+            d->rem_b[rc] = (uint16_t)(bc * 32U + (uint16_t)sq);
+            d->rem_r[rc] = (uint16_t)((bc ^ 2U) * 32U + (uint16_t)(31 - sq));
+            ++rc;
+        }
+        if ((child_occ & bit) != 0U) {
+            const uint16_t bc = (uint16_t)((((c_red >> sq) & 1U) << 1U) | ((c_kings >> sq) & 1U));
+            d->add_b[ac] = (uint16_t)(bc * 32U + (uint16_t)sq);
+            d->add_r[ac] = (uint16_t)((bc ^ 2U) * 32U + (uint16_t)(31 - sq));
+            ++ac;
+        }
+    }
+    if (!pin_clock_zero) {
+        const uint16_t parent_bucket = U3_CLK_BUCKET[parent->reversible_plies];
+        const uint16_t child_bucket = U3_CLK_BUCKET[child->reversible_plies];
+        if (parent_bucket != child_bucket) {
+            const uint16_t rclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + parent_bucket);
+            const uint16_t aclk = (uint16_t)(MAKHOS_NNUE_CLOCK_OFFSET + child_bucket);
+            d->rem_b[rc] = rclk;
+            d->rem_r[rc] = rclk;
+            ++rc;
+            d->add_b[ac] = aclk;
+            d->add_r[ac] = aclk;
+            ++ac;
+        }
+    }
+    d->rc_base = rc;
+    d->ac_base = ac;
+    if (changed != 0U) {
+        u3_emit_dir_v4(parent_occ, child_occ, changed, p_red, p_kings, c_red, c_kings, 4,
+                       UINT32_C(0x0FFFFFFF), U3_EDGE_IDX_4, d, &rc, &ac);
+        u3_emit_dir_v4(parent_occ, child_occ, changed, p_red, p_kings, c_red, c_kings, 5,
+                       UINT32_C(0x07070707), U3_EDGE_IDX_5, d, &rc, &ac);
+        u3_emit_dir_v4(parent_occ, child_occ, changed, p_red, p_kings, c_red, c_kings, 3,
+                       UINT32_C(0x00E0E0E0), U3_EDGE_IDX_3, d, &rc, &ac);
+    }
+    d->rc = rc;
+    d->ac = ac;
+}
+#endif
 
 static inline void
 u3_emit_edge_delta(const Position *MAKHOS_RESTRICT parent, const Position *MAKHOS_RESTRICT child,
@@ -1234,6 +1391,21 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
         context->stopped = true;
         return false;
     }
+#if defined(MAKHOS_SPEEDPACK_V4_NNUE) && MAKHOS_SPEEDPACK_V4_NNUE
+    U3DualDelta delta;
+    u3_compute_dual_delta_v4(&context->line[child_ply - 1], &child, &delta, pin_clock_zero);
+    if (delta.rc == 0U && delta.ac == 0U) {
+        context->nnue_slot[child_ply] = parent_slot;
+        context->nnue_valid[child_ply] = 1U;
+        ++context->nnue_updates;
+        return true;
+    }
+    update_accumulator_dual_fast_v4(native_nnue_model, parent_sums_r, child_sums_r, parent_sums_b,
+                                    child_sums_b, delta.rem_r, delta.rem_b, delta.rc_base, delta.rc,
+                                    delta.add_r, delta.add_b, delta.ac_base, delta.ac,
+                                    parent_psqt_r, child_psqt_r, parent_psqt_b, child_psqt_b);
+    uint32_t child_occ = delta.child_occ;
+#else
     uint16_t rem_r[MAKHOS_NNUE_MAX_ACTIVE];
     uint16_t add_r[MAKHOS_NNUE_MAX_ACTIVE];
     uint16_t rem_b[MAKHOS_NNUE_MAX_ACTIVE];
@@ -1273,6 +1445,7 @@ static bool native_nnue_materialize_child(NativeSearchContext *context, Position
         child_psqt_b[b] = psqt1;
     }
 #endif
+#endif /* MAKHOS_SPEEDPACK_V4_NNUE */
     uint8_t child_pc = (uint8_t)count_bits(child_occ);
     context->nnue_pc[child_ply][0] = child_pc;
     context->nnue_pc[child_ply][1] = child_pc;
@@ -1581,6 +1754,31 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
             context->stopped = true;
             return 0;
         }
+#if defined(MAKHOS_SPEEDPACK_V4_NNUE) && MAKHOS_SPEEDPACK_V4_NNUE
+        U3DualDelta delta;
+        u3_compute_dual_delta_v4(parent, position, &delta, pin_clock_zero);
+        const uint8_t pslot = context->nnue_slot[ply - 1];
+        const size_t bucket =
+            v4_piece_king_bucket((uint8_t)count_bits(delta.child_occ), position->kings != 0U);
+        if (delta.rc == 0U && delta.ac == 0U) {
+            output_sum = evaluate_accumulator_sums_sparse_avx2(
+                native_nnue_model, context->nnue_sums[pslot][first],
+                context->nnue_sums[pslot][second], bucket, context->nnue_psqt[pslot][first][bucket],
+                context->nnue_psqt[pslot][second][bucket]);
+        } else {
+            const uint16_t *rem_first = first == 0 ? delta.rem_r : delta.rem_b;
+            const uint16_t *add_first = first == 0 ? delta.add_r : delta.add_b;
+            const uint16_t *rem_second = first == 0 ? delta.rem_b : delta.rem_r;
+            const uint16_t *add_second = first == 0 ? delta.add_b : delta.add_r;
+            output_sum = evaluate_leaf_delta_fast_v4(
+                native_nnue_model, context->nnue_sums[pslot][first],
+                context->nnue_sums[pslot][second], rem_first, delta.rc_base, delta.rc, add_first,
+                delta.ac_base, delta.ac, rem_second, delta.rc_base, delta.rc, add_second,
+                delta.ac_base, delta.ac, bucket, context->nnue_psqt[pslot][first][bucket],
+                context->nnue_psqt[pslot][second][bucket]);
+            ++context->nnue_updates;
+        }
+#else
         uint16_t rem_r[MAKHOS_NNUE_MAX_ACTIVE];
         uint16_t add_r[MAKHOS_NNUE_MAX_ACTIVE];
         uint16_t rem_b[MAKHOS_NNUE_MAX_ACTIVE];
@@ -1614,6 +1812,7 @@ static int native_nnue_evaluate_leaf_ptr(NativeSearchContext *context, const Pos
                 context->nnue_psqt[pslot][second][bucket]);
             ++context->nnue_updates;
         }
+#endif
     }
 #if MAKHOS_NNUE_PARITY_GUARD
     uint16_t red[MAKHOS_NNUE_MAX_ACTIVE];
@@ -1694,6 +1893,9 @@ typedef struct {
     uint32_t pool_created_helpers;
     bool pool_shutdown;
     Position pool_root;
+#if MAKHOS_LAZY_SMP_V3
+    int pool_start_depth;
+#endif
     int pool_max_depth;
     int pool_no_progress_plies;
     int pool_repetition_limit;

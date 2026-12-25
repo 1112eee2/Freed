@@ -4,7 +4,8 @@
  * Compiles makhos_nnue_avx2_update.c directly with the target ISA backend and
  * verifies 0-drift exact integer parity between the scalar reference path and
  * all SIMD fast paths (dense eval, sparse L1/L2 eval, dual accumulator/PSQT
- * update, and fused leaf-delta eval) across 200 deterministic test cases.
+ * update, and fused leaf-delta eval) across 200 deterministic test cases for
+ * U3B2 (V2), MKNNUE4 (V4), MKNNUE5 (V5), and MKNNUE9 (V9 + SpeedPackV4-NNUE).
  */
 #define MAKHOS_API static
 #define MAKHOS_NNUE_SEARCH_CANDIDATE 1
@@ -12,13 +13,16 @@
 #define MAKHOS_NNUE_SPARSE_L1 1
 #define MAKHOS_NNUE_U2 1
 #define MAKHOS_NNUE_U3 1
+#ifndef MAKHOS_NNUE_V9
+#define MAKHOS_NNUE_V9 0
+#endif
 #ifndef MAKHOS_NNUE_V5
 #define MAKHOS_NNUE_V5 0
 #endif
 #ifndef MAKHOS_NNUE_V4
 #define MAKHOS_NNUE_V4 0
 #endif
-#if !MAKHOS_NNUE_V4 && !MAKHOS_NNUE_V5
+#if !MAKHOS_NNUE_V4 && !MAKHOS_NNUE_V5 && !MAKHOS_NNUE_V9
 #ifndef MAKHOS_NNUE_BUCKETS
 #define MAKHOS_NNUE_BUCKETS 2
 #endif
@@ -59,10 +63,32 @@ static int32_t next_range(int32_t lo, int32_t hi) {
     return lo + (int32_t)(next_u32() % span);
 }
 
-static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
+static int populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
     memset(inc, 0, sizeof(*inc));
     inc->magic = INCREMENTAL_MODEL_MAGIC;
+#if MAKHOS_SPEEDPACK_V4_NNUE
+    MakhosNnueScalar *m = (MakhosNnueScalar *)calloc(1U, sizeof(*m));
+    if (m == NULL) return 0;
+    inc->cold_scalar = m;
+#else
     MakhosNnueScalar *m = &inc->scalar;
+#endif
+
+#if MAKHOS_NNUE_V9
+    for (size_t row = 0U; row < PSQT_DIMS; ++row) {
+        for (size_t col = 0U; col < FEATURE_WIDTH; ++col) {
+            m->base_weights[row][col] = (int16_t)next_range(-420, 420);
+        }
+        for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+            m->psqt_weights[row][b] = next_range(-1500, 1500);
+        }
+    }
+    for (size_t row = 0U; row < INPUT_DIMENSIONS - PSQT_DIMS; ++row) {
+        for (size_t col = 0U; col < FEATURE_WIDTH; ++col) {
+            m->pair_weights[row][col] = (int8_t)next_range(-100, 100);
+        }
+    }
+#else
     for (size_t row = 0U; row < INPUT_DIMENSIONS; ++row) {
         for (size_t col = 0U; col < FEATURE_WIDTH; ++col) {
             m->feature_weights[row][col] = (int16_t)next_range(-420, 420);
@@ -73,6 +99,7 @@ static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
             }
         }
     }
+#endif
     for (size_t col = 0U; col < FEATURE_WIDTH; ++col) {
         /* Mix negative, zero, and positive biases to exercise sparse chunks and clamping. */
         m->feature_bias[col] = (int16_t)next_range(-600, 600);
@@ -97,7 +124,73 @@ static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
         }
         m->output_bias[b] = next_range(-1000, 1000);
     }
-#if MAKHOS_SPEEDPACK_V3B
+#if MAKHOS_SPEEDPACK_V4_NNUE
+    memcpy(inc->base_weights, m->base_weights, sizeof(inc->base_weights));
+    memcpy(inc->pair_weights, m->pair_weights, sizeof(inc->pair_weights));
+    memcpy(inc->feature_bias, m->feature_bias, sizeof(inc->feature_bias));
+    memcpy(inc->psqt_weights, m->psqt_weights, sizeof(inc->psqt_weights));
+#if MAKHOS_NNUE_EXTENDED_ISA && MAKHOS_NNUE_BACKEND_AVX512VNNI
+    static const uint8_t PACK_CHUNK_SUB[16] = {0, 1, 8,  9,  2, 3, 10, 11,
+                                               4, 5, 12, 13, 6, 7, 14, 15};
+#elif MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+    static const uint8_t PACK_CHUNK_SUB[8] = {0, 1, 4, 5, 2, 3, 6, 7};
+    static const uint8_t L1_OUT_PERM[32] = {0,  1,  2,  3,  8,  9,  10, 11, 16, 17, 18,
+                                            19, 24, 25, 26, 27, 4,  5,  6,  7,  12, 13,
+                                            14, 15, 20, 21, 22, 23, 28, 29, 30, 31};
+    static const uint8_t H2_OUT_PERM[16] = {0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 12, 13, 14, 15};
+#endif
+    for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
+        for (size_t k = 0U; k < HIDDEN_INPUT_WIDTH / 4U; ++k) {
+#if MAKHOS_NNUE_EXTENDED_ISA && MAKHOS_NNUE_BACKEND_AVX512VNNI
+            const size_t src_k = (k & ~(size_t)15U) | (size_t)PACK_CHUNK_SUB[k & 15U];
+#elif MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+            const size_t src_k = (k & ~(size_t)7U) | (size_t)PACK_CHUNK_SUB[k & 7U];
+#else
+            const size_t src_k = k;
+#endif
+            for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+                for (size_t c = 0U; c < 4U; ++c) {
+                    inc->hidden_weights_t[b][k][r][c] = m->hidden_weights[b][r][src_k * 4U + c];
+                }
+            }
+        }
+        memcpy(inc->hidden_bias[b], m->hidden_bias[b], sizeof(inc->hidden_bias[b]));
+        for (size_t c = 0U; c < HIDDEN_WIDTH / 4U; ++c) {
+            for (size_t r2 = 0U; r2 < HIDDEN2_WIDTH; ++r2) {
+                for (size_t j = 0U; j < 4U; ++j) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+                    const size_t src_r = (size_t)L1_OUT_PERM[c * 4U + j];
+#else
+                    const size_t src_r = c * 4U + j;
+#endif
+                    inc->l2_weights_t[b][c][r2][j] = m->l2_weights[b][r2][src_r];
+                    inc->l2_weights_t[b][HIDDEN_WIDTH / 4U + c][r2][j] =
+                        m->l2_weights[b][r2][HIDDEN_WIDTH + src_r];
+                }
+            }
+        }
+        memcpy(inc->l2_bias[b], m->l2_bias[b], sizeof(inc->l2_bias[b]));
+        for (size_t r2 = 0U; r2 < HIDDEN2_WIDTH; ++r2) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+            inc->output_weights_perm[b][r2] = m->output_weights[b][H2_OUT_PERM[r2]];
+#else
+            inc->output_weights_perm[b][r2] = m->output_weights[b][r2];
+#endif
+        }
+        for (size_t r = 0U; r < HIDDEN_WIDTH; ++r) {
+#if MAKHOS_NNUE_EXTENDED_ISA && (MAKHOS_NNUE_BACKEND_AVX2 || MAKHOS_NNUE_BACKEND_AVXVNNI)
+            const size_t src_r = (r & ~(size_t)31U) + (size_t)L1_OUT_PERM[r & 31U];
+#else
+            const size_t src_r = r;
+#endif
+            inc->output_weights_perm[b][HIDDEN2_WIDTH + r] =
+                m->output_weights[b][HIDDEN2_WIDTH + src_r];
+            inc->output_weights_perm[b][HIDDEN2_WIDTH + HIDDEN_WIDTH + r] =
+                m->output_weights[b][HIDDEN2_WIDTH + HIDDEN_WIDTH + src_r];
+        }
+        inc->output_bias[b] = m->output_bias[b];
+    }
+#elif MAKHOS_SPEEDPACK_V3B
 #if MAKHOS_NNUE_EXTENDED_ISA && MAKHOS_NNUE_BACKEND_AVX512VNNI
     static const uint8_t PACK_CHUNK_SUB[16] = {0, 1, 8,  9,  2, 3, 10, 11,
                                                4, 5, 12, 13, 6, 7, 14, 15};
@@ -176,6 +269,19 @@ static void populate_synthetic_model(MakhosNnueIncrementalModel *inc) {
         }
     }
 #endif
+    return 1;
+}
+
+static void free_synthetic_model(MakhosNnueIncrementalModel *inc) {
+    if (inc == NULL) return;
+#if MAKHOS_SPEEDPACK_V4_NNUE
+    free(inc->cold_scalar);
+#endif
+#if MAKHOS_SPEEDPACK_V3
+    makhos_nnue_free_aligned64(inc);
+#else
+    free(inc);
+#endif
 }
 
 static void scalar_apply_delta(const MakhosNnueScalar *m, const int16_t *src, int16_t *dst,
@@ -185,7 +291,7 @@ static void scalar_apply_delta(const MakhosNnueScalar *m, const int16_t *src, in
     memcpy(psqt_dst, psqt_src, sizeof(int32_t) * OUTPUT_BUCKETS);
     for (uint32_t i = 0U; i < rc; ++i) {
         for (size_t c = 0U; c < FEATURE_WIDTH; ++c) {
-            dst[c] = (int16_t)((uint16_t)dst[c] - (uint16_t)m->feature_weights[rem[i]][c]);
+            dst[c] = (int16_t)((uint16_t)dst[c] - (uint16_t)nnue_ft_weight_i16(m, rem[i], c));
         }
         if (rem[i] < PSQT_DIMS) {
             for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
@@ -195,7 +301,7 @@ static void scalar_apply_delta(const MakhosNnueScalar *m, const int16_t *src, in
     }
     for (uint32_t i = 0U; i < ac; ++i) {
         for (size_t c = 0U; c < FEATURE_WIDTH; ++c) {
-            dst[c] = (int16_t)((uint16_t)dst[c] + (uint16_t)m->feature_weights[add[i]][c]);
+            dst[c] = (int16_t)((uint16_t)dst[c] + (uint16_t)nnue_ft_weight_i16(m, add[i], c));
         }
         if (add[i] < PSQT_DIMS) {
             for (size_t b = 0U; b < OUTPUT_BUCKETS; ++b) {
@@ -206,14 +312,18 @@ static void scalar_apply_delta(const MakhosNnueScalar *m, const int16_t *src, in
 }
 
 int main(void) {
+#if MAKHOS_SPEEDPACK_V3
     MakhosNnueIncrementalModel *inc =
-        (MakhosNnueIncrementalModel *)calloc(1U, sizeof(MakhosNnueIncrementalModel));
-    if (inc == NULL) {
+        (MakhosNnueIncrementalModel *)makhos_nnue_alloc_aligned64(sizeof(*inc));
+#else
+    MakhosNnueIncrementalModel *inc = (MakhosNnueIncrementalModel *)malloc(sizeof(*inc));
+#endif
+    if (inc == NULL || !populate_synthetic_model(inc)) {
         fprintf(stderr, "allocation failed\n");
+        free_synthetic_model(inc);
         return 1;
     }
-    populate_synthetic_model(inc);
-    const MakhosNnueScalar *m = &inc->scalar;
+    const MakhosNnueScalar *m = MAKHOS_INC_SCALAR(inc);
 
     const char *backend_name =
 #if MAKHOS_NNUE_BACKEND_NEON
@@ -240,7 +350,7 @@ int main(void) {
         int32_t psqt_r[OUTPUT_BUCKETS];
         int32_t psqt_b[OUTPUT_BUCKETS];
         for (size_t c = 0U; c < FEATURE_WIDTH; ++c) {
-            /* Include edge values (negative, 0, 2047, >2047) on first 4 cases. */
+            /* Include edge values (negative, 0, 2047, >2047) on first case. */
             if (tc == 0) {
                 acc_r[c] = (int16_t)((c % 5U == 0U) ? -100 : (c % 5U == 1U ? 0 : 2047));
                 acc_b[c] = (int16_t)((c % 3U == 0U) ? 2500 : 1024);
@@ -260,13 +370,13 @@ int main(void) {
         if (!evaluate_accumulator_sums(m, acc_r, acc_b, bucket, psqt_r[bucket], psqt_b[bucket],
                                        &ref_sum)) {
             fprintf(stderr, "scalar eval failed at case %d\n", tc);
-            free(inc);
+            free_synthetic_model(inc);
             return 1;
         }
         if (!evaluate_accumulator_sums_avx2(m, acc_r, acc_b, bucket, psqt_r[bucket], psqt_b[bucket],
                                             &simd_dense)) {
             fprintf(stderr, "simd dense eval failed at case %d\n", tc);
-            free(inc);
+            free_synthetic_model(inc);
             return 1;
         }
         int32_t simd_sparse = evaluate_accumulator_sums_sparse_avx2(inc, acc_r, acc_b, bucket,
@@ -274,13 +384,14 @@ int main(void) {
         if (simd_dense != ref_sum || simd_sparse != ref_sum) {
             fprintf(stderr, "MISMATCH (%s) case=%d: scalar=%d dense=%d sparse=%d\n", backend_name,
                     tc, ref_sum, simd_dense, simd_sparse);
-            free(inc);
+            free_synthetic_model(inc);
             return 1;
         }
 
         /* Test incremental dual update + fused leaf-delta parity. */
         uint16_t rem_r[8], rem_b[8], add_r[8], add_b[8];
-#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
+#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5) ||  \
+    (defined(MAKHOS_NNUE_V9) && MAKHOS_NNUE_V9)
         uint32_t rc_base = (uint32_t)next_range(1, 3);
         uint32_t rc_pair = (uint32_t)next_range(0, 3);
         uint32_t rc = rc_base + rc_pair;
@@ -322,13 +433,18 @@ int main(void) {
         int32_t got_pr[OUTPUT_BUCKETS], got_pb[OUTPUT_BUCKETS];
         scalar_apply_delta(m, acc_r, ref_r, rem_r, rc, add_r, ac, psqt_r, ref_pr);
         scalar_apply_delta(m, acc_b, ref_b, rem_b, rc, add_b, ac, psqt_b, ref_pb);
+#if MAKHOS_SPEEDPACK_V4_NNUE
+        update_accumulator_dual_fast_v4(inc, acc_r, got_r, acc_b, got_b, rem_r, rem_b, rc_base, rc,
+                                        add_r, add_b, ac_base, ac, psqt_r, got_pr, psqt_b, got_pb);
+#else
         update_accumulator_dual_fast_avx2(m, acc_r, got_r, acc_b, got_b, rem_r, rem_b, rc, add_r,
                                           add_b, ac, psqt_r, got_pr, psqt_b, got_pb);
+#endif
         if (memcmp(ref_r, got_r, sizeof(ref_r)) != 0 || memcmp(ref_b, got_b, sizeof(ref_b)) != 0 ||
             memcmp(ref_pr, got_pr, sizeof(ref_pr)) != 0 ||
             memcmp(ref_pb, got_pb, sizeof(ref_pb)) != 0) {
             fprintf(stderr, "DUAL UPDATE MISMATCH (%s) case=%d\n", backend_name, tc);
-            free(inc);
+            free_synthetic_model(inc);
             return 1;
         }
 
@@ -336,22 +452,34 @@ int main(void) {
         if (!evaluate_accumulator_sums(m, ref_r, ref_b, bucket, ref_pr[bucket], ref_pb[bucket],
                                        &ref_child)) {
             fprintf(stderr, "scalar child eval failed at case %d\n", tc);
-            free(inc);
+            free_synthetic_model(inc);
             return 1;
         }
+#if MAKHOS_SPEEDPACK_V4_NNUE
+        int32_t leaf_v4 = evaluate_leaf_delta_fast_v4(
+            inc, acc_r, acc_b, rem_r, rc_base, rc, add_r, ac_base, ac, rem_b, rc_base, rc, add_b,
+            ac_base, ac, bucket, psqt_r[bucket], psqt_b[bucket]);
+        if (leaf_v4 != ref_child) {
+            fprintf(stderr, "LEAF DELTA V4 MISMATCH (%s) case=%d: scalar=%d leaf_v4=%d\n",
+                    backend_name, tc, ref_child, leaf_v4);
+            free_synthetic_model(inc);
+            return 1;
+        }
+#endif
         int32_t leaf_child =
             evaluate_leaf_delta_fast_avx2(inc, acc_r, acc_b, rem_r, rc, add_r, ac, rem_b, rc, add_b,
                                           ac, bucket, psqt_r[bucket], psqt_b[bucket]);
         if (leaf_child != ref_child) {
             fprintf(stderr, "LEAF DELTA MISMATCH (%s) case=%d: scalar=%d leaf=%d\n", backend_name,
                     tc, ref_child, leaf_child);
-            free(inc);
+            free_synthetic_model(inc);
             return 1;
         }
     }
 
-    printf("NNUE SIMD parity PASS: backend=%s cases=200 drift=0 (FT=%d H=%d B=%d)\n", backend_name,
-           FEATURE_WIDTH, HIDDEN_WIDTH, OUTPUT_BUCKETS);
-    free(inc);
+    printf("NNUE SIMD parity PASS: backend=%s cases=200 drift=0 (FT=%d H=%d B=%d SP4=%d)\n",
+           backend_name, FEATURE_WIDTH, HIDDEN_WIDTH, OUTPUT_BUCKETS,
+           (int)MAKHOS_SPEEDPACK_V4_NNUE);
+    free_synthetic_model(inc);
     return 0;
 }
