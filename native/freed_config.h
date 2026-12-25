@@ -159,6 +159,12 @@
 #endif
 
 /* Compile-time champion contract guards (fail loudly on any config drift) */
+#if MAKHOS_TUNABLE != 0
+#error "Freed V3 champion requires MAKHOS_TUNABLE == 0"
+#endif
+#if MAKHOS_PROBCUT != 1 || MAKHOS_RAZORING != 1 || MAKHOS_SINGULAR != 1 || MAKHOS_LMR_LOG != 1
+#error "Freed V3 champion requires PROBCUT=1, RAZORING=1, SINGULAR=1, LMR_LOG=1"
+#endif
 #if MAKHOS_NULL_DEEP_REDUCTION != 5
 #error "Freed V3 champion requires MAKHOS_NULL_DEEP_REDUCTION == 5"
 #endif

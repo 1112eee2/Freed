@@ -86,7 +86,12 @@ static inline bool makhos_os_thread_is_valid(MakhosOsThread t) {
 }
 
 static inline bool makhos_os_thread_create(MakhosOsThread *out, MakhosOsThreadFn fn, void *arg) {
-    *out = CreateThread(NULL, 0, fn, arg, 0, NULL);
+    /* Reserve 4 MiB stack on Windows to match POSIX (search recurses up to 96 plies). */
+    *out = CreateThread(NULL, (SIZE_T)4U * 1024U * 1024U, fn, arg,
+                        STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (*out == NULL) {
+        *out = CreateThread(NULL, 0, fn, arg, 0, NULL);
+    }
     return *out != NULL;
 }
 

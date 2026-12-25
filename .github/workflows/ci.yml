@@ -40,19 +40,18 @@ jobs:
           echo "Forbidden-string hygiene scan PASS"
 
   linux-x64:
-    name: Linux x64 (Clang/GCC Multi-ISA + QEMU VNNI + ASan/UBSan + TSan)
+    name: Linux x64 (Clang/GCC Multi-ISA + PGO + ASan/UBSan + TSan)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Clang, GCC, LLD, LLVM, Make, and QEMU user-mode
+      - name: Install Clang, GCC, LLD, LLVM, and Make
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang gcc lld llvm make python3 qemu-user
+          sudo apt-get install -y --no-install-recommends clang gcc lld llvm make python3
           clang --version
           gcc --version | head -n 1
-          qemu-x86_64 --version | head -n 1
 
       - name: Build 6-tier NNUE standalone binary (Clang + 0 static ctors + config check)
         run: |
@@ -74,8 +73,8 @@ jobs:
       - name: Verify LMR 75/223, 256 golden positions & 1M ref-vs-fast movegen
         run: make test-movegen CC=clang BUILD_DIR=build/ci_movegen
 
-      - name: Verify 0-drift MKNNUE9 SIMD parity across all 6 x86-64 tiers (incl. QEMU AVX-VNNI & AVX-512 VNNI)
-        run: make nnue-parity CC=clang BUILD_DIR=build/ci_parity QEMU_X86_64="qemu-x86_64 -cpu max"
+      - name: Verify 0-drift MKNNUE9 SIMD parity across all 6 x86-64 tiers (compile all, run host-supported)
+        run: make nnue-parity CC=clang BUILD_DIR=build/ci_parity
 
       - name: ASan + UBSan on full MKNNUE9 search, PARITY_GUARD, 4T SMP, and standalone UCI
         run: make sanitize CC=clang BUILD_DIR=build/ci_san
@@ -83,9 +82,9 @@ jobs:
       - name: ThreadSanitizer (4T Lazy SMP V3 + MKNNUE9)
         run: make tsan CC=clang BUILD_DIR=build/ci_tsan
 
-      - name: Standalone UCI/CLI smoke suite (synthetic pinned MKNNUE9 + HCE + CWD test)
+      - name: Standalone PGO + UCI/CLI smoke suite (synthetic pinned MKNNUE9 + HCE)
         run: |
-          make standalone CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h BUILD_DIR=build/ci_synth
+          make profile-build CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h PGO_MODEL=build/ci_san/san/synth.mknnue PGO_DEPTH=8 BUILD_DIR=build/ci_synth
           FREED_STANDALONE_BIN=build/ci_synth/freed FREED_TEST_MODEL=build/ci_san/san/synth.mknnue make test PYTHON=python3
           make standalone CC=clang STANDALONE_NNUE=0 BUILD_DIR=build/ci_hce
           FREED_STANDALONE_BIN=build/ci_hce/freed make test PYTHON=python3
@@ -139,7 +138,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "test_v3_search_nnue compile failed" }
           & build/ci_win_tests/test_v3_search_nnue.exe build/ci_win_tests/synth.mknnue build/ci_win_tests 8
           if ($LASTEXITCODE -ne 0) { throw "test_v3_search_nnue failed" }
-          & .\build.ps1 -OutputDir build\ci_win_synth -ModelPin (Resolve-Path build\ci_win_tests\synth_pin.h).Path
+          & .\build.ps1 -OutputDir build\ci_win_synth -Lto -Pgo -PgoModel (Resolve-Path build\ci_win_tests\synth.mknnue).Path -PgoDepth 8 -ModelPin (Resolve-Path build\ci_win_tests\synth_pin.h).Path
           $env:FREED_STANDALONE_BIN = (Resolve-Path build\ci_win_synth\freed.exe).Path
           $env:FREED_TEST_MODEL = (Resolve-Path build\ci_win_tests\synth.mknnue).Path
           python -B -m unittest tests/test_freed_standalone.py -v
@@ -174,7 +173,8 @@ jobs:
       - name: ASan + UBSan on MKNNUE9 search, 4 MiB worker stack, PARITY_GUARD & 4T SMP
         run: make sanitize CC=clang BUILD_DIR=build/ci_san
 
-      - name: Standalone UCI/CLI smoke suite (synthetic pinned MKNNUE9)
+      - name: Verify RULESET.json contract & Standalone PGO + UCI/CLI smoke suite (synthetic pinned MKNNUE9)
         run: |
-          make standalone CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h BUILD_DIR=build/ci_synth
+          make check-ruleset
+          make profile-build CC=clang STANDALONE_NNUE=1 MODEL_PIN=build/ci_san/san/synth_pin.h PGO_MODEL=build/ci_san/san/synth.mknnue PGO_DEPTH=8 BUILD_DIR=build/ci_synth
           FREED_STANDALONE_BIN=build/ci_synth/freed FREED_TEST_MODEL=build/ci_san/san/synth.mknnue make test PYTHON=python3

@@ -37,11 +37,12 @@ Major NNUE architecture, search, Lazy SMP, pure-C17 standalone, and cross-platfo
   executable-relative `model.mknnue` auto-load, and explicit 4 MiB POSIX pthread
   worker stacks for macOS Apple Silicon.
 - **Reproducible Builders & 4-Job CI:** unified `Makefile` (Linux x64 + macOS ARM64,
-  per-tier isolated PGO, QEMU `avxvnni`/`avx512vnni` parity, ASan/UBSan, 4T TSan) and
-  Windows `build.ps1` (Clang ThinLTO + per-tier PGO).
+  per-tier isolated PGO, 6-tier x86-64 / 2-tier ARM64 compilation + host-supported
+  runtime SIMD parity, ASan/UBSan, 4T TSan) and Windows `build.ps1` (Clang ThinLTO +
+  per-tier PGO).
 
 ### Verified V3.0.0 Results (Bare Engine — Book OFF)
-- **vs Freed V2 (`v2.0.0`) Sealed Proof (1T/64MB, `6s+0.06s`, `invincible2` + TB2–6, 8,000 games):**
+- **vs Freed V2 (`v2.0.0`) Sealed Proof (1T/64MB, `6s+0.06s`, `invincible2` + TB2–6, 8,000 games, parent `D7A41809`, verified `0/100` diffs vs shipped `0D8F04A8`):**
   **`1,462W–5,928D–610L`** (`+852` net, `55.33%`, **`+99.76 ± 7.61 nElo`**, `+37.14 ± 2.86 Elo`,
   `LLR +57.15`, Penta `[0, 185, 2808, 977, 30]`, **`0 LL` vs `30 WW`**).
 - **vs Freed V2 (`v2.0.0`) No-TB Proof (1T/64MB, `0.8s+0.02s`, `project`, zero TB, 1,000 games):**

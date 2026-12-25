@@ -10,6 +10,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #define FREED_BOOK_MAX_BYTES (128U * 1024U * 1024U)
 #define FREED_BOOK_MIN_DEPTH 14
@@ -459,8 +465,28 @@ static bool parse_entries(JsonCursor *j, FreedBook *book) {
     }
 }
 
+static FILE *open_book_binary_read(const char *path) {
+#if defined(_WIN32)
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (wlen > 0 && wlen <= 4096) {
+        wchar_t wpath[4096];
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wlen) > 0) {
+            FILE *wfp = NULL;
+            if (_wfopen_s(&wfp, wpath, L"rb") == 0 && wfp != NULL) {
+                return wfp;
+            }
+        }
+    }
+    FILE *fp = NULL;
+    if (fopen_s(&fp, path, "rb") != 0) return NULL;
+    return fp;
+#else
+    return fopen(path, "rb");
+#endif
+}
+
 static bool read_entire_file(const char *path, uint8_t **out_buf, size_t *out_len) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = open_book_binary_read(path);
     if (fp == NULL) return false;
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);

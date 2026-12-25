@@ -212,11 +212,18 @@ static void tbc_unmap(TbcSignature *signature) {
 
 static int tbc_map(const char *path, TbcSignature *signature) {
 #if defined(_WIN32)
-    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    UINT cp = CP_UTF8;
+    DWORD flags = MB_ERR_INVALID_CHARS;
+    int count = MultiByteToWideChar(cp, flags, path, -1, NULL, 0);
+    if (count <= 0) {
+        cp = CP_ACP;
+        flags = 0U;
+        count = MultiByteToWideChar(cp, flags, path, -1, NULL, 0);
+    }
     if (count <= 0) return MK_EG_INVALID;
     wchar_t *wide = malloc((size_t)count * sizeof(*wide));
     if (!wide) return MK_EG_NO_MEMORY;
-    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, count)) {
+    if (!MultiByteToWideChar(cp, flags, path, -1, wide, count)) {
         free(wide);
         return MK_EG_INVALID;
     }

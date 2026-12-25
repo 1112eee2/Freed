@@ -106,6 +106,27 @@ static bool write_modified_copy(const char *src_path, const char *dst_path, bool
     return ok;
 }
 
+typedef struct {
+    void *smp;
+    int delay_ms;
+} StopArgs;
+
+static MAKHOS_OS_THREAD_RET delayed_stop_entry(void *opaque) {
+    StopArgs *sa = (StopArgs *)opaque;
+    int64_t start = makhos_os_monotonic_ticks();
+    int64_t deadline = makhos_os_deadline_ticks(start, sa->delay_ms);
+    while (makhos_os_monotonic_ticks() < deadline) {
+#if defined(_WIN32)
+        Sleep(5);
+#else
+        struct timespec ts = {0, 5000000L};
+        nanosleep(&ts, NULL);
+#endif
+    }
+    makhos_lazy_smp_request_stop(sa->smp);
+    MAKHOS_OS_THREAD_RETURN_ZERO;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "Usage: %s <model.mknnue> <tmp_dir> [depth=8]\n", argv[0]);
@@ -161,7 +182,7 @@ int main(int argc, char **argv) {
     }
     printf("PASS 1T NNUE worker-thread bench (d=%d, %" PRIu64 " nodes)\n", depth, wa.total_nodes);
 
-    /* 4. 4T PersistentSmpPool Lazy SMP V3 search */
+    /* 4a. 4T PersistentSmpPool Lazy SMP V3 warmup + helper handoff (max_depth > 14, time >= 200) */
     void *smp = makhos_lazy_smp_create(4, (uint64_t)1U << 18);
     if (smp == NULL) {
         fprintf(stderr, "FAIL makhos_lazy_smp_create(4)\n");
@@ -171,14 +192,39 @@ int main(int argc, char **argv) {
     parse_position(FREED_BENCH_CASES[0].position, &sp);
     MakhosSearchResult sres;
     int src = makhos_lazy_smp_run(smp, sp.red, sp.black, sp.kings, (int)sp.turn,
-                                  (int)sp.reversible_plies, depth + 2, 150, 80, 3, NULL, 0U, &sres);
+                                  (int)sp.reversible_plies, 20, 600, 80, 3, NULL, 0U, &sres);
     if (src != 0 || sres.nodes == 0U || sres.best_move.path_len < 2U) {
-        fprintf(stderr, "FAIL 4T Lazy SMP V3 search rc=%d nodes=%" PRIu64 "\n", src, sres.nodes);
+        fprintf(stderr, "FAIL 4T Lazy SMP V3 warmup search rc=%d nodes=%" PRIu64 "\n", src,
+                sres.nodes);
+        makhos_lazy_smp_destroy(smp);
+        return 1;
+    }
+    printf("PASS 4T Lazy SMP V3 NNUE warmup search (d=%u, %" PRIu64 " nodes)\n", sres.depth,
+           sres.nodes);
+
+    /* 4b. Concurrent makhos_lazy_smp_request_stop during active 4T search */
+    makhos_os_monotonic_init();
+    StopArgs sa = {smp, 120};
+    MakhosOsThread stop_th;
+    if (!makhos_os_thread_create(&stop_th, delayed_stop_entry, &sa)) {
+        fprintf(stderr, "FAIL create stop thread\n");
+        makhos_lazy_smp_destroy(smp);
+        return 1;
+    }
+    MakhosSearchResult stop_res;
+    int stop_rc =
+        makhos_lazy_smp_run(smp, sp.red, sp.black, sp.kings, (int)sp.turn, (int)sp.reversible_plies,
+                            30, 5000, 80, 3, NULL, 0U, &stop_res);
+    (void)makhos_os_thread_join(&stop_th);
+    if (stop_rc != 0 || stop_res.nodes == 0U || stop_res.best_move.path_len < 2U) {
+        fprintf(stderr, "FAIL 4T Lazy SMP V3 stop search rc=%d nodes=%" PRIu64 "\n", stop_rc,
+                stop_res.nodes);
         makhos_lazy_smp_destroy(smp);
         return 1;
     }
     makhos_lazy_smp_clear(smp);
     makhos_lazy_smp_destroy(smp);
-    printf("PASS 4T Lazy SMP V3 NNUE search (d=%u, %" PRIu64 " nodes)\n", sres.depth, sres.nodes);
+    printf("PASS 4T Lazy SMP V3 concurrent stop (d=%u, %" PRIu64 " nodes)\n", stop_res.depth,
+           stop_res.nodes);
     return 0;
 }

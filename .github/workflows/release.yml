@@ -25,7 +25,7 @@ env:
 jobs:
   build-linux-x64:
     name: Build Linux x64 Release Assets
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
@@ -41,8 +41,10 @@ jobs:
           clang --version
 
       - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
+        env:
+          INPUT_MODEL_URL: ${{ inputs.model_url }}
         run: |
-          URL="${{ inputs.model_url || env.DEFAULT_MODEL_URL }}"
+          URL="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
           make net MODEL_URL="$URL"
 
       - name: Verify contracts, build PGO NNUE standalone freed & verify Perft(10)
@@ -59,7 +61,7 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME//\//-}"
           mkdir -p dist stage/Freed-${VERSION}-linux-x64 smoke_cwd
-          cp build/release_standalone/freed model.mknnue LICENSE README.md stage/Freed-${VERSION}-linux-x64/
+          cp build/release_standalone/freed model.mknnue LICENSE README.md README_TH.md stage/Freed-${VERSION}-linux-x64/
           tar -C stage -czf "dist/Freed-${VERSION}-linux-x64.tar.gz" "Freed-${VERSION}-linux-x64"
           tar -C smoke_cwd -xzf "dist/Freed-${VERSION}-linux-x64.tar.gz"
           (cd /tmp && printf "uci\nisready\nposition startpos\ngo depth 10\nucinewgame\nquit\n" | "$GITHUB_WORKSPACE/smoke_cwd/Freed-${VERSION}-linux-x64/freed" | tee /tmp/smoke_linux.txt)
@@ -95,8 +97,10 @@ jobs:
 
       - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
         shell: pwsh
+        env:
+          INPUT_MODEL_URL: ${{ inputs.model_url }}
         run: |
-          $url = if ("${{ inputs.model_url }}") { "${{ inputs.model_url }}" } else { $env:DEFAULT_MODEL_URL }
+          $url = if ($env:INPUT_MODEL_URL) { $env:INPUT_MODEL_URL } else { $env:DEFAULT_MODEL_URL }
           Invoke-WebRequest -Uri $url -OutFile model.mknnue
           $got = (Get-FileHash -Algorithm SHA256 -Path model.mknnue).Hash.ToLowerInvariant()
           if ($got -ne $env:MODEL_SHA256) { throw "model.mknnue SHA-256 mismatch: $got != $($env:MODEL_SHA256)" }
@@ -127,7 +131,7 @@ jobs:
           if (-not ($out | Select-String -Quiet "nnue loaded")) { throw "Smoke test failed to load NNUE: $out" }
           if (-not ($out | Select-String -Quiet "^bestmove [0-9]+[-x][0-9]+")) { throw "Smoke test missing bestmove: $out" }
           $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          "$hash  Freed-$version-win-x64.zip" | Set-Content -Encoding ascii "dist\SHA256SUMS-win-x64.txt"
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path "SHA256SUMS-win-x64.txt"), "$hash  Freed-$version-win-x64.zip`n", [System.Text.UTF8Encoding]::new($false))
           Get-ChildItem dist
 
       - name: Attest Windows x64 build provenance
@@ -156,8 +160,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
+        env:
+          INPUT_MODEL_URL: ${{ inputs.model_url }}
         run: |
-          URL="${{ inputs.model_url || env.DEFAULT_MODEL_URL }}"
+          URL="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
           make net MODEL_URL="$URL"
 
       - name: Verify contracts, NEON/DotProd parity, build PGO ARM64 standalone & verify Perft(10)
@@ -217,8 +223,9 @@ jobs:
       - name: Combine checksums and publish draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          cat dist/SHA256SUMS-*.txt | sort -k2 > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS-*.txt | tr -d '\r' | sort -k2 > dist/SHA256SUMS.txt
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --draft \
             --generate-notes \

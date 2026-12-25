@@ -12,8 +12,7 @@ PGO_MODEL       ?= model.mknnue
 PGO_DEPTH       ?= 16
 BENCH_DEPTH     ?= 16
 CLANG_FORMAT    ?= clang-format
-LLVM_PROFDATA   ?= llvm-profdata
-QEMU_X86_64     ?=
+SIMD_EMU        ?=
 MODEL_URL       ?= https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue
 MODEL_SHA256    := 0d8f04a83934935ffd2c852502a3f867eff7f6920a65a7d89ad209729568e024
 RULESET_SHA256  := 77528addc0e08b17217346c511c7c4084bad4af48789955c3ec85ef76a64871f
@@ -29,8 +28,11 @@ LDFLAGS      := -lpthread -ldl -lm
 NNUE_LDFLAGS := -lm
 
 ifeq ($(UNAME_S),Darwin)
-  OS_CFLAGS := -D_DARWIN_C_SOURCE
-  LDFLAGS   := -lpthread -lm
+  OS_CFLAGS     := -D_DARWIN_C_SOURCE
+  LDFLAGS       := -lpthread -lm
+  LLVM_PROFDATA ?= xcrun llvm-profdata
+else
+  LLVM_PROFDATA ?= llvm-profdata
 endif
 ifneq (,$(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring CYGWIN,$(UNAME_S)))
   EXT          := .exe
@@ -164,8 +166,12 @@ standalone: $(FREED_BIN)
 
 net:
 	@curl -fsSL "$(MODEL_URL)" -o model.mknnue.tmp
-	@got=$$(sha256sum model.mknnue.tmp 2>/dev/null | awk '{print $$1}' || shasum -a 256 model.mknnue.tmp | awk '{print $$1}'); \
-	  test "$$got" = "$(MODEL_SHA256)" || { rm -f model.mknnue.tmp; echo "ERROR: model SHA-256 mismatch (got $$got, expected $(MODEL_SHA256))"; exit 1; }
+	@if command -v sha256sum >/dev/null 2>&1; then \
+	  got=$$(sha256sum model.mknnue.tmp | awk '{print $$1}'); \
+	else \
+	  got=$$(shasum -a 256 model.mknnue.tmp | awk '{print $$1}'); \
+	fi; \
+	test "$$got" = "$(MODEL_SHA256)" || { rm -f model.mknnue.tmp; echo "ERROR: model SHA-256 mismatch (got $$got, expected $(MODEL_SHA256))"; exit 1; }
 	@mv model.mknnue.tmp model.mknnue
 	@echo "Verified model.mknnue ($(MODEL_SHA256))"
 
@@ -248,14 +254,26 @@ else
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v9_x86_64$(EXT))
 	$(CC) $(OPT_CFLAGS) -march=x86-64-v2 $(BASE_CFLAGS) -DMAKHOS_NNUE_V9=1 -DMAKHOS_NNUE_BUCKETS=8 -DMAKHOS_ISA_TIER=1 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v9_sse41$(EXT) $(NNUE_LDFLAGS)
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v9_sse41$(EXT))
-	$(CC) $(OPT_CFLAGS) -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi $(BASE_CFLAGS) -DMAKHOS_NNUE_V9=1 -DMAKHOS_NNUE_BUCKETS=8 -DMAKHOS_ISA_TIER=2 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v9_avx2$(EXT) $(NNUE_LDFLAGS)
+	$(CC) $(OPT_CFLAGS) -march=x86-64 -mavx2 -mfma -mpopcnt -mbmi -mlzcnt -mmovbe $(BASE_CFLAGS) -DMAKHOS_NNUE_V9=1 -DMAKHOS_NNUE_BUCKETS=8 -DMAKHOS_ISA_TIER=2 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v9_avx2$(EXT) $(NNUE_LDFLAGS)
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v9_avx2$(EXT))
 	$(CC) $(OPT_CFLAGS) -march=x86-64-v3 $(BASE_CFLAGS) -DMAKHOS_NNUE_V9=1 -DMAKHOS_NNUE_BUCKETS=8 -DMAKHOS_ISA_TIER=3 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v9_bmi2$(EXT) $(NNUE_LDFLAGS)
 	$(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v9_bmi2$(EXT))
 	$(CC) $(OPT_CFLAGS) -march=x86-64-v3 -mavxvnni $(BASE_CFLAGS) -DMAKHOS_NNUE_V9=1 -DMAKHOS_NNUE_BUCKETS=8 -DMAKHOS_ISA_TIER=4 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v9_avxvnni$(EXT) $(NNUE_LDFLAGS)
-	@if [ -n "$(QEMU_X86_64)" ]; then $(QEMU_X86_64) $(BUILD_DIR)/test_nnue_parity_v9_avxvnni$(EXT); fi
+	@if [ -n "$(SIMD_EMU)" ]; then \
+	  $(SIMD_EMU) $(BUILD_DIR)/test_nnue_parity_v9_avxvnni$(EXT); \
+	elif grep -qw avx_vnni /proc/cpuinfo 2>/dev/null; then \
+	  $(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v9_avxvnni$(EXT)); \
+	else \
+	  echo "SKIP avxvnni runtime parity (host lacks AVX-VNNI; compile PASS)"; \
+	fi
 	$(CC) $(OPT_CFLAGS) -march=x86-64-v4 -mavx512vnni $(BASE_CFLAGS) -DMAKHOS_NNUE_V9=1 -DMAKHOS_NNUE_BUCKETS=8 -DMAKHOS_ISA_TIER=5 tests/test_nnue_simd_parity.c -o $(BUILD_DIR)/test_nnue_parity_v9_avx512vnni$(EXT) $(NNUE_LDFLAGS)
-	@if [ -n "$(QEMU_X86_64)" ]; then $(QEMU_X86_64) $(BUILD_DIR)/test_nnue_parity_v9_avx512vnni$(EXT); fi
+	@if [ -n "$(SIMD_EMU)" ]; then \
+	  $(SIMD_EMU) $(BUILD_DIR)/test_nnue_parity_v9_avx512vnni$(EXT); \
+	elif grep -qw avx512_vnni /proc/cpuinfo 2>/dev/null; then \
+	  $(call RUN_BIN,$(BUILD_DIR)/test_nnue_parity_v9_avx512vnni$(EXT)); \
+	else \
+	  echo "SKIP avx512vnni runtime parity (host lacks AVX-512 VNNI; compile PASS)"; \
+	fi
 endif
 
 sanitize: $(STANDALONE_DEPS) tests/gen_synth_v9.c tests/test_v3_search_nnue.c
@@ -286,8 +304,12 @@ tsan: $(STANDALONE_DEPS) tests/gen_synth_v9.c tests/test_v3_search_nnue.c
 	@echo "ThreadSanitizer (4T Lazy SMP V3 + MKNNUE9) PASS"
 
 check-ruleset:
-	@got=$$(sha256sum RULESET.json 2>/dev/null | awk '{print $$1}' || shasum -a 256 RULESET.json | awk '{print $$1}'); \
-	  test "$$got" = "$(RULESET_SHA256)" || { echo "ERROR: RULESET.json SHA-256 mismatch (got $$got, expected $(RULESET_SHA256))"; exit 1; }
+	@if command -v sha256sum >/dev/null 2>&1; then \
+	  got=$$(sha256sum RULESET.json | awk '{print $$1}'); \
+	else \
+	  got=$$(shasum -a 256 RULESET.json | awk '{print $$1}'); \
+	fi; \
+	test "$$got" = "$(RULESET_SHA256)" || { echo "ERROR: RULESET.json SHA-256 mismatch (got $$got, expected $(RULESET_SHA256))"; exit 1; }
 	@echo "RULESET.json SHA-256 PASS: $(RULESET_SHA256)"
 
 format:

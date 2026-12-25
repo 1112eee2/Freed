@@ -16,11 +16,13 @@ Freed V3 is a **pure C17** standalone alpha-beta engine (`freed` / `freed.exe`, 
 
 | Match / Benchmark | Settings | Score (W–D–L) | Strength / Notes |
 |---|---|---|---|
-| **vs Freed V2 (`v2.0.0`) — Sealed Proof (TB2–6)** | 1T / 64 MB, `6s+0.06s`, `invincible2`, 8,000 games | **`1,462W – 5,928D – 610L`** (`+852` net, `55.33%`) | **`+99.76 ± 7.61 nElo`** (`+37.14 ± 2.86 Elo`, `LLR +57.15`), Penta **`[0, 185, 2808, 977, 30]`** (**`0 LL` vs `30 WW`**) |
+| **vs Freed V2 (`v2.0.0`) — Sealed Proof (TB2–6)**\* | 1T / 64 MB, `6s+0.06s`, `invincible2`, 8,000 games | **`1,462W – 5,928D – 610L`** (`+852` net, `55.33%`) | **`+99.76 ± 7.61 nElo`** (`+37.14 ± 2.86 Elo`, `LLR +57.15`), Penta **`[0, 185, 2808, 977, 30]`** (**`0 LL` vs `30 WW`**) |
 | **vs Freed V2 (`v2.0.0`) — Standalone No-TB Proof** | 1T / 64 MB, `0.8s+0.02s`, `project` (no TB), 1,000 games | **`257W – 641D – 102L`** (`+155` net, `57.75%`) | **`+105.0 ± 21.5 nElo`** (`+54.3 ± 11.3 Elo`, `95% LB +43.0`), Penta **`[4, 44, 267, 163, 22]`** (`22 WW` vs `4 LL`) |
 | **vs Future** (`hosbase.com`) | 12T / 512 MB, **`15s+0.3s`** (`4×` faster than V2's `60s+1s`), 100 games | **`0W – 100D – 0L`** (`0.00%` loss) | **UNDEFEATED 100/100** (Black `0–48–0`, Red `0–52–0`, TB2–6) |
 | **Open-Source Thai Makhos Gauntlet** (200 games, **No TB**) | **1T** / 128 MB, `300ms/move`, `project`, zero TB | **`192W – 7D – 1L`** (`97.75%`) | **`+655.3` agg. Elo**, Penta **`[0, 0, 2, 5, 93]`** (`93 WW`, `0` lost pairs, `0/0/0` illegal/TO/crash):<br>• vs `CU_Makhos AlphaZero` (RTX 3060): **`49W–1D–0L`** (`99.0%`)<br>• vs `MakHosFish-E2` (C++20 `-O3 -flto`): **`47W–3D–0L`** (`97.0%`)<br>• vs `Limakhos Engine` (Rust): **`47W–2D–1L`** (`96.0%`)<br>• vs `makhos-thai-next-move` (Rust + 3–4p TB): **`49W–1D–0L`** (`99.0%`) |
 | **12T Multi-Threaded Validation** vs Freed V2 | 12T / 512 MB, `2s+0.05s` H2H (200g) & Unseen Cold Exam (78 trials) | H2H **`25W – 161D – 14L`**<br>Unseen Exam **`78/78`** | **H2H `+55.41 ± 48.15 nElo`** (`0` overruns)<br>**Unseen Exam `100.0%`** (`+7.35 ply` deeper avg than V2; Standard Exam **`77/78`**) |
+
+\* *The 8,000-game TB2–6 Sealed Proof ran on parent model `D7A41809…3C17`; shipped model `0D8F04A8…E024` hydrates only untrained `<= 6p` Bucket 0 and `project` clock rows `129..136`, verified `0/100` diffs across `2,782,840` nodes on `invincible2` + TB2–6.*
 
 ## Quick Start & Downloads
 
@@ -64,6 +66,9 @@ make tsan                  # ThreadSanitizer on 4T Lazy SMP V3 + MKNNUE9
 ### Windows (PowerShell + LLVM Clang)
 
 ```powershell
+# Download pinned MKNNUE9 model.mknnue (verify SHA-256 == 0d8f04a8...e024)
+Invoke-WebRequest -Uri https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue -OutFile .\model.mknnue
+
 # Build 6-tier Multi-ISA ThinLTO + Per-Tier PGO freed.exe
 .\build.ps1 -OutputDir build\standalone -Lto -Pgo -PgoModel .\model.mknnue -PgoDepth 18
 
@@ -90,7 +95,7 @@ freed uci                       # run UCI loop (default command)
 
 | UCI Option | Type / Range | Default | Description |
 |---|---|---|---|
-| `Threads` | spin `1..max_cpu` | `1` | Worker threads (`PersistentSmpPool` Lazy SMP V3 when `> 1`) |
+| `Threads` | spin `1..max(12, cpu_count)` | `1` | Worker threads (`PersistentSmpPool` Lazy SMP V3 when `> 1`) |
 | `Hash` | spin `4..1024` | `64` | Transposition table size in MiB |
 | `Rules` | string `project \| invincible2` | `project` | Draw/clock rule profile |
 | `OwnBook` | check | `false` | Enable opening book lookup when a book is loaded |

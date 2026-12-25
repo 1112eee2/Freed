@@ -268,7 +268,106 @@ static bool resolve_nnue_model_path(const char *argv0, const char *requested, ch
     return false;
 }
 
-int main(int argc, char **argv) {
+#if defined(_WIN32)
+static char *win_wide_to_utf8_dup(const wchar_t *ws) {
+    if (ws == NULL) return NULL;
+    int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return NULL;
+    char *buf = (char *)malloc((size_t)n);
+    if (buf == NULL) return NULL;
+    if (WideCharToMultiByte(CP_UTF8, 0, ws, -1, buf, n, NULL, NULL) <= 0) {
+        free(buf);
+        return NULL;
+    }
+    return buf;
+}
+
+/* Parse GetCommandLineW() using standard Windows quoting rules (KERNEL32.dll only, no SHELL32). */
+static bool win_get_utf8_argv(int *argc_out, char ***argv_out) {
+    const wchar_t *cmd = GetCommandLineW();
+    if (cmd == NULL) return false;
+    size_t cmd_len = wcslen(cmd);
+    wchar_t *tmp = (wchar_t *)malloc((cmd_len + 1U) * sizeof(wchar_t));
+    if (tmp == NULL) return false;
+    int cap = 16;
+    int count = 0;
+    char **vec = (char **)malloc((size_t)cap * sizeof(char *));
+    if (vec == NULL) {
+        free(tmp);
+        return false;
+    }
+    const wchar_t *p = cmd;
+    while (*p != L'\0') {
+        while (*p == L' ' || *p == L'\t')
+            ++p;
+        if (*p == L'\0') break;
+        size_t tlen = 0U;
+        bool in_quotes = false;
+        while (*p != L'\0') {
+            if (!in_quotes && (*p == L' ' || *p == L'\t')) break;
+            if (*p == L'\\') {
+                size_t bs = 0U;
+                while (*p == L'\\') {
+                    ++bs;
+                    ++p;
+                }
+                if (*p == L'"') {
+                    for (size_t k = 0U; k < bs / 2U; ++k)
+                        tmp[tlen++] = L'\\';
+                    if ((bs & 1U) != 0U) {
+                        tmp[tlen++] = L'"';
+                    } else {
+                        in_quotes = !in_quotes;
+                    }
+                    ++p;
+                } else {
+                    for (size_t k = 0U; k < bs; ++k)
+                        tmp[tlen++] = L'\\';
+                }
+            } else if (*p == L'"') {
+                if (in_quotes && p[1] == L'"') {
+                    tmp[tlen++] = L'"';
+                    p += 2;
+                } else {
+                    in_quotes = !in_quotes;
+                    ++p;
+                }
+            } else {
+                tmp[tlen++] = *p++;
+            }
+        }
+        tmp[tlen] = L'\0';
+        char *u8 = win_wide_to_utf8_dup(tmp);
+        if (u8 == NULL) {
+            for (int k = 0; k < count; ++k)
+                free(vec[k]);
+            free(vec);
+            free(tmp);
+            return false;
+        }
+        if (count >= cap) {
+            cap *= 2;
+            char **nv = (char **)realloc(vec, (size_t)cap * sizeof(char *));
+            if (nv == NULL) {
+                free(u8);
+                for (int k = 0; k < count; ++k)
+                    free(vec[k]);
+                free(vec);
+                free(tmp);
+                return false;
+            }
+            vec = nv;
+        }
+        vec[count++] = u8;
+    }
+    free(tmp);
+    *argc_out = count;
+    *argv_out = vec;
+    return count > 0;
+}
+#endif
+
+static int freed_main_utf8(int argc, char **argv) {
     FreedUciConfig cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.rules_profile = "project";
@@ -326,15 +425,25 @@ int main(int argc, char **argv) {
         }
     }
 
+    char *env_tb_owned = NULL;
     if (cfg.clockless_tb_dir == NULL) {
+#if defined(_WIN32)
+        const wchar_t *wenv = _wgetenv(L"MAKHOS_CLOCKLESS_TB_DIR");
+        if (wenv != NULL && wenv[0] != L'\0') {
+            env_tb_owned = win_wide_to_utf8_dup(wenv);
+            cfg.clockless_tb_dir = env_tb_owned;
+        }
+#else
         const char *env_tb = getenv("MAKHOS_CLOCKLESS_TB_DIR");
         if (env_tb != NULL && env_tb[0] != '\0') cfg.clockless_tb_dir = env_tb;
+#endif
     }
 
     char err[256] = "";
     const FreedTierOps *ops = select_tier(isa_req, err, sizeof(err));
     if (ops == NULL) {
         fprintf(stderr, "freed: %s\n", err);
+        free(env_tb_owned);
         return 2;
     }
 
@@ -347,6 +456,7 @@ int main(int argc, char **argv) {
             printf(" | model_pin=%.16s", ops->nnue_model_sha256());
         }
         printf("\n");
+        free(env_tb_owned);
         return 0;
     }
 
@@ -360,8 +470,11 @@ int main(int argc, char **argv) {
         }
     }
 
+    int rc = 1;
     if (pos_idx >= argc || strcmp(argv[pos_idx], "uci") == 0) {
-        return freed_uci_run(ops, &cfg);
+        rc = freed_uci_run(ops, &cfg);
+        free(env_tb_owned);
+        return rc;
     }
 
     const char *cmd = argv[pos_idx];
@@ -370,38 +483,68 @@ int main(int argc, char **argv) {
         int depth = FREED_BENCH_DEFAULT_DEPTH;
         if (rem == 2 && !parse_bounded(argv[pos_idx + 1], 1, 24, &depth)) {
             fprintf(stderr, "bench requires DEPTH in 1..24\n");
+            free(env_tb_owned);
             return 1;
         }
-        return freed_cli_bench(ops, &cfg, depth);
+        rc = freed_cli_bench(ops, &cfg, depth);
+        free(env_tb_owned);
+        return rc;
     }
     if (strcmp(cmd, "perft") == 0 && rem == 2) {
         int depth = 0;
         if (!parse_bounded(argv[pos_idx + 1], 1, 15, &depth)) {
             fprintf(stderr, "DEPTH must be an integer in 1..15\n");
+            free(env_tb_owned);
             return 1;
         }
-        return ops->cmd_perft(depth);
+        rc = ops->cmd_perft(depth);
+        free(env_tb_owned);
+        return rc;
     }
     if (strcmp(cmd, "perft-position") == 0 && rem == 3) {
         int depth = 0;
         if (!parse_bounded(argv[pos_idx + 2], 1, 15, &depth)) {
             fprintf(stderr, "DEPTH must be an integer in 1..15\n");
+            free(env_tb_owned);
             return 1;
         }
-        return ops->cmd_position_perft(argv[pos_idx + 1], depth);
+        rc = ops->cmd_position_perft(argv[pos_idx + 1], depth);
+        free(env_tb_owned);
+        return rc;
     }
     if (strcmp(cmd, "moves") == 0 && rem == 2) {
-        return ops->cmd_moves(argv[pos_idx + 1]);
+        rc = ops->cmd_moves(argv[pos_idx + 1]);
+        free(env_tb_owned);
+        return rc;
     }
     if (strcmp(cmd, "moves-state") == 0 && rem == 3) {
         int clk = 0;
         if (!parse_bounded(argv[pos_idx + 2], 0, 200, &clk)) {
             fprintf(stderr, "moves-state requires CLOCK in 0..200\n");
+            free(env_tb_owned);
             return 1;
         }
-        return ops->cmd_move_states(argv[pos_idx + 1], clk);
+        rc = ops->cmd_move_states(argv[pos_idx + 1], clk);
+        free(env_tb_owned);
+        return rc;
     }
 
     print_usage(stderr);
+    free(env_tb_owned);
     return 1;
+}
+
+int main(int argc, char **argv) {
+#if defined(_WIN32)
+    int u8_argc = 0;
+    char **u8_argv = NULL;
+    if (win_get_utf8_argv(&u8_argc, &u8_argv)) {
+        int rc = freed_main_utf8(u8_argc, u8_argv);
+        for (int i = 0; i < u8_argc; ++i)
+            free(u8_argv[i]);
+        free(u8_argv);
+        return rc;
+    }
+#endif
+    return freed_main_utf8(argc, argv);
 }

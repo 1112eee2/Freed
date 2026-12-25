@@ -6,9 +6,11 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Build artifacts, tablebases, and compiled binaries
+# Build artifacts, tablebases, downloaded weights, and compiled binaries
 /build/
 !tools/build/
+model.mknnue
+model.mknnue.tmp
 *.dll
 *.so
 *.dylib
