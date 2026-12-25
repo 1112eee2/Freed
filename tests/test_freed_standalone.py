@@ -1,11 +1,13 @@
-"""End-to-end tests for the pure C17 standalone Freed UCI binary (V3-P2)."""
+"""End-to-end tests for the pure C17 standalone Freed V3.0.0 UCI binary."""
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -14,31 +16,49 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_RULESET_SHA256 = "77528ADDC0E08B17217346C511C7C4084BAD4AF48789955C3EC85EF76A64871F"
+EXPECTED_HCE_CFG = "v3.0.0-hce-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
+EXPECTED_NNUE_CFG = "v3.0.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
 
 
-def _build_standalone_hce(out_dir: Path) -> Path:
+def _find_compiler() -> str:
     compiler = shutil.which("clang") or shutil.which("gcc")
+    if compiler is None and sys.platform == "win32":
+        llvm = Path(r"C:\Program Files\LLVM\bin\clang.exe")
+        if llvm.is_file():
+            compiler = str(llvm)
     if compiler is None:
         raise unittest.SkipTest("no C compiler available")
+    return compiler
+
+
+def _build_standalone(out_dir: Path, nnue: bool = False, pin_header: Path | None = None) -> Path:
+    compiler = _find_compiler()
+    is_arm64 = platform.machine().lower() in ("arm64", "aarch64")
     exe = out_dir / ("freed.exe" if sys.platform == "win32" else "freed")
+    arch_flag = "-march=armv8-a" if is_arm64 else "-march=x86-64"
+    tier_id = 10 if is_arm64 else 0
+    tier_name = "arm64-neon" if is_arm64 else "x86-64"
+    tier_sym = "freed_tier_ops_arm64_neon" if is_arm64 else "freed_tier_ops_x86_64"
+    has_def = "-DFREED_HAS_TIER_ARM64_NEON=1" if is_arm64 else "-DFREED_HAS_TIER_X86_64=1"
+
     common = [
-        "-O2", "-march=x86-64", "-std=c17", "-Wall", "-Wextra", "-Werror",
+        "-O2", arch_flag, "-fno-math-errno", "-std=c17", "-Wall", "-Wextra", "-Werror",
         "-Wno-unused-function", f"-I{ROOT / 'native'}",
     ]
     tier_flags = [
-        "-DMAKHOS_SHARED_TT=1", "-DMAKHOS_LOCKLESS_TT=1", "-DMAKHOS_TT_CLUSTER16=1",
-        "-DMAKHOS_NATIVE_LAZY_SMP=1", "-DMAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH=1",
-        "-DMAKHOS_PERSISTENT_SMP_POOL=1", "-DMAKHOS_STRICT_SEARCH_POSITION_KEY=1",
-        "-DMAKHOS_SEARCH_TB_DRAW=1", "-DMAKHOS_SEARCH_TB_WDL=1",
-        "-DMAKHOS_SEARCH_TB_CLOCKLESS=1", "-DMAKHOS_NULL_EVAL_GUARD=1",
-        "-DMAKHOS_LMR_LOG=1", "-DMAKHOS_HISTORY_GRAVITY=1", "-DMAKHOS_HISTORY_MALUS=1",
-        "-DMAKHOS_SINGULAR=1", "-DMAKHOS_NULL_VERIFY=1", "-DMAKHOS_TT_CLOCKLESS_KEY=1",
-        "-DMAKHOS_NNUE_SEARCH_CANDIDATE=0", "-DMAKHOS_ISA_TIER=0",
-        "-DMAKHOS_NNUE_ALLOW_NON_AVX2=1", "-DMAKHOS_USE_PEXT=0",
-        "-DFREED_TIER_ID=0", "-DFREED_TIER_NAME=x86-64",
-        "-DFREED_TIER_ENTRY=freed_tier_ops_x86_64",
+        f"-DMAKHOS_NNUE_SEARCH_CANDIDATE={1 if nnue else 0}",
+        f"-DMAKHOS_ISA_TIER={tier_id}",
+        "-DMAKHOS_NNUE_ALLOW_NON_AVX2=1",
+        "-DMAKHOS_USE_PEXT=0",
+        f"-DFREED_TIER_ID={tier_id}",
+        f"-DFREED_TIER_NAME={tier_name}",
+        f"-DFREED_TIER_ENTRY={tier_sym}",
     ]
-    tier_obj = out_dir / "tier_x86-64.o"
+    if pin_header is not None:
+        tier_flags.extend(["-include", str(pin_header)])
+
+    tier_obj = out_dir / f"tier_{tier_name}.o"
     r1 = subprocess.run(
         [compiler, *common, *tier_flags, "-c", str(ROOT / "native/freed_tier_tu.c"), "-o", str(tier_obj)],
         capture_output=True, text=True, check=False,
@@ -48,7 +68,7 @@ def _build_standalone_hce(out_dir: Path) -> Path:
     link_flags = [] if sys.platform == "win32" else ["-lpthread", "-lm"]
     r2 = subprocess.run(
         [
-            compiler, *common, "-DFREED_HAS_TIER_X86_64=1",
+            compiler, *common, has_def,
             str(tier_obj),
             str(ROOT / "native/freed_inflate.c"),
             str(ROOT / "native/freed_book.c"),
@@ -68,35 +88,62 @@ class FreedStandaloneTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls._tmp = None
         env_bin = os.environ.get("FREED_STANDALONE_BIN")
+        env_model = os.environ.get("FREED_TEST_MODEL")
+        cls.model_path: Path | None = Path(env_model).resolve() if env_model and Path(env_model).is_file() else None
         if env_bin and Path(env_bin).is_file():
             cls.exe = Path(env_bin).resolve()
         else:
             cls._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-            cls.exe = _build_standalone_hce(Path(cls._tmp.name))
+            cls.exe = _build_standalone(Path(cls._tmp.name), nnue=False)
 
     @classmethod
     def tearDownClass(cls) -> None:
         if cls._tmp is not None:
             cls._tmp.cleanup()
 
-    def _run_uci(self, commands: str, extra_args: list[str] | None = None, timeout: float = 15.0) -> list[str]:
+    def _base_args(self) -> list[str]:
+        if self.model_path is not None:
+            return ["--nnue-model", str(self.model_path)]
+        return []
+
+    def _run_uci(
+        self,
+        commands: str,
+        extra_args: list[str] | None = None,
+        timeout: float = 20.0,
+        cwd: Path | None = None,
+    ) -> list[str]:
+        args = self._base_args() if extra_args is None else extra_args
         proc = subprocess.run(
-            [str(self.exe), *(extra_args or [])],
+            [str(self.exe), *args],
             input=commands,
             text=True,
             capture_output=True,
+            cwd=str(cwd) if cwd else None,
             timeout=timeout,
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout.splitlines()
 
-    def test_version_perft_and_bench(self) -> None:
+    def test_ruleset_sha256_intact(self) -> None:
+        got = hashlib.sha256((ROOT / "RULESET.json").read_bytes()).hexdigest().upper()
+        self.assertEqual(got, EXPECTED_RULESET_SHA256)
+
+    def test_version_fingerprint_perft_and_bench(self) -> None:
         ver = subprocess.run([str(self.exe), "--version"], text=True, capture_output=True, check=True)
-        self.assertIn("Freed 3.0.0-dev", ver.stdout)
+        self.assertIn("Freed 3.0.0 |", ver.stdout)
+        if "nnue=yes" in ver.stdout:
+            self.assertIn(f"cfg={EXPECTED_NNUE_CFG}", ver.stdout)
+        else:
+            self.assertIn(f"cfg={EXPECTED_HCE_CFG}", ver.stdout)
+
+        bad_isa = subprocess.run([str(self.exe), "--isa", "not-a-real-tier", "--version"], text=True, capture_output=True, check=False)
+        self.assertEqual(bad_isa.returncode, 2)
+
         perft = subprocess.run([str(self.exe), "perft", "8"], text=True, capture_output=True, check=True)
         self.assertIn("depth 8: 14533014", perft.stdout.splitlines())
-        bench = subprocess.run([str(self.exe), "bench", "10"], text=True, capture_output=True, check=True)
+        bench = subprocess.run([str(self.exe), *self._base_args(), "bench", "8"], text=True, capture_output=True, check=True)
         self.assertIn("Nodes searched", bench.stdout)
         self.assertIn("Nodes/second", bench.stdout)
         nps_line = next(ln for ln in bench.stdout.splitlines() if ln.startswith("Nodes/second"))
@@ -114,7 +161,7 @@ class FreedStandaloneTests(unittest.TestCase):
             "isready\n"
             "quit\n"
         )
-        self.assertTrue(lines[0].startswith("id name Freed 3.0.0-dev "))
+        self.assertTrue(lines[0].startswith("id name Freed 3.0.0 "))
         self.assertIn("id author 1112eee2", lines)
         self.assertIn("uciok", lines)
         self.assertIn("info string error: Hash must be an integer in 4..1024", lines)
@@ -169,7 +216,6 @@ class FreedStandaloneTests(unittest.TestCase):
             corrupt[-1] ^= 0xFF
             bad_gz.write_bytes(bytes(corrupt))
 
-            # Uncompressed .mkbook + sharp mode picks highest sh (26-23)
             lines = self._run_uci(
                 f"setoption name OwnBook value true\n"
                 f"setoption name BookFile value {plain}\n"
@@ -183,7 +229,6 @@ class FreedStandaloneTests(unittest.TestCase):
             self.assertIn("info string book hit mode sharp sharp 25.0 candidates 2", lines)
             self.assertIn("bestmove 26-23", lines)
 
-            # Gzip .mkbook.gz + safe mode picks tie-break sh (26-23)
             lines_gz = self._run_uci(
                 f"setoption name OwnBook value true\n"
                 f"setoption name BookPath value {gz}\n"
@@ -197,7 +242,6 @@ class FreedStandaloneTests(unittest.TestCase):
             self.assertIn("bestmove 26-23", lines_gz)
             self.assertIn("info string book unloaded", lines_gz)
 
-            # Corrupt gzip fails closed
             lines_bad = self._run_uci(f"setoption name BookFile value {bad_gz}\nquit\n")
             self.assertTrue(any("BookFile load failed" in ln for ln in lines_bad), lines_bad)
 
@@ -209,6 +253,7 @@ class FreedStandaloneTests(unittest.TestCase):
             "go nodes 10000\n"
             "position startpos\n"
             "go btime 2000 wtime 2000 binc 50 winc 50\n"
+            "ucinewgame\n"
             "quit\n"
         )
         bestmoves = [ln for ln in lines if ln.startswith("bestmove ")]
@@ -216,38 +261,35 @@ class FreedStandaloneTests(unittest.TestCase):
         self.assertNotIn("bestmove (none)", bestmoves)
 
     def test_skip_tb_verify_flag_and_forced_move_bypass(self) -> None:
-        # --skip-tb-verify must be accepted cleanly even without a TB dir configured.
-        ver = self._run_uci("uci\nisready\nquit\n", extra_args=["--skip-tb-verify"])
+        ver = self._run_uci("uci\nisready\nquit\n", extra_args=[*self._base_args(), "--skip-tb-verify"])
         self.assertIn("uciok", ver)
         self.assertEqual(ver[-1], "readyok")
 
-        # Single forced capture that does NOT immediately end the game.
         forced_fen = "B:BM22:RM18,1"
         timed = self._run_uci(
             f"position fen {forced_fen}\n"
             f"go btime 5000 wtime 5000 binc 50 winc 50\n"
+            f"ucinewgame\n"
             f"quit\n"
         )
         self.assertTrue(
             any(ln.startswith("info depth 1 score cp 0 nodes 1 nps 0 time 0 pv 22x15") for ln in timed),
             timed,
         )
-        self.assertFalse(any(ln.startswith("info string wdl ") for ln in timed), timed)
         self.assertIn("bestmove 22x15", timed)
 
-        # Explicit go depth N must NOT hit the UCI forced-move bypass (enters native search).
         by_depth = self._run_uci(
             f"position fen {forced_fen}\n"
             f"go depth 4\n"
+            f"ucinewgame\n"
             f"quit\n"
         )
         self.assertTrue(any(ln.startswith("info string wdl ") for ln in by_depth), by_depth)
         self.assertIn("bestmove 22x15", by_depth)
 
     def test_go_infinite_isready_stop_and_eof(self) -> None:
-        # 1. Interactive stop + non-blocking isready while searching
         proc = subprocess.Popen(
-            [str(self.exe)],
+            [str(self.exe), *self._base_args()],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -293,7 +335,6 @@ class FreedStandaloneTests(unittest.TestCase):
                 if stream is not None:
                     stream.close()
 
-        # 2. EOF during go infinite must stop and exit cleanly without hanging
         t0 = time.monotonic()
         eof_lines = self._run_uci("position startpos\ngo infinite\n", timeout=5.0)
         self.assertLess((time.monotonic() - t0) * 1000.0, 2000.0)

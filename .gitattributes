@@ -1,29 +1,10 @@
-# Preserve exact LF line endings for hash-bound contracts, shell scripts, Makefile, and generated headers
+# Preserve exact LF line endings for hash-bound contracts, Makefile, and C headers
 RULESET.json text eol=lf
 Makefile text eol=lf
 *.sh text eol=lf
 native/*.h text eol=lf
+native/core/*.h text eol=lf
 
-# Exclude tests, docs, release metadata, and offline/Windows helper tooling from
-# GitHub Linguist language statistics while keeping the POSIX Makefile and
-# Universal shell bundler visible alongside the C17 engine and Python UCI bridge.
+# Exclude tests and helper scripts from GitHub Linguist statistics
 tests/** linguist-documentation
-releases/** linguist-documentation
-docs/** linguist-documentation
-tools/**/*.ps1 linguist-documentation
-tools/**/*.py linguist-documentation
-
-# Pure-Python reference oracles, differential-verification helpers, and legacy
-# non-native fallback implementations kept for tests and source-only checkouts
-# (the production engine is 100% C17 in native/).
-makhos/search.py linguist-documentation
-makhos/parallel_native.py linguist-documentation
-makhos/eval.py linguist-documentation
-makhos/ranked_tablebase.py linguist-documentation
-makhos/clockless_tablebase.py linguist-documentation
-makhos/native_verify.py linguist-documentation
-makhos/nnue_features.py linguist-documentation
-makhos/native_tablebase.py linguist-documentation
-makhos/clockless_solver.py linguist-documentation
-makhos/compact_tb3.py linguist-documentation
-makhos/exact.py linguist-documentation
+build.ps1 linguist-documentation
