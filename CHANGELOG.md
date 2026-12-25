@@ -14,7 +14,7 @@ Major NNUE architecture, search, Lazy SMP, pure-C17 standalone, and cross-platfo
 - **`SpeedPackV4-NNUE`:** compact hot-weight layout (`508.1 KB` L2-resident), SIMD
   kernels across all 6 x86-64 tiers (`x86-64`, `sse41-popcnt`, `avx2`, `bmi2`,
   `avxvnni`, `avx512vnni`) and 2 ARM64 tiers (`arm64-neon`, `arm64-dotprod`) with
-  0-drift scalar parity verified across every tier.
+  0-drift scalar parity verified across host-supported tiers.
 - **No-TB Endgame & Clock-Row Integrity:** hydrated untrained `<= 6p` Bucket 0 from
   Bucket 3 and pinned clock rows `129..136` to trained clock-0 row `128`, delivering
   `99.67%` draw-holding and `97.67%` win-conversion on unseen `<= 6p` TB-oracle
@@ -33,7 +33,7 @@ Major NNUE architecture, search, Lazy SMP, pure-C17 standalone, and cross-platfo
 - **Stockfish-Grade Pure-C17 Repository:** removed legacy Python wrapper, duplicate C
   build paths, and dead experimental flags; single-binary `freed` / `freed.exe`
   (`KERNEL32.dll`-only on Windows) with baseline-safe CPUID/XGETBV + Zen 1/2 slow-PEXT
-  dispatch, UTF-8 Windows path handling (`GetModuleFileNameW` / `_wfopen_s`),
+  dispatch, UTF-8 Windows path handling (`GetCommandLineW` / `_wfopen_s`),
   executable-relative `model.mknnue` auto-load, and explicit 4 MiB worker stacks on
   both Windows and POSIX/macOS Apple Silicon.
 - **Reproducible Builders & 4-Job CI:** unified `Makefile` (Linux x64 + macOS ARM64,
@@ -48,12 +48,8 @@ Major NNUE architecture, search, Lazy SMP, pure-C17 standalone, and cross-platfo
 - **vs Freed V2 (`v2.0.0`) No-TB Proof (1T/64MB, `0.8s+0.02s`, `project`, zero TB, 1,000 games):**
   **`257W–641D–102L`** (`+155` net, `57.75%`, **`+105.0 ± 21.5 nElo`**, `+54.3 ± 11.3 Elo`,
   `95% LB +43.0`, Penta `[4, 44, 267, 163, 22]`).
-- **vs Future (`hosbase.com`, 12T/512MB, `15s+0.3s`, TB2–6, 100 games):**
+- **vs Future (`hosbase.com`, 12T/512MB, `15s+0.3s`, TB2–6, 100 games — final release benchmarked against HosBase):**
   **100/100 undefeated (`0W–100D–0L`)** — Black `0–48–0`, Red `0–52–0`.
-- **Open-Source Thai Makhos Gauntlet (1T/128MB, `300ms/move`, `project`, zero TB, 200 games):**
-  **`192W–7D–1L`** (`97.75%`, **`+655.3` agg. Elo**, Penta `[0, 0, 2, 5, 93]`, `0` lost pairs,
-  `0/0/0` illegal/TO/crash): AlphaZero `49–1–0`, MakHosFish-E2 `47–3–0`, Limakhos `47–2–1`,
-  next-move `49–1–0`.
 - **12T Multi-Threaded Validation:** 12T H2H vs V2 (`2s+0.05s`, 200g) **`+55.41 ± 48.15 nElo`**
   (`25W–161D–14L`, `0` overruns); Unseen 12T Cold Exam **`78/78` (`100.0%`, `+7.35 ply` deeper)**;
   Standard 12T Cold Exam **`77/78` (`98.72%`)**.
@@ -75,8 +71,6 @@ Major engine, NNUE, multi-ISA, protocol, and tooling release.
 
 ### Verified V2.0.0 Results (Bare — Book OFF)
 - **vs Invincible II (12T/512MB, `60s+1s`):** **100/100 undefeated (`0W–100D–0L`)**
-- **Open-Source Thai Makhos Gauntlet (1T/128MB, `300ms/move`, +TB4–6, 200 games):**
-  **`183W–17D–0L` (`95.75%`, `+541.1` agg. Elo)**
 - **vs Freed V1 (`v1.0.2`) Direct H2H (1T/128MB, `2s+0.05s`, 100 games):**
   **`79W–20D–1L` (`89.00%`, `+363.2 ± 68.2 Elo`, Penta `[0,0,1,20,29]`, 0 lost pairs)**
 
