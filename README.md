@@ -22,6 +22,8 @@ Freed V3 is a standalone **pure C17** UCI engine (`freed` / `freed.exe`, zero Py
 
 ## Verified V3.0.0 Benchmarks (Bare Engine — Book OFF)
 
+![Freed Elo Evolution (v1.0 to v3.0.0)](assets/elo_progression.gif)
+
 | Match | Settings | Score (W–D–L) | Strength / Notes |
 |---|---|---|---|
 | **vs Freed V2 (`v2.0.0`) — TB2–6 Sealed Proof**\* | 1T / 64 MB, `6s+0.06s`, `invincible2`, 8,000 games | **`1,462W – 5,928D – 610L`** (`+852`) | **`+99.76 ± 7.61 nElo`** (`+37.14 ± 2.86 Elo`, `0 LL` vs `30 WW`) |
