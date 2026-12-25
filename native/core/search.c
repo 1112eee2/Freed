@@ -702,7 +702,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
 #endif
 
 #if MAKHOS_TT_CLUSTER16
-    NativeTTEntry entry_snapshot;
+    NativeTTEntry entry_snapshot = {0};
     bool tt_found = false;
     uint16_t tt_move_sig = 0U;
     for (size_t way = 0; way < 4; ++way) {
@@ -1553,7 +1553,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
     MoveList *moves;
 
 #if MAKHOS_TT_CLUSTER16
-    NativeTTEntry entry_snapshot;
+    NativeTTEntry entry_snapshot = {0};
     bool tt_found = false;
     uint16_t tt_move_sig = 0U;
     for (size_t way = 0; way < 4; ++way) {
