@@ -729,9 +729,8 @@ static int validate_header(const uint8_t *encoded, size_t length,
 
 static inline int16_t nnue_ft_weight_i16(const MakhosNnueScalar *model, size_t row, size_t column) {
 #if MAKHOS_NNUE_V9
-    return (row < PSQT_DIMS)
-               ? model->base_weights[row][column]
-               : (int16_t)((int32_t)model->pair_weights[row - PSQT_DIMS][column] << 2);
+    return (row < PSQT_DIMS) ? model->base_weights[row][column]
+                             : (int16_t)((int32_t)model->pair_weights[row - PSQT_DIMS][column] * 4);
 #else
     return (int16_t)model->feature_weights[row][column];
 #endif

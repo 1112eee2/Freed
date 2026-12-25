@@ -21,10 +21,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install clang-format and make
+      - name: Install pinned clang-format (LLVM 22) and make
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format make
+          sudo apt-get install -y --no-install-recommends make python3-pip
+          python3 -m pip install --break-system-packages --quiet clang-format==22.1.5
+          clang-format --version
 
       - name: Verify RULESET.json SHA-256 contract
         run: make check-ruleset

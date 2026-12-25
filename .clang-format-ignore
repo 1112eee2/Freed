@@ -1,4 +1,5 @@
-# Auto-generated and hash-bound contract headers/sources
+# Hash-bound contract headers and unity driver
+native/freed_v3_model_pin.h
 native/makhos_nnue_known_hashes.h
 native/makhos_native.c
 native/makhos_types.h

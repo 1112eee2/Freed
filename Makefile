@@ -89,7 +89,8 @@ endif
 
 STANDALONE_DEPS := $(wildcard native/*.c native/*.h native/*.inl native/core/*.c native/core/*.h native/simd/*.inl)
 
-FORMAT_EXCLUDE := native/makhos_nnue_known_hashes.h \
+FORMAT_EXCLUDE := native/freed_v3_model_pin.h \
+                  native/makhos_nnue_known_hashes.h \
                   native/makhos_native.c \
                   native/makhos_types.h \
                   native/makhos_format.h \
