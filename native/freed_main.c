@@ -1,10 +1,11 @@
 /*
  * Freed V3 Standalone Binary Entrypoint (`freed` / `freed.exe`).
  *
- * Strictly compiled at baseline x86-64 so CPUID + XGETBV + Zen 1/2 slow-PEXT
- * dispatch runs safely before calling any SIMD translation unit.
+ * Strictly compiled at baseline x86-64 (or ARMv8-A) so CPUID + XGETBV +
+ * Zen 1/2 slow-PEXT dispatch runs safely before calling any SIMD tier entry.
  */
 #define _CRT_SECURE_NO_WARNINGS
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,9 @@
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
 #include <windows.h>
 #else
@@ -26,6 +30,45 @@
 #include "freed_uci.h"
 #include "makhos_cpuid_inline.h"
 
+typedef const FreedTierOps *(*FreedTierEntryFn)(void);
+
+typedef struct {
+    const char *name;
+    int isa_tier_id;
+    FreedTierEntryFn entry;
+} FreedTierDesc;
+
+/* Checked in descending preference order; CPU support is verified BEFORE invoking entry(). */
+static const FreedTierDesc COMPILED_TIERS[] = {
+#ifdef FREED_HAS_TIER_AVX512VNNI
+    {"avx512vnni", 5, freed_tier_ops_avx512vnni},
+#endif
+#ifdef FREED_HAS_TIER_AVXVNNI
+    {"avxvnni", 4, freed_tier_ops_avxvnni},
+#endif
+#ifdef FREED_HAS_TIER_BMI2
+    {"bmi2", 3, freed_tier_ops_bmi2},
+#endif
+#ifdef FREED_HAS_TIER_AVX2
+    {"avx2", 2, freed_tier_ops_avx2},
+#endif
+#ifdef FREED_HAS_TIER_SSE41_POPCNT
+    {"sse41-popcnt", 1, freed_tier_ops_sse41_popcnt},
+#endif
+#ifdef FREED_HAS_TIER_X86_64
+    {"x86-64", 0, freed_tier_ops_x86_64},
+#endif
+#ifdef FREED_HAS_TIER_ARM64_DOTPROD
+    {"arm64-dotprod", 11, freed_tier_ops_arm64_dotprod},
+#endif
+#ifdef FREED_HAS_TIER_ARM64_NEON
+    {"arm64-neon", 10, freed_tier_ops_arm64_neon},
+#endif
+#ifdef FREED_HAS_TIER_NATIVE
+    {"native", -1, freed_tier_ops_native},
+#endif
+};
+
 static bool parse_bounded(const char *text, int min_v, int max_v, int *out) {
     char *end = NULL;
     long v = strtol(text, &end, 10);
@@ -34,70 +77,47 @@ static bool parse_bounded(const char *text, int min_v, int max_v, int *out) {
     return true;
 }
 
-static const FreedTierOps *lookup_tier(const char *name) {
-#ifdef FREED_HAS_TIER_AVX512VNNI
-    if (strcmp(name, "avx512vnni") == 0) return freed_tier_ops_avx512vnni();
-#endif
-#ifdef FREED_HAS_TIER_AVXVNNI
-    if (strcmp(name, "avxvnni") == 0) return freed_tier_ops_avxvnni();
-#endif
-#ifdef FREED_HAS_TIER_BMI2
-    if (strcmp(name, "bmi2") == 0) return freed_tier_ops_bmi2();
-#endif
-#ifdef FREED_HAS_TIER_AVX2
-    if (strcmp(name, "avx2") == 0) return freed_tier_ops_avx2();
-#endif
-#ifdef FREED_HAS_TIER_SSE41_POPCNT
-    if (strcmp(name, "sse41-popcnt") == 0) return freed_tier_ops_sse41_popcnt();
-#endif
-#ifdef FREED_HAS_TIER_X86_64
-    if (strcmp(name, "x86-64") == 0) return freed_tier_ops_x86_64();
-#endif
-#ifdef FREED_HAS_TIER_ARM64_DOTPROD
-    if (strcmp(name, "arm64-dotprod") == 0) return freed_tier_ops_arm64_dotprod();
-#endif
-#ifdef FREED_HAS_TIER_ARM64_NEON
-    if (strcmp(name, "arm64-neon") == 0) return freed_tier_ops_arm64_neon();
-#endif
-#ifdef FREED_HAS_TIER_NATIVE
-    if (strcmp(name, "native") == 0) return freed_tier_ops_native();
-#endif
+static const FreedTierDesc *find_tier_desc(const char *name) {
+    for (size_t i = 0U; i < sizeof(COMPILED_TIERS) / sizeof(COMPILED_TIERS[0]); ++i) {
+        if (strcmp(COMPILED_TIERS[i].name, name) == 0) {
+            return &COMPILED_TIERS[i];
+        }
+    }
     return NULL;
+}
+
+static bool tier_desc_supported(uint32_t features, const FreedTierDesc *desc) {
+    if (desc->isa_tier_id < 0) return true;
+    return makhos_cpuid_tier_id_supported(features, desc->isa_tier_id) != 0;
 }
 
 static const FreedTierOps *select_tier(const char *requested, char *err, size_t err_size) {
     uint32_t features = makhos_cpuid_detect_features();
     if (requested == NULL || strcmp(requested, "auto") == 0) {
         const char *detected = makhos_cpuid_tier_from_features(features);
-        const FreedTierOps *ops = lookup_tier(detected);
-        if (ops != NULL) return ops;
-
-        static const char *const fallback[] = {"avx512vnni",    "avxvnni",      "bmi2",
-                                               "avx2",          "sse41-popcnt", "x86-64",
-                                               "arm64-dotprod", "arm64-neon",   "native"};
-        for (size_t i = 0U; i < sizeof(fallback) / sizeof(fallback[0]); ++i) {
-            ops = lookup_tier(fallback[i]);
-            if (ops == NULL) continue;
-            if (strcmp(fallback[i], "native") == 0 ||
-                makhos_cpuid_tier_id_supported(features, ops->isa_tier_id)) {
-                return ops;
+        const FreedTierDesc *desc = find_tier_desc(detected);
+        if (desc != NULL && tier_desc_supported(features, desc)) {
+            return desc->entry();
+        }
+        for (size_t i = 0U; i < sizeof(COMPILED_TIERS) / sizeof(COMPILED_TIERS[0]); ++i) {
+            if (tier_desc_supported(features, &COMPILED_TIERS[i])) {
+                return COMPILED_TIERS[i].entry();
             }
         }
         snprintf(err, err_size, "no compatible ISA tier compiled in this binary");
         return NULL;
     }
 
-    const FreedTierOps *ops = lookup_tier(requested);
-    if (ops == NULL) {
+    const FreedTierDesc *desc = find_tier_desc(requested);
+    if (desc == NULL) {
         snprintf(err, err_size, "ISA tier '%s' is not compiled in this binary", requested);
         return NULL;
     }
-    if (strcmp(requested, "native") != 0 &&
-        !makhos_cpuid_tier_id_supported(features, ops->isa_tier_id)) {
+    if (!tier_desc_supported(features, desc)) {
         snprintf(err, err_size, "host CPU does not support requested ISA tier '%s'", requested);
         return NULL;
     }
-    return ops;
+    return desc->entry();
 }
 
 static void print_usage(FILE *fp) {
@@ -117,7 +137,7 @@ static void print_usage(FILE *fp) {
             "  --tb-dir DIR             Clockless TB2-6 directory for invincible2\n"
             "  --skip-tb-verify         Skip per-file FNV-1a verification when opening clockless "
             "TB2-6\n"
-            "  --version, --info        Print version and dispatched ISA tier\n"
+            "  --version, --info        Print version, ISA tier, and effective config fingerprint\n"
             "  -h, --help               Show this help\n"
             "\n"
             "Commands:\n"
@@ -132,21 +152,41 @@ static void print_usage(FILE *fp) {
 
 static bool file_exists_readable(const char *path) {
     if (path == NULL || path[0] == '\0') return false;
+#if defined(_WIN32)
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (wlen > 0 && wlen <= 4096) {
+        wchar_t wpath[4096];
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wlen) > 0) {
+            FILE *wfp = NULL;
+            if (_wfopen_s(&wfp, wpath, L"rb") == 0 && wfp != NULL) {
+                fclose(wfp);
+                return true;
+            }
+        }
+    }
+    FILE *fp = NULL;
+    if (fopen_s(&fp, path, "rb") != 0 || fp == NULL) return false;
+    fclose(fp);
+    return true;
+#else
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) return false;
     fclose(fp);
     return true;
+#endif
 }
 
-static bool find_adjacent_nnue_model(const char *argv0, char *out, size_t out_size) {
+static bool get_exe_dir_utf8(const char *argv0, char *dir_out, size_t dir_size, char *sep_out) {
     char exe_path[4096];
     exe_path[0] = '\0';
 #if defined(_WIN32)
-    DWORD len = GetModuleFileNameA(NULL, exe_path, (DWORD)(sizeof(exe_path) - 1U));
-    if (len > 0U && len < sizeof(exe_path) - 1U) {
-        exe_path[len] = '\0';
-    } else {
-        exe_path[0] = '\0';
+    wchar_t wexe[4096];
+    DWORD wlen = GetModuleFileNameW(NULL, wexe, (DWORD)(sizeof(wexe) / sizeof(wexe[0]) - 1U));
+    if (wlen > 0U && wlen < (DWORD)(sizeof(wexe) / sizeof(wexe[0]) - 1U)) {
+        wexe[wlen] = L'\0';
+        int ulen =
+            WideCharToMultiByte(CP_UTF8, 0, wexe, -1, exe_path, (int)sizeof(exe_path), NULL, NULL);
+        if (ulen <= 0) exe_path[0] = '\0';
     }
 #elif defined(__linux__)
     ssize_t len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1U);
@@ -169,11 +209,55 @@ static bool find_adjacent_nnue_model(const char *argv0, char *out, size_t out_si
     const char *sep = strrchr(exe_path, '/');
     const char *bsep = strrchr(exe_path, '\\');
     if (bsep != NULL && (sep == NULL || bsep > sep)) sep = bsep;
-    if (sep != NULL) {
-        size_t dir_len = (size_t)(sep - exe_path);
-        if (dir_len + 16U < out_size) {
-            snprintf(out, out_size, "%.*s%cmodel.mknnue", (int)dir_len, exe_path, *sep);
-            if (file_exists_readable(out)) return true;
+    if (sep == NULL) {
+        dir_out[0] = '\0';
+        return false;
+    }
+    size_t dlen = (size_t)(sep - exe_path);
+    if (dlen + 1U > dir_size) {
+        dir_out[0] = '\0';
+        return false;
+    }
+    memcpy(dir_out, exe_path, dlen);
+    dir_out[dlen] = '\0';
+    *sep_out = *sep;
+    return true;
+}
+
+static bool is_relative_path(const char *path) {
+    if (path == NULL || path[0] == '\0') return false;
+    if (path[0] == '/' || path[0] == '\\') return false;
+#if defined(_WIN32)
+    if (path[1] == ':') return false;
+#endif
+    return true;
+}
+
+static bool resolve_nnue_model_path(const char *argv0, const char *requested, char *out,
+                                    size_t out_size) {
+    char exe_dir[4096];
+    char sep = '/';
+    bool have_dir = get_exe_dir_utf8(argv0, exe_dir, sizeof(exe_dir), &sep);
+
+    if (requested != NULL && requested[0] != '\0') {
+        if (file_exists_readable(requested)) {
+            snprintf(out, out_size, "%s", requested);
+            return true;
+        }
+        if (have_dir && is_relative_path(requested)) {
+            int n = snprintf(out, out_size, "%s%c%s", exe_dir, sep, requested);
+            if (n > 0 && (size_t)n < out_size && file_exists_readable(out)) {
+                return true;
+            }
+        }
+        snprintf(out, out_size, "%s", requested);
+        return false;
+    }
+
+    if (have_dir) {
+        int n = snprintf(out, out_size, "%s%cmodel.mknnue", exe_dir, sep);
+        if (n > 0 && (size_t)n < out_size && file_exists_readable(out)) {
+            return true;
         }
     }
     if (file_exists_readable("model.mknnue")) {
@@ -255,18 +339,24 @@ int main(int argc, char **argv) {
     }
 
     if (show_version) {
-        printf("Freed %s | isa=%s | nnue=%s | smp=%s | tb_clockless=%s\n", FREED_VERSION_TEXT,
-               ops->tier_name, ops->nnue_compiled ? "yes" : "no",
-               ops->lazy_smp_compiled ? "yes" : "no", ops->tb_clockless_compiled ? "yes" : "no");
+        printf("Freed %s | isa=%s | nnue=%s | smp=%s | tb_clockless=%s | cfg=%s",
+               FREED_VERSION_TEXT, ops->tier_name, ops->nnue_compiled ? "yes" : "no",
+               ops->lazy_smp_compiled ? "yes" : "no", ops->tb_clockless_compiled ? "yes" : "no",
+               ops->config_fingerprint != NULL ? ops->config_fingerprint : "unknown");
+        if (ops->nnue_compiled && ops->nnue_model_sha256 != NULL) {
+            printf(" | model_pin=%.16s", ops->nnue_model_sha256());
+        }
+        printf("\n");
         return 0;
     }
 
-    char auto_nnue_path[4096];
-    auto_nnue_path[0] = '\0';
-    if (ops->nnue_compiled && cfg.nnue_model_path == NULL) {
-        if (find_adjacent_nnue_model(argc > 0 ? argv[0] : NULL, auto_nnue_path,
-                                     sizeof(auto_nnue_path))) {
-            cfg.nnue_model_path = auto_nnue_path;
+    char resolved_nnue_path[4096];
+    resolved_nnue_path[0] = '\0';
+    if (ops->nnue_compiled) {
+        if (resolve_nnue_model_path(argc > 0 ? argv[0] : NULL, cfg.nnue_model_path,
+                                    resolved_nnue_path, sizeof(resolved_nnue_path)) ||
+            cfg.nnue_model_path != NULL) {
+            cfg.nnue_model_path = resolved_nnue_path;
         }
     }
 

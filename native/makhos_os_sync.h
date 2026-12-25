@@ -290,7 +290,20 @@ static inline bool makhos_os_thread_is_valid(MakhosOsThread t) {
 
 static inline bool makhos_os_thread_create(MakhosOsThread *out, MakhosOsThreadFn fn, void *arg) {
     out->valid = false;
-    if (pthread_create(&out->handle, NULL, fn, arg) != 0) {
+    pthread_attr_t attr;
+    bool have_attr = (pthread_attr_init(&attr) == 0);
+    if (have_attr) {
+        /* macOS defaults secondary thread stacks to 512 KiB; search recurses up to 96 plies. */
+        (void)pthread_attr_setstacksize(&attr, (size_t)4U * 1024U * 1024U);
+    }
+    int rc = pthread_create(&out->handle, have_attr ? &attr : NULL, fn, arg);
+    if (rc != 0 && have_attr) {
+        rc = pthread_create(&out->handle, NULL, fn, arg);
+    }
+    if (have_attr) {
+        (void)pthread_attr_destroy(&attr);
+    }
+    if (rc != 0) {
         return false;
     }
     out->valid = true;

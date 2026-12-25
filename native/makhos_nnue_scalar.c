@@ -3,6 +3,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
@@ -622,6 +632,17 @@ static uint64_t read_le64(const uint8_t *bytes) {
 
 static FILE *open_binary_read(const char *path) {
 #if defined(_WIN32)
+    if (path == NULL) return NULL;
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (wlen > 0 && wlen <= 4096) {
+        wchar_t wpath[4096];
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wlen) > 0) {
+            FILE *wstream = NULL;
+            if (_wfopen_s(&wstream, wpath, L"rb") == 0 && wstream != NULL) {
+                return wstream;
+            }
+        }
+    }
     FILE *stream = NULL;
     if (fopen_s(&stream, path, "rb") != 0) {
         return NULL;

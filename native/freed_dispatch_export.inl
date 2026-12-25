@@ -44,6 +44,7 @@ static int32_t freed_wrap_tbc_verify(void *set, uint32_t index) {
 
 static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
     .tier_name = FREED_TIER_STR(FREED_TIER_NAME),
+    .config_fingerprint = FREED_CONFIG_FINGERPRINT,
     .isa_tier_id = FREED_TIER_ID,
     .nnue_compiled = MAKHOS_NNUE_SEARCH_CANDIDATE ? 1 : 0,
     .lazy_smp_compiled = MAKHOS_NATIVE_LAZY_SMP ? 1 : 0,

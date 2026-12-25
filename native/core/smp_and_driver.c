@@ -134,7 +134,7 @@ static void load_tunables_body(void) {
     if (tune_probcut_margin < 40) tune_probcut_margin = 40;
     if (tune_razor_margin < 40) tune_razor_margin = 40;
 #if MAKHOS_LMR_LOG
-    if (tune_lmr_base != 75 || tune_lmr_div != 225) {
+    if (tune_lmr_base != 75 || tune_lmr_div != 223) {
         for (int depth = 0; depth < 64; ++depth) {
             for (int move = 0; move < 32; ++move) {
                 double reduction = depth < 1 || move < 1

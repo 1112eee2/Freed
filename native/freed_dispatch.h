@@ -22,6 +22,7 @@ typedef void (*FreedInfoCallback)(int depth, int score, uint64_t nodes, uint32_t
 
 typedef struct {
     const char *tier_name;
+    const char *config_fingerprint;
     int isa_tier_id;
     int nnue_compiled;
     int lazy_smp_compiled;

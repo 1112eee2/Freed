@@ -10,7 +10,7 @@
 #include "freed_dispatch.h"
 
 #ifndef FREED_VERSION_TEXT
-#define FREED_VERSION_TEXT "3.0.0-dev"
+#define FREED_VERSION_TEXT "3.0.0"
 #endif
 
 typedef struct {
