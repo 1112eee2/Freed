@@ -76,6 +76,9 @@ $HostFlags = @(
     "-DFREED_HAS_TIER_AVX2=1", "-DFREED_HAS_TIER_BMI2=1",
     "-DFREED_HAS_TIER_AVXVNNI=1", "-DFREED_HAS_TIER_AVX512VNNI=1"
 )
+foreach ($d in $ExtraDefines) {
+    if ($d) { $HostFlags += "-D$d" }
+}
 
 $LinkFlags = @()
 if ($Lto) {
