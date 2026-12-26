@@ -257,7 +257,13 @@ static bool parse_int_strict(const char *text, int64_t min_v, int64_t max_v, int
     return true;
 }
 
-/* Matches TimeManager.allocate_time_bounds_v2 in makhos/search.py identically. */
+/* The TB answers clockless games from 6 pieces down, so V3.0.0 left a median 1.9 s of 6 s unused.
+ * A shorter move horizon spends that time while it still matters. 0 restores V3.0.0 timing. */
+#ifndef MAKHOS_EARLY_TIME
+#define MAKHOS_EARLY_TIME 1
+#endif
+#define MAKHOS_EARLY_TIME_HORIZON 0.77
+
 static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, int moves_to_go,
                                    int pieces, bool clock_off, int *out_soft_ms, int *out_max_ms) {
     if (my_time_ms <= 0) {
@@ -283,6 +289,9 @@ static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, 
         mtg = 11.5;
         opt_ratio = 0.62;
     }
+#if MAKHOS_EARLY_TIME
+    if (clock_off && !has_mtg) mtg *= MAKHOS_EARLY_TIME_HORIZON;
+#endif
     double buffer_ms = my_time_ms * 0.10;
     if (buffer_ms > 140.0) buffer_ms = 140.0;
     double usable_ms = my_time_ms - buffer_ms;
