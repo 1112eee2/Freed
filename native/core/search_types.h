@@ -863,8 +863,7 @@ typedef struct {
     bool filtered_history_ready;
     bool has_sub_root_history;
     Position line[MAKHOS_SEARCH_MAX_PLY + 1];
-    MakhosPackedMove killers[MAKHOS_SEARCH_MAX_PLY][2];
-    uint8_t killer_count[MAKHOS_SEARCH_MAX_PLY];
+    uint16_t killers[MAKHOS_SEARCH_MAX_PLY][2];
     int32_t history[3][32][32];
     uint64_t cached_root_key;
     Move cached_root_best;

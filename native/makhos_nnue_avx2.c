@@ -3201,8 +3201,8 @@ evaluate_sparse_l1_l2_avx2(const MakhosNnueIncrementalModel *MAKHOS_NNUE_RESTRIC
     }
 
     /* Compute skip-connection output dot right away so hidden_vec0 & svec0 die inside L2!
-     * Sequential hc -> hs branchless transposed L2 keeps peak live YMMs <= 8 (0 YMM spills,
-     * minimal Win64 callee-save XMM pressure, 0 store-to-load stalls, 0 vphaddd, 0 vpermq). */
+     * Paired hc/hs lane broadcasts into transposed L2 keep live ranges short and peak YMMs <= 8
+     * (0 YMM spills on both AVX2 and BMI2, 0 store-to-load stalls, 0 vphaddd, 0 vpermq). */
     const int8_t *ow = inc_model->output_weights_perm[bucket];
     __m256i out_sum = dpbusd_avx2_tier(
         _mm256_setzero_si256(), hidden_vec0,
@@ -3227,28 +3227,27 @@ evaluate_sparse_l1_l2_avx2(const MakhosNnueIncrementalModel *MAKHOS_NNUE_RESTRIC
         l2_acc1 = dpbusd_avx2_tier(                                                                \
             l2_acc1, xv_, _mm256_load_si256((const __m256i *)(const void *)(wv_ + 32U)), ones);    \
     } while (0)
+    /* Pair the same lane of both inputs to shorten broadcast-index live ranges. */
     {
         __m128i hc_lo = _mm256_castsi256_si128(hidden_vec0);
-        V4_AVX2_L2_ONE(hc_lo, 0, 0U);
-        V4_AVX2_L2_ONE(hc_lo, 1, 1U);
-        V4_AVX2_L2_ONE(hc_lo, 2, 2U);
-        V4_AVX2_L2_ONE(hc_lo, 3, 3U);
-        __m128i hc_hi = _mm256_extracti128_si256(hidden_vec0, 1);
-        V4_AVX2_L2_ONE(hc_hi, 0, 4U);
-        V4_AVX2_L2_ONE(hc_hi, 1, 5U);
-        V4_AVX2_L2_ONE(hc_hi, 2, 6U);
-        V4_AVX2_L2_ONE(hc_hi, 3, 7U);
-    }
-    {
         __m128i hs_lo = _mm256_castsi256_si128(svec0);
+        V4_AVX2_L2_ONE(hc_lo, 0, 0U);
         V4_AVX2_L2_ONE(hs_lo, 0, 8U);
+        V4_AVX2_L2_ONE(hc_lo, 1, 1U);
         V4_AVX2_L2_ONE(hs_lo, 1, 9U);
+        V4_AVX2_L2_ONE(hc_lo, 2, 2U);
         V4_AVX2_L2_ONE(hs_lo, 2, 10U);
+        V4_AVX2_L2_ONE(hc_lo, 3, 3U);
         V4_AVX2_L2_ONE(hs_lo, 3, 11U);
+        __m128i hc_hi = _mm256_extracti128_si256(hidden_vec0, 1);
         __m128i hs_hi = _mm256_extracti128_si256(svec0, 1);
+        V4_AVX2_L2_ONE(hc_hi, 0, 4U);
         V4_AVX2_L2_ONE(hs_hi, 0, 12U);
+        V4_AVX2_L2_ONE(hc_hi, 1, 5U);
         V4_AVX2_L2_ONE(hs_hi, 1, 13U);
+        V4_AVX2_L2_ONE(hc_hi, 2, 6U);
         V4_AVX2_L2_ONE(hs_hi, 2, 14U);
+        V4_AVX2_L2_ONE(hc_hi, 3, 7U);
         V4_AVX2_L2_ONE(hs_hi, 3, 15U);
     }
 #undef V4_AVX2_L2_ONE

@@ -385,7 +385,6 @@ static int clear_native_search(void *handle, bool clear_tt) {
     memset(context->nnue_memo, 0, sizeof(context->nnue_memo));
 #endif
     memset(context->killers, 0, sizeof(context->killers));
-    memset(context->killer_count, 0, sizeof(context->killer_count));
     memset(context->history, 0, sizeof(context->history));
     context->has_cached_root_best = false;
     context->last_root_score = 0;
@@ -765,8 +764,6 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
                     lazy->workers[hi].smp_has_warmup_score = true;
                     memcpy(lazy->workers[hi].history, w0->history, sizeof(w0->history));
                     memcpy(lazy->workers[hi].killers, w0->killers, sizeof(w0->killers));
-                    memcpy(lazy->workers[hi].killer_count, w0->killer_count,
-                           sizeof(w0->killer_count));
                 }
             }
         }

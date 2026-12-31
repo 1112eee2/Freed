@@ -487,10 +487,30 @@ static bool v3b_generate_captures_buf(const Position *position, Move *MAKHOS_RES
                                            out_moves, out_count, out_cap);
 }
 
-static inline bool v3b_emit_quiet_move(const Position *position, uint8_t player, int square,
-                                       int landing, bool king, uint32_t skip_from_to,
-                                       Move *MAKHOS_RESTRICT out_moves,
-                                       uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap) {
+/* At most one unobstructed origin per direction can reach each empty square. */
+enum { V3B_MAX_QUIETS = 32 * 4 };
+
+static inline uint16_t v3b_quiet_id(int from, int to, bool promotes) {
+    return (uint16_t)(from | (to << 5) | (promotes << 10));
+}
+
+static inline void v3b_quiet_metadata(uint16_t id, Move *m) {
+    m->path[0] = (uint8_t)(id & 31U);
+    m->path[1] = (uint8_t)((id >> 5) & 31U);
+    m->path_len = 2;
+    m->capture_count = 0;
+    m->promotes = (uint8_t)(id >> 10);
+}
+
+static inline void v3b_expand_quiet(const Position *position, uint16_t id, Move *m) {
+    v3b_quiet_metadata(id, m);
+    bool king = (position->kings & bit_at(m->path[0])) != 0U;
+    m->next = quiet_move(*position, position->turn, m->path[0], m->path[1], king, m->promotes);
+}
+
+static inline bool v3b_emit_quiet_id(uint8_t player, int square, int landing, bool king,
+                                     uint32_t skip_from_to, uint16_t *MAKHOS_RESTRICT ids,
+                                     uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap) {
     if (MAKHOS_UNLIKELY((((uint32_t)square << 5) | (uint32_t)landing) == skip_from_to)) {
         return true;
     }
@@ -499,18 +519,12 @@ static inline bool v3b_emit_quiet_move(const Position *position, uint8_t player,
         return false;
     }
     bool promotes = !king && (player == RED ? landing >= 28 : landing < 4);
-    Move *m = &out_moves[idx];
-    m->path[0] = (uint8_t)square;
-    m->path[1] = (uint8_t)landing;
-    m->path_len = 2;
-    m->capture_count = 0;
-    m->promotes = promotes ? 1 : 0;
-    m->next = quiet_move(*position, player, square, landing, king, promotes);
+    ids[idx] = v3b_quiet_id(square, landing, promotes);
     *out_count = idx + 1U;
     return true;
 }
 
-static bool v3b_generate_quiet_buf(const Position *position, Move *MAKHOS_RESTRICT out_moves,
+static bool v3b_generate_quiet_ids(const Position *position, uint16_t *MAKHOS_RESTRICT ids,
                                    uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap,
                                    uint32_t skip_from_to) {
     uint8_t player = position->turn;
@@ -524,9 +538,8 @@ static bool v3b_generate_quiet_buf(const Position *position, Move *MAKHOS_RESTRI
             uint32_t targets = man_targets[square] & empty;
             while (targets != 0U) {
                 int landing = pop_lsb(&targets);
-                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_move(position, player, square, landing, false,
-                                                         skip_from_to, out_moves, out_count,
-                                                         out_cap))) {
+                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_id(player, square, landing, false, skip_from_to,
+                                                       ids, out_count, out_cap))) {
                     return false;
                 }
             }
@@ -538,37 +551,51 @@ static bool v3b_generate_quiet_buf(const Position *position, Move *MAKHOS_RESTRI
             uint32_t r0 = mq & lt_mask;
             while (r0 != 0U) {
                 int landing = pop_msb(&r0);
-                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_move(position, player, square, landing, true,
-                                                         skip_from_to, out_moves, out_count,
-                                                         out_cap)))
+                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_id(player, square, landing, true, skip_from_to,
+                                                       ids, out_count, out_cap)))
                     return false;
             }
             uint32_t r1 = aq & lt_mask;
             while (r1 != 0U) {
                 int landing = pop_msb(&r1);
-                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_move(position, player, square, landing, true,
-                                                         skip_from_to, out_moves, out_count,
-                                                         out_cap)))
+                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_id(player, square, landing, true, skip_from_to,
+                                                       ids, out_count, out_cap)))
                     return false;
             }
             uint32_t r2 = aq & gt_mask;
             while (r2 != 0U) {
                 int landing = pop_lsb(&r2);
-                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_move(position, player, square, landing, true,
-                                                         skip_from_to, out_moves, out_count,
-                                                         out_cap)))
+                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_id(player, square, landing, true, skip_from_to,
+                                                       ids, out_count, out_cap)))
                     return false;
             }
             uint32_t r3 = mq & gt_mask;
             while (r3 != 0U) {
                 int landing = pop_lsb(&r3);
-                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_move(position, player, square, landing, true,
-                                                         skip_from_to, out_moves, out_count,
-                                                         out_cap)))
+                if (MAKHOS_UNLIKELY(!v3b_emit_quiet_id(player, square, landing, true, skip_from_to,
+                                                       ids, out_count, out_cap)))
                     return false;
             }
         }
     }
+    return true;
+}
+
+static bool v3b_generate_quiet_buf(const Position *position, Move *MAKHOS_RESTRICT out_moves,
+                                   uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap,
+                                   uint32_t skip_from_to) {
+    uint16_t ids[V3B_MAX_QUIETS];
+    uint32_t count = 0;
+    if (*out_count > out_cap) return false;
+    uint32_t remaining = out_cap - *out_count;
+    if (!v3b_generate_quiet_ids(position, ids, &count,
+                                remaining < V3B_MAX_QUIETS ? remaining : V3B_MAX_QUIETS,
+                                skip_from_to))
+        return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        v3b_expand_quiet(position, ids[i], &out_moves[*out_count + i]);
+    }
+    *out_count += count;
     return true;
 }
 
@@ -620,25 +647,15 @@ static inline bool v3b_ensure_move_arena(NativeSearchContext *context) {
     return true;
 }
 
-static bool v3b_generate_moves_arena(NativeSearchContext *context, const Position *position,
-                                     int ply, uint32_t capturers, const Move *prefilled_first,
-                                     uint32_t skip_from_to, Move **out_moves, uint32_t *out_count) {
+static bool v3b_generate_captures_arena(NativeSearchContext *context, const Position *position,
+                                        int ply, uint32_t capturers, Move **out_moves,
+                                        uint32_t *out_count) {
     if (!v3b_ensure_move_arena(context)) return false;
     if (MAKHOS_LIKELY(context->move_arena_top <= MAX_MOVES - 256U)) {
         Move *buf = &context->move_arena[context->move_arena_top];
         uint32_t cap = MAX_MOVES - context->move_arena_top;
         uint32_t count = 0U;
-        bool ok;
-        if (capturers != 0U) {
-            ok = v3b_generate_captures_from_mask(position, capturers, buf, &count, cap);
-        } else {
-            if (prefilled_first != NULL) {
-                buf[0] = *prefilled_first;
-                count = 1U;
-            }
-            ok = v3b_generate_quiet_buf(position, buf, &count, cap, skip_from_to);
-        }
-        if (MAKHOS_LIKELY(ok)) {
+        if (MAKHOS_LIKELY(v3b_generate_captures_from_mask(position, capturers, buf, &count, cap))) {
             context->move_arena_top += count;
             *out_moves = buf;
             *out_count = count;
@@ -656,17 +673,8 @@ static bool v3b_generate_moves_arena(NativeSearchContext *context, const Positio
     }
     Move *buf = context->workspace[ply]->moves;
     uint32_t count = 0U;
-    bool ok;
-    if (capturers != 0U) {
-        ok = v3b_generate_captures_from_mask(position, capturers, buf, &count, MAX_MOVES);
-    } else {
-        if (prefilled_first != NULL) {
-            buf[0] = *prefilled_first;
-            count = 1U;
-        }
-        ok = v3b_generate_quiet_buf(position, buf, &count, MAX_MOVES, skip_from_to);
-    }
-    if (MAKHOS_UNLIKELY(!ok)) {
+    if (MAKHOS_UNLIKELY(
+            !v3b_generate_captures_from_mask(position, capturers, buf, &count, MAX_MOVES))) {
         context->allocation_failed = true;
         context->stopped = true;
         return false;

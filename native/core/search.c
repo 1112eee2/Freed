@@ -1,25 +1,44 @@
-static int move_order_weight(NativeSearchContext *context, Position position, const Move *move,
-                             const Move *tt_move, int ply) {
-    if (tt_move != NULL && same_move(move, tt_move)) return 10000000;
+/* Every quiet move has exactly two distinct squares, so zero is an empty slot. */
+static inline uint16_t quiet_killer_id(const Move *move) {
+    return v3b_quiet_id(move->path[0], move->path[1], move->promotes);
+}
+
+static inline int32_t quiet_order_weight(const NativeSearchContext *context, uint8_t turn,
+                                         uint16_t id, int ply) {
+    if (id >> 10) return 500000;
+    if (ply < MAKHOS_SEARCH_MAX_PLY) {
+        if (context->killers[ply][0] == id) return 100000;
+        if (context->killers[ply][1] == id) return 50000;
+    }
+    return context->history[turn][id & 31U][(id >> 5) & 31U];
+}
+
+static inline int32_t move_order_weight_no_tt_ptr(const NativeSearchContext *context,
+                                                  const Position *position, const Move *move,
+                                                  int ply) {
     if (move->capture_count > 0) {
         int king_captures = 0;
         for (uint8_t index = 0; index < move->capture_count; ++index) {
-            if ((position.kings & bit_at(move->captured[index])) != 0) {
+            if ((position->kings & bit_at(move->captured[index])) != 0U) {
                 ++king_captures;
             }
         }
         return 1000000 + move->capture_count * 10000 + king_captures * 100;
     }
-    if (move->promotes) return 500000;
-    if (ply < MAKHOS_SEARCH_MAX_PLY) {
-        for (uint8_t index = 0; index < context->killer_count[ply]; ++index) {
-            if (same_packed_killer(move, &context->killers[ply][index])) {
-                return index == 0 ? 100000 : 50000;
-            }
-        }
-    }
-    int32_t score = context->history[position.turn][move->path[0]][move->path[move->path_len - 1]];
-    return score;
+    return quiet_order_weight(context, position->turn, quiet_killer_id(move), ply);
+}
+
+static inline Move *v3b_selected_move(const Position *position, Move *captures,
+                                      const uint16_t *quiets, uint32_t index, Move *scratch) {
+    if (captures != NULL) return &captures[index];
+    v3b_expand_quiet(position, quiets[index], scratch);
+    return scratch;
+}
+
+static int move_order_weight(NativeSearchContext *context, Position position, const Move *move,
+                             const Move *tt_move, int ply) {
+    if (tt_move != NULL && same_move(move, tt_move)) return 10000000;
+    return move_order_weight_no_tt_ptr(context, &position, move, ply);
 }
 
 static void order_search_moves(NativeSearchContext *context, Position position, Move *moves,
@@ -42,30 +61,6 @@ static void order_search_moves(NativeSearchContext *context, Position position, 
         moves[cursor] = candidate;
         context->order_scores[cursor] = candidate_weight;
     }
-}
-
-static void record_search_cutoff(NativeSearchContext *context, Position position, const Move *move,
-                                 int depth, int ply) {
-    if (move->capture_count > 0 || ply >= MAKHOS_SEARCH_MAX_PLY) return;
-    if (context->killer_count[ply] == 0 || !same_packed_killer(move, &context->killers[ply][0])) {
-        if (context->killer_count[ply] > 0) {
-            context->killers[ply][1] = context->killers[ply][0];
-        }
-        pack_move(&context->killers[ply][0], move);
-        if (context->killer_count[ply] < 2) ++context->killer_count[ply];
-    }
-    int32_t *history =
-        &context->history[position.turn][move->path[0]][move->path[move->path_len - 1]];
-#if MAKHOS_HISTORY_GRAVITY
-    int bonus = depth * depth * HISTORY_BONUS_SCALE;
-    if (bonus > MAKHOS_HISTORY_GRAVITY_MAX) {
-        bonus = MAKHOS_HISTORY_GRAVITY_MAX;
-    }
-    *history += bonus - (*history * bonus) / MAKHOS_HISTORY_GRAVITY_MAX;
-#else
-    int bonus = depth * depth;
-    *history = *history > 1000000 - bonus ? 1000000 : *history + bonus;
-#endif
 }
 
 #if MAKHOS_HISTORY_MALUS
@@ -97,29 +92,6 @@ static inline uint64_t v3b_pack_order_key(int32_t weight, uint32_t orig_idx) {
 
 static inline uint32_t v3b_unpack_order_idx(uint64_t key) {
     return 4095U - (uint32_t)(key & UINT64_C(4095));
-}
-
-static inline int32_t move_order_weight_no_tt_ptr(const NativeSearchContext *context,
-                                                  const Position *position, const Move *move,
-                                                  int ply) {
-    if (move->capture_count > 0) {
-        int king_captures = 0;
-        for (uint8_t index = 0; index < move->capture_count; ++index) {
-            if ((position->kings & bit_at(move->captured[index])) != 0U) {
-                ++king_captures;
-            }
-        }
-        return 1000000 + move->capture_count * 10000 + king_captures * 100;
-    }
-    if (move->promotes) return 500000;
-    if (ply < MAKHOS_SEARCH_MAX_PLY) {
-        for (uint8_t index = 0; index < context->killer_count[ply]; ++index) {
-            if (same_packed_killer(move, &context->killers[ply][index])) {
-                return index == 0 ? 100000 : 50000;
-            }
-        }
-    }
-    return context->history[position->turn][move->path[0]][move->path[move->path_len - 1]];
 }
 
 static inline uint64_t *v3b_order_keys_buf(NativeSearchContext *context, uint32_t move_count,
@@ -156,12 +128,10 @@ static inline uint32_t v3b_pick_best_move_idx(uint64_t *keys, uint32_t index, ui
 static inline void record_search_cutoff_ptr(NativeSearchContext *context, const Position *position,
                                             const Move *move, int depth, int ply) {
     if (move->capture_count > 0 || ply >= MAKHOS_SEARCH_MAX_PLY) return;
-    if (context->killer_count[ply] == 0 || !same_packed_killer(move, &context->killers[ply][0])) {
-        if (context->killer_count[ply] > 0) {
-            context->killers[ply][1] = context->killers[ply][0];
-        }
-        pack_move(&context->killers[ply][0], move);
-        if (context->killer_count[ply] < 2) ++context->killer_count[ply];
+    uint16_t id = quiet_killer_id(move);
+    if (context->killers[ply][0] != id) {
+        context->killers[ply][1] = context->killers[ply][0];
+        context->killers[ply][0] = id;
     }
     int32_t *history =
         &context->history[position->turn][move->path[0]][move->path[move->path_len - 1]];
@@ -179,17 +149,16 @@ static inline void record_search_cutoff_ptr(NativeSearchContext *context, const 
 
 #if MAKHOS_HISTORY_MALUS
 static inline void apply_history_malus_keys_ptr(NativeSearchContext *context,
-                                                const Position *position, const Move *moves,
+                                                const Position *position, const uint16_t *quiets,
                                                 const uint64_t *keys, uint32_t tried, int depth) {
     int bonus = depth * depth * HISTORY_MALUS_SCALE;
     if (bonus > MAKHOS_HISTORY_GRAVITY_MAX) {
         bonus = MAKHOS_HISTORY_GRAVITY_MAX;
     }
     for (uint32_t index = 0U; index < tried; ++index) {
-        const Move *move = &moves[v3b_unpack_order_idx(keys[index])];
-        if (move->capture_count > 0 || move->promotes) continue;
-        int32_t *history =
-            &context->history[position->turn][move->path[0]][move->path[move->path_len - 1]];
+        uint16_t id = quiets[v3b_unpack_order_idx(keys[index])];
+        if (id >> 10) continue;
+        int32_t *history = &context->history[position->turn][id & 31U][(id >> 5) & 31U];
         *history += -bonus - (*history * bonus) / MAKHOS_HISTORY_GRAVITY_MAX;
     }
 }
@@ -1058,6 +1027,9 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         singular_tt_score < MAKHOS_SEARCH_MATE - 1000;
 #endif
 
+    uint16_t quiets[V3B_MAX_QUIETS];
+    uint32_t skip_ft = UINT32_MAX;
+    Move scratch = {0};
     Move *moves = NULL;
     uint32_t move_count = 0U;
     uint64_t local_keys[64];
@@ -1132,39 +1104,24 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             record_search_cutoff_ptr(context, position, &staged_tt_move, depth, ply);
             goto v3b_store_tt;
         }
-        /* Staged quiet TT move did not cut off: generate remaining quiet moves
-         * with staged_tt_move placed at moves[0] so malus covers index 0. */
-        saved_arena_top = context->move_arena_top;
-        uint32_t skip_ft =
-            ((uint32_t)staged_tt_move.path[0] << 5) | (uint32_t)staged_tt_move.path[1];
-        if (!v3b_generate_moves_arena(context, position, ply, 0U, &staged_tt_move, skip_ft, &moves,
-                                      &move_count)) {
-            context->move_arena_top = saved_arena_top;
-            return 0;
-        }
-        if (move_count <= 1U) {
-            context->move_arena_top = saved_arena_top;
-            goto v3b_store_tt;
-        }
-        keys = v3b_order_keys_buf(context, move_count, local_keys);
-        if (MAKHOS_UNLIKELY(keys == NULL)) {
-            context->move_arena_top = saved_arena_top;
-            return 0;
-        }
-        keys[0] = v3b_pack_order_key(10000000, 0U);
-        for (uint32_t i = 1U; i < move_count; ++i) {
-            int32_t w = move_order_weight_no_tt_ptr(context, position, &moves[i], ply);
-            keys[i] = v3b_pack_order_key(w, i);
-        }
-        start_index = 1U;
-        sorted_upto = 1U;
-    } else
+        /* Keep the staged move at index zero for the history malus. Score its siblings
+         * only after the subtree has updated history, just as for a full Move list. */
+        quiets[0] = quiet_killer_id(&staged_tt_move);
+        skip_ft = ((uint32_t)staged_tt_move.path[0] << 5) | (uint32_t)staged_tt_move.path[1];
+        move_count = start_index = sorted_upto = 1U;
+    }
 #endif
     {
-        saved_arena_top = context->move_arena_top;
-        if (!v3b_generate_moves_arena(context, position, ply, capturers, NULL, UINT32_MAX, &moves,
-                                      &move_count)) {
-            context->move_arena_top = saved_arena_top;
+        if (has_cap) {
+            if (!v3b_generate_captures_arena(context, position, ply, capturers, &moves,
+                                             &move_count)) {
+                context->move_arena_top = saved_arena_top;
+                return 0;
+            }
+        } else if (!v3b_generate_quiet_ids(position, quiets, &move_count, V3B_MAX_QUIETS,
+                                           skip_ft)) {
+            context->allocation_failed = true;
+            context->stopped = true;
             return 0;
         }
         if (MAKHOS_UNLIKELY(move_count == 0U)) {
@@ -1172,6 +1129,9 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             context->pv_length[ply] = 0;
             return -MAKHOS_SEARCH_MATE + ply;
         }
+#if MAKHOS_TT_CLUSTER16
+        if (move_count == start_index) goto v3b_store_tt;
+#endif
         keys = v3b_order_keys_buf(context, move_count, local_keys);
         if (MAKHOS_UNLIKELY(keys == NULL)) {
             context->move_arena_top = saved_arena_top;
@@ -1179,16 +1139,31 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         }
 #if MAKHOS_TT_CLUSTER16
         int32_t tt_move_idx = -1;
-        for (uint32_t i = 0U; i < move_count; ++i) {
-            int32_t w;
-            if (tt_move_sig != 0U && tt_move_idx < 0 &&
-                encode_tt16_move(&moves[i]) == tt_move_sig) {
-                tt_move_idx = (int32_t)i;
-                w = 10000000;
-            } else {
-                w = move_order_weight_no_tt_ptr(context, position, &moves[i], ply);
+        if (has_cap) {
+            for (uint32_t i = 0U; i < move_count; ++i) {
+                int32_t w;
+                if (tt_move_sig != 0U && tt_move_idx < 0 &&
+                    encode_tt16_move(&moves[i]) == tt_move_sig) {
+                    tt_move_idx = (int32_t)i;
+                    w = 10000000;
+                } else {
+                    w = move_order_weight_no_tt_ptr(context, position, &moves[i], ply);
+                }
+                keys[i] = v3b_pack_order_key(w, i);
             }
-            keys[i] = v3b_pack_order_key(w, i);
+        } else {
+            if (start_index) keys[0] = v3b_pack_order_key(10000000, 0U);
+            for (uint32_t i = start_index; i < move_count; ++i) {
+                uint16_t id = quiets[i];
+                /* TT16 reserves bits 10..12 for the capture count. */
+                uint16_t sig = (uint16_t)((id & 1023U) | ((id >> 10) << 13));
+                int32_t w = quiet_order_weight(context, position->turn, id, ply);
+                if (sig == tt_move_sig) {
+                    tt_move_idx = (int32_t)i;
+                    w = 10000000;
+                }
+                keys[i] = v3b_pack_order_key(w, i);
+            }
         }
 #if MAKHOS_PROBCUT
         if (ply > 0 && !is_pv && depth >= 5 && has_cap && move_count >= 1U &&
@@ -1264,7 +1239,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             for (uint32_t sidx = 1U; sidx < move_count; ++sidx) {
                 uint32_t mi = v3b_pick_best_move_idx(keys, sidx, move_count);
                 sorted_upto = sidx + 1U;
-                Move *move = &moves[mi];
+                Move *move = v3b_selected_move(position, moves, quiets, mi, &scratch);
                 uint64_t child_key;
                 size_t child_tt_index;
                 bool child_has_key;
@@ -1310,12 +1285,14 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
         }
         int32_t tt_move_idx = -1;
         for (uint32_t i = 0U; i < move_count; ++i) {
+            if (!has_cap) v3b_quiet_metadata(quiets[i], &scratch);
+            const Move *candidate = has_cap ? &moves[i] : &scratch;
             int32_t w;
-            if (tt_move != NULL && tt_move_idx < 0 && same_move(&moves[i], tt_move)) {
+            if (tt_move != NULL && tt_move_idx < 0 && same_move(candidate, tt_move)) {
                 tt_move_idx = (int32_t)i;
                 w = 10000000;
             } else {
-                w = move_order_weight_no_tt_ptr(context, position, &moves[i], ply);
+                w = move_order_weight_no_tt_ptr(context, position, candidate, ply);
             }
             keys[i] = v3b_pack_order_key(w, i);
         }
@@ -1333,7 +1310,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             for (uint32_t sidx = 1U; sidx < move_count; ++sidx) {
                 uint32_t mi = v3b_pick_best_move_idx(keys, sidx, move_count);
                 sorted_upto = sidx + 1U;
-                Move *move = &moves[mi];
+                Move *move = v3b_selected_move(position, moves, quiets, mi, &scratch);
                 uint64_t child_key;
                 size_t child_tt_index;
                 bool child_has_key;
@@ -1367,16 +1344,12 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
 
 #if MAKHOS_V4_SPSA60K
     bool lmr_threat = false;
-    if (!has_cap && depth >= 3) {
-        Position flipped = *position;
-        flipped.turn = other(position->turn);
-        lmr_threat = fast_has_capture_bitboard_ptr(&flipped);
-    }
+    bool lmr_threat_ready = false;
 #endif
     for (uint32_t index = start_index; index < move_count; ++index) {
         uint32_t mi = (index < sorted_upto) ? v3b_unpack_order_idx(keys[index])
                                             : v3b_pick_best_move_idx(keys, index, move_count);
-        Move *move = &moves[mi];
+        Move *move = v3b_selected_move(position, moves, quiets, mi, &scratch);
         int score;
         if (index == 0U) {
             int ext = 0;
@@ -1402,12 +1375,23 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             int reduction = 0;
             if (quiet && index >= 2U && depth >= 3) {
 #if MAKHOS_V4_SPSA60K
+                if (!lmr_threat_ready) {
+                    Position flipped = *position;
+                    flipped.turn = other(position->turn);
+                    lmr_threat = fast_has_capture_bitboard_ptr(&flipped);
+                    lmr_threat_ready = true;
+                }
                 int red100 = (int)
                     v4_lmr_x100_table[depth < 64 ? depth : 63][index + 1U < 32U ? index + 1U : 31U];
                 if (beta - alpha > 1) red100 -= 66;
-                if (fast_has_capture_bitboard_ptr(&move->next)) red100 += 32;
                 if (lmr_threat) red100 -= 31;
-                reduction = red100 > 0 ? red100 / 100 : 0;
+                int r_lo = red100 > 0 ? red100 / 100 : 0;
+                int r_hi = (red100 + 32) > 0 ? (red100 + 32) / 100 : 0;
+                int r_max = depth - 2;
+                if (r_lo > r_max) r_lo = r_max;
+                if (r_hi > r_max) r_hi = r_max;
+                reduction =
+                    (r_hi != r_lo && fast_has_capture_bitboard_ptr(&move->next)) ? r_hi : r_lo;
 #else
                 reduction = LMR_TABLE[depth < 64 ? depth : 63][index + 1U < 32U ? index + 1U : 31U];
                 if (beta - alpha > 1 && reduction > 0) --reduction;
@@ -1482,7 +1466,7 @@ static int native_negamax_ptr(NativeSearchContext *context, const Position *posi
             record_search_cutoff_ptr(context, position, move, depth, ply);
 #if MAKHOS_HISTORY_MALUS
             if (move->capture_count == 0 && ply < MAKHOS_SEARCH_MAX_PLY) {
-                apply_history_malus_keys_ptr(context, position, moves, keys, index, depth);
+                apply_history_malus_keys_ptr(context, position, quiets, keys, index, depth);
             }
 #endif
             break;
@@ -1991,7 +1975,7 @@ static int native_negamax(NativeSearchContext *context, Position position, int d
             if (index == 0) {
                 SEARCH_TELEMETRY_INC(context, beta_cutoff_first);
             }
-            record_search_cutoff(context, position, move, depth, ply);
+            record_search_cutoff_ptr(context, &position, move, depth, ply);
 #if MAKHOS_HISTORY_MALUS
             if (move->capture_count == 0 && ply < MAKHOS_SEARCH_MAX_PLY) {
                 apply_history_malus(context, position, moves->moves, index, depth);
@@ -2114,8 +2098,7 @@ static int native_quiescence_ptr(NativeSearchContext *context, const Position *p
     uint32_t saved_arena_top = context->move_arena_top;
     Move *moves = NULL;
     uint32_t move_count = 0U;
-    if (!v3b_generate_moves_arena(context, position, ply, capturers, NULL, UINT32_MAX, &moves,
-                                  &move_count)) {
+    if (!v3b_generate_captures_arena(context, position, ply, capturers, &moves, &move_count)) {
         context->move_arena_top = saved_arena_top;
         return 0;
     }
