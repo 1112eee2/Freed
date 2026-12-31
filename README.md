@@ -40,7 +40,7 @@ All `v3.1.0` matches below were played using the single-file embedded `freed.exe
 
 ## Per-ISA Throughput (`v3.1.0`, Embedded Net, `bench 16 = 1,194,865` Nodes Invariant)
 
-Measured on AMD Ryzen 5 5600H · Windows 11 · Clang 22.1.6 (`bench 20`, 1 warm-up discarded + 7 rotated rounds; `12T` UCI aggregate over 8 bench positions × 5,000 ms, 5 rounds):
+Idle-host baseline measured on AMD Ryzen 5 5600H · Windows 11 · Clang 22.1.6 (`3868f65`, `bench 20`, 1 warm-up discarded + 7 rotated rounds; `12T` UCI aggregate over 8 bench positions × 5,000 ms, 5 rounds). Subsequent bit-exact speedpack (`eb0e682`: 11-bit killers & quiet candidates, zero-spill paired H2, lazy LMR capture checks) preserves exact `bench 16 = 1,194,865` and `bench 20 = 4,444,180` across all 8 positions while adding `+1.23%` to `+8.19%` paired-median NPS across all 4 host x64 tiers (`+2.99%` `bmi2`, `+8.19%` `avx2`, `+1.23%` `sse41-popcnt`, `+4.15%` `x86-64`):
 
 | ISA Tier | 1T Median NPS | Min – Max NPS | vs `x86-64` |
 |---|---:|---:|---:|
