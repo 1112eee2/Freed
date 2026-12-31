@@ -15,17 +15,29 @@
 
 ---
 
-## ดาวน์โหลดไปใช้งาน (ไฟล์เดียวจบ มี NNUE ฝังในตัวแล้ว)
+## วิธีโหลดไปเล่นทันที (Windows — ชุดพร้อมเล่น ไม่ต้องลง Python)
 
-โหลดเวอร์ชันล่าสุดได้เสมอจาก **[Freed Releases (Latest)](https://github.com/1112eee2/Freed/releases/latest)** ตามระบบปฏิบัติการ — แตกไฟล์แล้วนำ `freed` / `freed.exe` ไปต่อกับ **[MakhosArena](https://github.com/1112eee2/MakhosArena)** หรือ GUI/เว็บที่รองรับ UCI ได้ทันที (ไม่ต้องวาง `model.mknnue` คู่กันแล้ว และถ้าวางทับโฟลเดอร์ V3.0.0 เก่าที่มี `model.mknnue` เก่าอยู่ เอนจิ้นจะใช้เน็ตฝังใหม่ให้อัตโนมัติไม่พัง):
+1. เข้าหน้า **[Freed Releases (Latest)](https://github.com/1112eee2/Freed/releases/latest)** แล้วโหลดไฟล์ **`Freed-v3.1.0-PlayNow-win-x64.zip`** *(รวมกระดาน `MakhosArena v0.2.2` + บอท `Freed V3.1.0` พร้อมเน็ตฝังในไฟล์เดียว)*
+2. **คลิกขวาแตกไฟล์ ZIP ทั้งโฟลเดอร์ก่อน** *(ห้ามดับเบิลคลิกเปิดจากในไฟล์ ZIP โดยตรง)*
+3. ดับเบิลคลิก **`MakhosArena.exe`** แล้วเดินหมากดำเล่นกับ Freed V3.1.0 ได้เลย *(หากขึ้น Windows SmartScreen ให้กด `More info` → `Run anyway`)*
+
+### คีย์ลัดที่ใช้บ่อยใน MakhosArena
+- **สลับฝั่ง / โหมดเล่น 2 คน:** เมนู **`เกม (Game)`** หรือไอคอนรูปหุ่นยนต์บนแถบเครื่องมือ
+- **ปรับความเก่ง / เวลาคิดของบอท:** กด **`Ctrl+L`** *(ค่าเริ่มต้น 1 วินาที/ตา)*
+- **จัดการเอนจิ้น / ปรับ Threads & Hash:** **`F11`** | **เปลี่ยนสีกระดาน:** **`F7`**
+- **ย้อนตาเดิน:** **`Ctrl+Backspace`** | **วิเคราะห์เกมสด:** **`Shift+F11`**
+
+---
+
+## สำหรับคนที่อยากได้เฉพาะไฟล์เอนจิ้น (ไฟล์เดียวจบ มี NNUE ฝังในตัวแล้ว)
+
+โหลดจากหน้า **[Freed Releases (Latest)](https://github.com/1112eee2/Freed/releases/latest)** ตามระบบปฏิบัติการ — แตกไฟล์แล้วนำ `freed` / `freed.exe` ไปต่อกับ **[MakhosArena](https://github.com/1112eee2/MakhosArena)** หรือ GUI/เว็บที่รองรับ UCI ได้ทันที (ไม่ต้องวาง `model.mknnue` คู่กันแล้ว และถ้าวางทับโฟลเดอร์ V3.0.0 เก่าที่มี `model.mknnue` เก่าอยู่ เอนจิ้นจะใช้เน็ตฝังใหม่ให้อัตโนมัติไม่พัง):
 
 - **Windows x64:** `Freed-v3.1.0-win-x64.zip` *(รวม 6 ชุดคำสั่ง CPU อัตโนมัติ, รองรับโฟลเดอร์ชื่อภาษาไทย)*
 - **Windows ARM64:** `Freed-v3.1.0-win-arm64.zip` *(NEON + DotProd อัตโนมัติ)*
 - **macOS Apple Silicon (M1–M4):** `Freed-v3.1.0-macos-arm64.tar.gz` *(NEON + DotProd อัตโนมัติ)*
 - **Linux x64 (static):** `Freed-v3.1.0-linux-x64.tar.gz`
 - **Linux ARM64 (static):** `Freed-v3.1.0-linux-arm64.tar.gz`
-
-*(หมายเหตุ: บน Windows หากขึ้น SmartScreen ครั้งแรกให้กด `More info` → `Run anyway`)*
 
 ---
 

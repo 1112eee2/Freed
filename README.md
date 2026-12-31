@@ -16,11 +16,13 @@ Freed V3.1 is a standalone **pure C17** single-executable UCI engine (`freed` / 
 
 Download the latest release from **[GitHub Releases (Latest)](https://github.com/1112eee2/Freed/releases/latest)**:
 
-- **Windows x64 (embedded NNUE):** **`Freed-v3.1.0-win-x64.zip`**
-- **Windows ARM64 (embedded NNUE):** **`Freed-v3.1.0-win-arm64.zip`**
-- **macOS Apple Silicon ARM64 (embedded NNUE):** **`Freed-v3.1.0-macos-arm64.tar.gz`**
-- **Linux x64 static (embedded NNUE):** **`Freed-v3.1.0-linux-x64.tar.gz`**
-- **Linux ARM64 static (embedded NNUE):** **`Freed-v3.1.0-linux-arm64.tar.gz`**
+- **Windows All-in-One (`MakhosArena v0.2.2` + `Freed V3.1.0`):** Download **`Freed-v3.1.0-PlayNow-win-x64.zip`**, extract, and run **`MakhosArena.exe`** (zero setup, zero Python — embedded NNUE ready out of the box).
+- **Standalone UCI Engine (single-file embedded NNUE, zero external model needed):**
+  - **Windows x64:** **`Freed-v3.1.0-win-x64.zip`**
+  - **Windows ARM64:** **`Freed-v3.1.0-win-arm64.zip`**
+  - **macOS Apple Silicon (ARM64):** **`Freed-v3.1.0-macos-arm64.tar.gz`**
+  - **Linux x64 (static):** **`Freed-v3.1.0-linux-x64.tar.gz`**
+  - **Linux ARM64 (static):** **`Freed-v3.1.0-linux-arm64.tar.gz`**
 - **Raw Pinned Weights (optional standalone download):** [`net-c3496de6/model.mknnue`](https://github.com/1112eee2/Freed/releases/download/net-c3496de6/model.mknnue) (`SHA-256: c3496de6d5067acd...e820c`)
 
 ## Verified V3.1.0 Benchmarks vs Published V3.0.0 (Bare Engine — Book OFF)
