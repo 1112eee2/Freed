@@ -10,7 +10,6 @@
 
 #define MAKHOS_NEON_PSQT_DIMS PSQT_DIMS
 
-#if MAKHOS_NNUE_U2
 static inline int32x4_t neon_dpbusd_s32(int32x4_t acc, int8x16_t u_clamped, int8x16_t w) {
 #if defined(__ARM_FEATURE_DOTPROD)
     return vdotq_s32(acc, u_clamped, w);
@@ -42,11 +41,9 @@ static inline int16x8_t nnue_load_ft8_neon(const int16_t *p) {
     return vld1q_s16(p);
 }
 
-#if MAKHOS_NNUE_V9
 static inline int16x8_t nnue_load_pair8_neon(const int8_t *p) {
     return vshlq_n_s16(vmovl_s8(vld1_s8(p)), 2);
 }
-#endif
 
 static inline int16x8_t nnue_pairwise_neon(int16x8_t a, int16x8_t b) {
     return vqrdmulhq_s16(vshlq_n_s16(a, 4), b);
@@ -86,7 +83,6 @@ static int evaluate_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RE
             dot_u8_s8_neon(features, model->hidden_weights[bucket][row], HIDDEN_INPUT_WIDTH);
         hidden[row] = u2_crelu_l1(sum);
     }
-#if defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5
     int8_t h1_dual[HIDDEN1_DUAL_WIDTH];
     for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
         h1_dual[row] = hidden[row];
@@ -102,34 +98,12 @@ static int evaluate_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RE
         model->output_bias[bucket] +
         dot_u8_s8_neon(h2, model->output_weights[bucket], HIDDEN2_WIDTH) +
         dot_u8_s8_neon(h1_dual, model->output_weights[bucket] + HIDDEN2_WIDTH, HIDDEN1_DUAL_WIDTH);
-#else
-    int32_t l2 = model->output_bias[bucket] +
-                 dot_u8_s8_neon(hidden, model->output_weights[bucket], HIDDEN_WIDTH);
-#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
-    {
-        int8_t screlu_h[HIDDEN_WIDTH];
-        for (size_t row = 0U; row < HIDDEN_WIDTH; ++row) {
-            screlu_h[row] = u4_screlu_from_crelu(hidden[row]);
-        }
-        l2 += dot_u8_s8_neon(screlu_h, model->output_weights[bucket] + HIDDEN_WIDTH, HIDDEN_WIDTH);
-    }
-#endif
-#endif
     int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
     *output_sum = l2 + psqt_term;
     return 1;
 }
-#else
-static int evaluate_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model,
-                                          const int16_t first[FEATURE_WIDTH],
-                                          const int16_t second[FEATURE_WIDTH],
-                                          int32_t *output_sum) {
-    return evaluate_accumulator_sums(model, first, second, output_sum);
-}
-#endif
 
 #if MAKHOS_NNUE_FAST_AVX2
-#if MAKHOS_NNUE_U2
 #if MAKHOS_NNUE_SPARSE_L1
 static inline uint64_t
 activate_accumulator_u2_neon_sparse(const int16_t *MAKHOS_NNUE_RESTRICT input,
@@ -363,7 +337,6 @@ evaluate_sparse_l1_l2_neon(const MakhosNnueIncrementalModel *MAKHOS_NNUE_RESTRIC
         int8x16_t h_lo = vcombine_s8(vqmovn_s16(p01), vqmovn_s16(p23));
         int8x16_t h_hi = vcombine_s8(vqmovn_s16(p45), vqmovn_s16(p67));
 
-#if defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5
         {
             const int16x8_t rnd64_16 = vdupq_n_s16(64);
             int16x8_t s01 = vshrq_n_s16(vaddq_s16(vmulq_s16(p01, p01), rnd64_16), 7);
@@ -389,25 +362,6 @@ evaluate_sparse_l1_l2_neon(const MakhosNnueIncrementalModel *MAKHOS_NNUE_RESTRIC
             out_sum = neon_dpbusd_s32(out_sum, sh_lo, vld1q_s8(ow + 48U));
             out_sum = neon_dpbusd_s32(out_sum, sh_hi, vld1q_s8(ow + 64U));
         }
-#else
-        const int8_t *ow = model->output_weights[bucket] + row_base;
-        out_sum = neon_dpbusd_s32(out_sum, h_lo, vld1q_s8(ow + 0U));
-        out_sum = neon_dpbusd_s32(out_sum, h_hi, vld1q_s8(ow + 16U));
-#if defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4
-        {
-            const int16x8_t rnd64_16 = vdupq_n_s16(64);
-            int16x8_t s01 = vshrq_n_s16(vaddq_s16(vmulq_s16(p01, p01), rnd64_16), 7);
-            int16x8_t s23 = vshrq_n_s16(vaddq_s16(vmulq_s16(p23, p23), rnd64_16), 7);
-            int16x8_t s45 = vshrq_n_s16(vaddq_s16(vmulq_s16(p45, p45), rnd64_16), 7);
-            int16x8_t s67 = vshrq_n_s16(vaddq_s16(vmulq_s16(p67, p67), rnd64_16), 7);
-            int8x16_t sh_lo = vcombine_s8(vqmovn_s16(s01), vqmovn_s16(s23));
-            int8x16_t sh_hi = vcombine_s8(vqmovn_s16(s45), vqmovn_s16(s67));
-            const int8_t *sw = model->output_weights[bucket] + HIDDEN_WIDTH + row_base;
-            out_sum = neon_dpbusd_s32(out_sum, sh_lo, vld1q_s8(sw + 0U));
-            out_sum = neon_dpbusd_s32(out_sum, sh_hi, vld1q_s8(sw + 16U));
-        }
-#endif
-#endif
     }
 
     int32_t psqt_term = (int32_t)(((int64_t)psqt_first - (int64_t)psqt_second) / 2);
@@ -591,20 +545,12 @@ static inline uint64_t activate_leaf_delta_u2_neon_sparse(
     int32_t psqt_val = *psqt_io;
     for (uint32_t i = 0U; i < removed_count; ++i) {
         const uint16_t f = removed[i];
-#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
         if (f >= MAKHOS_NEON_PSQT_DIMS) break;
-#else
-        if (f >= MAKHOS_NEON_PSQT_DIMS) continue;
-#endif
         psqt_val -= model->psqt_weights[f][bucket];
     }
     for (uint32_t i = 0U; i < added_count; ++i) {
         const uint16_t f = added[i];
-#if (defined(MAKHOS_NNUE_V4) && MAKHOS_NNUE_V4) || (defined(MAKHOS_NNUE_V5) && MAKHOS_NNUE_V5)
         if (f >= MAKHOS_NEON_PSQT_DIMS) break;
-#else
-        if (f >= MAKHOS_NEON_PSQT_DIMS) continue;
-#endif
         psqt_val += model->psqt_weights[f][bucket];
     }
     uint64_t nz_mask = 0U;
@@ -618,7 +564,6 @@ static inline uint64_t activate_leaf_delta_u2_neon_sparse(
         int16x8_t b2 = vld1q_s16(parent + PAIR_WIDTH + base + 16U);
         int16x8_t b3 = vld1q_s16(parent + PAIR_WIDTH + base + 24U);
         for (uint32_t i = 0U; i < removed_count; ++i) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = removed[i];
             if (f < PSQT_DIMS) {
                 const int16_t *MAKHOS_NNUE_RESTRICT w = model->base_weights[f];
@@ -641,20 +586,8 @@ static inline uint64_t activate_leaf_delta_u2_neon_sparse(
                 b2 = vsubq_s16(b2, nnue_load_pair8_neon(w + PAIR_WIDTH + base + 16U));
                 b3 = vsubq_s16(b3, nnue_load_pair8_neon(w + PAIR_WIDTH + base + 24U));
             }
-#else
-            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[i]];
-            a0 = vsubq_s16(a0, nnue_load_ft8_neon(w + base + 0U));
-            a1 = vsubq_s16(a1, nnue_load_ft8_neon(w + base + 8U));
-            a2 = vsubq_s16(a2, nnue_load_ft8_neon(w + base + 16U));
-            a3 = vsubq_s16(a3, nnue_load_ft8_neon(w + base + 24U));
-            b0 = vsubq_s16(b0, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 0U));
-            b1 = vsubq_s16(b1, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 8U));
-            b2 = vsubq_s16(b2, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 16U));
-            b3 = vsubq_s16(b3, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 24U));
-#endif
         }
         for (uint32_t i = 0U; i < added_count; ++i) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = added[i];
             if (f < PSQT_DIMS) {
                 const int16_t *MAKHOS_NNUE_RESTRICT w = model->base_weights[f];
@@ -677,17 +610,6 @@ static inline uint64_t activate_leaf_delta_u2_neon_sparse(
                 b2 = vaddq_s16(b2, nnue_load_pair8_neon(w + PAIR_WIDTH + base + 16U));
                 b3 = vaddq_s16(b3, nnue_load_pair8_neon(w + PAIR_WIDTH + base + 24U));
             }
-#else
-            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[i]];
-            a0 = vaddq_s16(a0, nnue_load_ft8_neon(w + base + 0U));
-            a1 = vaddq_s16(a1, nnue_load_ft8_neon(w + base + 8U));
-            a2 = vaddq_s16(a2, nnue_load_ft8_neon(w + base + 16U));
-            a3 = vaddq_s16(a3, nnue_load_ft8_neon(w + base + 24U));
-            b0 = vaddq_s16(b0, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 0U));
-            b1 = vaddq_s16(b1, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 8U));
-            b2 = vaddq_s16(b2, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 16U));
-            b3 = vaddq_s16(b3, nnue_load_ft8_neon(w + PAIR_WIDTH + base + 24U));
-#endif
         }
         a0 = vminq_s16(vmaxq_s16(a0, zero), max_v);
         b0 = vminq_s16(vmaxq_s16(b0, zero), max_v);
@@ -755,14 +677,4 @@ evaluate_accumulator_sums_fast_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT
                                          &output_sum);
     return output_sum;
 }
-#else
-static int32_t
-evaluate_accumulator_sums_fast_avx2(const MakhosNnueScalar *MAKHOS_NNUE_RESTRICT model,
-                                    const int16_t *MAKHOS_NNUE_RESTRICT first,
-                                    const int16_t *MAKHOS_NNUE_RESTRICT second) {
-    int32_t output_sum = 0;
-    (void)evaluate_accumulator_sums_avx2(model, first, second, &output_sum);
-    return output_sum;
-}
-#endif
 #endif
