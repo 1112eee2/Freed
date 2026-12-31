@@ -25,6 +25,8 @@ Download the latest release from **[GitHub Releases (Latest)](https://github.com
 
 ## Verified V3.1.0 Benchmarks vs Published V3.0.0 (Bare Engine — Book OFF)
 
+![Freed Elo Evolution (v1.0 to v3.1.0)](https://raw.githubusercontent.com/1112eee2/Freed/main/assets/elo_progression.gif)
+
 All `v3.1.0` matches below were played using the single-file embedded `freed.exe` (no `--nnue-model` flag) against the published `Freed-v3.0.0-win-x64` release asset on the single-use `accept_2000` opening suite (`forfeit_grace_ms = 0`; `sealed_4000` remains sealed for `V4.0.0`).
 
 | Suite (`accept_2000`) | Settings | Games | Raw Elo (`±95% CI`) | Clean Elo (No-FF) | Clean nElo | Clean Pentanomial `[LL,LD,D,WD,WW]` | Speed vs V3.0.0 |

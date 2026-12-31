@@ -26,16 +26,17 @@ One-page stability contract for GUIs, web frontends, tournament runners, and hel
 
 ## 2. Stable UCI & CLI Contract
 
-### CLI Flags
+### CLI Flags & Environment
 - `freed --version` -> single line containing `Freed <ver>`, `isa=<tier>`, `nnue=yes|no`, `cfg=<fingerprint>`, `model_pin=<16-hex>`, `net=embedded|external`.
 - `freed --isa <x86-64|sse41-popcnt|avx2|bmi2|avxvnni|avx512vnni|arm64-neon|arm64-dotprod>`
-- `freed --nnue-model <path>` | `freed --skip-tb-verify` | `freed perft <depth>` | `freed bench <depth>`
+- `freed --nnue-model <path>` | `freed --tb-dir <dir>` | `freed --skip-tb-verify` | `freed perft <depth>` | `freed bench <depth>`
+- Environment variable `MAKHOS_CLOCKLESS_TB_DIR`: optional fallback directory for clockless TB2–6 files when `--tb-dir` is not supplied (`--tb-dir` takes precedence; UCI `setoption name ClocklessTbDir` overrides at runtime).
 
 ### Stable UCI Options (`uci` handshake)
 | Option | Type | Default (`v3.1.0`) | Notes |
 |---|---|---|---|
 | `Threads` | spin | `1` (`1..max`) | Persistent-pool Lazy SMP |
-| `Hash` | spin | `64` (`1..4096` MiB) | Shared transposition table |
+| `Hash` | spin | `64` (`4..1024` MiB) | Shared transposition table |
 | `Rules` | combo | `project` | `project` \| `invincible2` |
 | `OwnBook` | check | `false` | Enables `.mkbook`/`.mkbook.gz` probing |
 | `BookFile` (alias `BookPath`) | string | `<empty>` | Clear with `<empty>`, `none`, or empty |
