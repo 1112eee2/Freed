@@ -27,7 +27,7 @@ Download the latest release from **[GitHub Releases (Latest)](https://github.com
 
 ![Freed Elo Evolution (v1.0 to v3.1.0)](https://raw.githubusercontent.com/1112eee2/Freed/main/assets/elo_progression.gif)
 
-All `v3.1.0` matches below were played using the single-file embedded `freed.exe` (no `--nnue-model` flag) against the published `Freed-v3.0.0-win-x64` release asset on the single-use `accept_2000` opening suite (`forfeit_grace_ms = 0`; `sealed_4000` remains sealed for `V4.0.0`).
+All `v3.1.0` matches below were played by the frozen `3868f65` single-file embedded `freed.exe` (`SHA-256: AEF9F6E64E393CCF...`, no `--nnue-model` flag) against the published `Freed-v3.0.0-win-x64` release asset on the single-use `accept_2000` opening suite (`forfeit_grace_ms = 0`; `sealed_4000` remains sealed for `V4.0.0`). Subsequent `v3.1.0` release commits (`eb0e682` bit-exact speedpack and `88c23d4` mechanical dead-code strip) are verified node- and score-identical at `bench 16 = 1,194,865` and `bench 20 = 4,444,180` across all 8 positions and were not re-matched.
 
 | Suite (`accept_2000`) | Settings | Games | Raw Elo (`±95% CI`) | Clean Elo (No-FF) | Clean nElo | Clean Pentanomial `[LL,LD,D,WD,WW]` | Speed vs V3.0.0 |
 |---|---|---:|---:|---:|---:|---|---:|
@@ -40,7 +40,7 @@ All `v3.1.0` matches below were played using the single-file embedded `freed.exe
 
 ## Per-ISA Throughput (`v3.1.0`, Embedded Net, `bench 16 = 1,194,865` Nodes Invariant)
 
-Idle-host baseline measured on AMD Ryzen 5 5600H · Windows 11 · Clang 22.1.6 (`3868f65`, `bench 20`, 1 warm-up discarded + 7 rotated rounds; `12T` UCI aggregate over 8 bench positions × 5,000 ms, 5 rounds). Subsequent bit-exact speedpack (`eb0e682`: 11-bit killers & quiet candidates, zero-spill paired H2, lazy LMR capture checks) preserves exact `bench 16 = 1,194,865` and `bench 20 = 4,444,180` across all 8 positions while adding `+1.23%` to `+8.19%` paired-median NPS across all 4 host x64 tiers (`+2.99%` `bmi2`, `+8.19%` `avx2`, `+1.23%` `sse41-popcnt`, `+4.15%` `x86-64`):
+Idle-host baseline measured on AMD Ryzen 5 5600H · Windows 11 · Clang 22.1.6 (`3868f65`, `bench 20`, 1 warm-up discarded + 7 rotated rounds; `12T` UCI aggregate over 8 bench positions × 5,000 ms, 5 rounds). Subsequent bit-exact speedpack (`eb0e682`: 11-bit compact quiet killers & deferred quiet candidates, paired H2 broadcasts, lazy LMR capture checks) preserves exact `bench 16 = 1,194,865` and `bench 20 = 4,444,180` across all 8 positions; the table below was measured at `3868f65` and has not been re-measured on an idle host:
 
 | ISA Tier | 1T Median NPS | Min – Max NPS | vs `x86-64` |
 |---|---:|---:|---:|
