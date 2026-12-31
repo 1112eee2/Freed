@@ -1350,7 +1350,7 @@ MAKHOS_API int makhos_search_run(void *handle, uint32_t red, uint32_t black, uin
 }
 
 MAKHOS_API int makhos_search_set_soft_time_ms(void *handle, int soft_time_ms) {
-    if (handle == NULL || soft_time_ms < 0 || soft_time_ms > 3600000) return 1;
+    if (handle == NULL || soft_time_ms < 0 || soft_time_ms > MAKHOS_MAX_SEARCH_TIME_MS) return 1;
     NativeSearchContext *context = handle;
     context->pending_soft_time_ms = soft_time_ms;
     return 0;
@@ -1389,7 +1389,7 @@ MAKHOS_API int makhos_search_set_info_callback(void *handle, MakhosSearchInfoCal
 
 #if MAKHOS_NATIVE_LAZY_SMP
 MAKHOS_API int makhos_lazy_smp_set_soft_time_ms(void *handle, int soft_time_ms) {
-    if (handle == NULL || soft_time_ms < 0 || soft_time_ms > 3600000) return 1;
+    if (handle == NULL || soft_time_ms < 0 || soft_time_ms > MAKHOS_MAX_SEARCH_TIME_MS) return 1;
     NativeLazySmpHandle *lazy = handle;
     if (lazy->running) return 1;
     lazy->workers[0].pending_soft_time_ms = soft_time_ms;

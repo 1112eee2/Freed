@@ -1099,7 +1099,7 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
             has_depth = true;
             depth = v;
         } else if (strcmp(tok, "movetime") == 0) {
-            if (!parse_int_strict(arg, 0, 3600000, &v)) {
+            if (!parse_int_strict(arg, 0, MAKHOS_MAX_SEARCH_TIME_MS, &v)) {
                 snprintf(err, err_size, "movetime needs a non-negative integer");
                 return false;
             }

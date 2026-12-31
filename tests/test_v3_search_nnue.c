@@ -1,5 +1,5 @@
 /*
- * Pure-C17 V3.0.0 NNUE Search + PARITY_GUARD + Sanitizer + Fail-Closed Harness.
+ * Pure-C17 V3.1.0 NNUE Search + PARITY_GUARD + Sanitizer + Fail-Closed Harness.
  *
  * Compiles with the exact freed_config.h champion configuration (MKNNUE9 B=8 FT=384,
  * SpeedPackV4-NNUE, C3, C6d, NULL_VERIFY_V2, LAZY_SMP_V3) plus optional
@@ -21,6 +21,7 @@
 #include "makhos_nnue_avx2_update.c"
 #include "makhos_native.c"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -134,8 +135,15 @@ int main(int argc, char **argv) {
     }
     const char *model_path = argv[1];
     const char *tmp_dir = argv[2];
-    int depth = argc >= 4 ? atoi(argv[3]) : 8;
-    if (depth < 2 || depth > 18) depth = 8;
+    int depth = 8;
+    if (argc >= 4) {
+        errno = 0;
+        char *end = NULL;
+        long parsed = strtol(argv[3], &end, 10);
+        if (errno == 0 && end != argv[3] && *end == '\0' && parsed >= 2L && parsed <= 18L) {
+            depth = (int)parsed;
+        }
+    }
 
     v3b_ensure_king_tables();
 
