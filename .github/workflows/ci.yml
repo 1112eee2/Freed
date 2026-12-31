@@ -20,17 +20,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Install pinned clang-format (LLVM 22) and make
+      - name: Install pinned clang-format (LLVM 22), gcc, and make
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends make python3-pip
+          sudo apt-get install -y --no-install-recommends gcc make python3-pip
           python3 -m pip install --break-system-packages --quiet clang-format==22.1.5
           clang-format --version
 
       - name: Verify RULESET.json SHA-256 contract
         run: make check-ruleset
+
+      - name: Verify pinned hashes, URLs, bench invariant, and config fingerprints
+        run: make check-pins CC=gcc PYTHON=python3
 
       - name: Check C17 formatting (.clang-format)
         run: make format-check
@@ -49,7 +52,7 @@ jobs:
       MACHINE: x86_64
       TIERS: 6
     steps: &linux-steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Clang, GCC, LLD, LLVM, and Make
         run: |
@@ -131,7 +134,7 @@ jobs:
       TARGET: x86_64-pc-windows-msvc
     steps: &windows-steps
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify LLVM Clang toolchain and PowerShell AST
         shell: pwsh
@@ -239,7 +242,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Verify Apple Clang & host architecture
         run: |

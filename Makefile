@@ -107,7 +107,7 @@ FORMAT_FILES   := $(filter-out $(FORMAT_EXCLUDE),$(sort $(wildcard native/*.c na
 
 RUN_BIN = $(if $(findstring /,$(1)),$(1),./$(1))
 
-.PHONY: all standalone profile-build net bench perft test-movegen nnue-parity sanitize tsan check-ruleset format format-check test clean help
+.PHONY: all standalone profile-build net bench perft test-movegen nnue-parity sanitize tsan check-ruleset check-pins format format-check test clean help
 
 all: standalone
 
@@ -358,6 +358,9 @@ check-ruleset:
 	fi; \
 	test "$$got" = "$(RULESET_SHA256)" || { echo "ERROR: RULESET.json SHA-256 mismatch (got $$got, expected $(RULESET_SHA256))"; exit 1; }
 	@echo "RULESET.json SHA-256 PASS: $(RULESET_SHA256)"
+
+check-pins:
+	$(PYTHON) -B tests/check_pins.py --cc "$(CC)"
 
 format:
 	@test -n "$(FORMAT_FILES)"
