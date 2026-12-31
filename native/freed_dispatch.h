@@ -9,6 +9,7 @@
 #ifndef FREED_DISPATCH_H
 #define FREED_DISPATCH_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "makhos_endgame_tb.h"
@@ -31,6 +32,7 @@ typedef struct {
 
     /* NNUE */
     int (*nnue_load_model)(const char *path);
+    int (*nnue_load_model_memory)(const uint8_t *data, size_t length);
     int (*nnue_ready)(void);
     const char *(*nnue_feature_abi)(void);
     const char *(*nnue_model_sha256)(void);
@@ -77,6 +79,7 @@ typedef struct {
                          uint32_t no_progress_plies, uint32_t max_pieces);
     int (*smp_tb_counters)(void *handle, uint64_t *output);
     uint64_t (*smp_tb_decisive_cutoffs)(void *handle);
+    uint64_t (*smp_aggregate_nodes)(const void *handle);
     int (*smp_run)(void *handle, uint32_t red, uint32_t black, uint32_t kings, int turn,
                    int reversible_plies, int max_depth, int time_ms, int no_progress_plies,
                    int repetition_limit, const MakhosHistoryEntry *history, uint32_t history_count,

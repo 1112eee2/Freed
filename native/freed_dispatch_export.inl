@@ -53,6 +53,7 @@ static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
 
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
     .nnue_load_model = makhos_search_nnue_load_model,
+    .nnue_load_model_memory = makhos_search_nnue_load_model_memory,
     .nnue_ready = makhos_search_nnue_ready,
     .nnue_feature_abi = makhos_search_nnue_feature_abi,
     .nnue_model_sha256 = makhos_search_nnue_model_sha256,
@@ -60,6 +61,7 @@ static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
     .nnue_last_error = makhos_search_nnue_last_error,
 #else
     .nnue_load_model = NULL,
+    .nnue_load_model_memory = NULL,
     .nnue_ready = NULL,
     .nnue_feature_abi = NULL,
     .nnue_model_sha256 = NULL,
@@ -108,6 +110,7 @@ static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
     .smp_tb_counters = NULL,
     .smp_tb_decisive_cutoffs = NULL,
 #endif
+    .smp_aggregate_nodes = makhos_lazy_smp_aggregate_nodes,
     .smp_run = makhos_lazy_smp_run,
 #else
     .smp_create = NULL,
@@ -120,6 +123,7 @@ static const FreedTierOps FREED_TIER_OPS_INSTANCE = {
     .smp_attach_tb = NULL,
     .smp_tb_counters = NULL,
     .smp_tb_decisive_cutoffs = NULL,
+    .smp_aggregate_nodes = NULL,
     .smp_run = NULL,
 #endif
 

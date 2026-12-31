@@ -187,6 +187,30 @@ static bool test_lmr_table(void) {
         return false;
     }
     printf("PASS LMR 75/223 table: 2048/2048 exact\n");
+#if MAKHOS_V4_SPSA60K
+    int v4_mm = 0;
+    for (int d = 0; d < 64; ++d) {
+        for (int m = 0; m < 32; ++m) {
+            uint16_t exp = 0U;
+            if (d >= 1 && m >= 1) {
+                double r = 77.0 + log((double)d) * log((double)m) * 10000.0 / 208.0;
+                exp = r > 0.0 ? (uint16_t)floor(r + 1e-9) : 0U;
+            }
+            if (v4_lmr_x100_table[d][m] != exp) {
+                if (v4_mm < 5) {
+                    fprintf(stderr, "V4 LMR mismatch at [%d][%d]: got=%u exp=%u\n", d, m,
+                            (unsigned)v4_lmr_x100_table[d][m], (unsigned)exp);
+                }
+                ++v4_mm;
+            }
+        }
+    }
+    if (v4_mm != 0) {
+        fprintf(stderr, "FAIL V4 LMR 77/208 table had %d mismatches\n", v4_mm);
+        return false;
+    }
+    printf("PASS V4 LMR 77/208 x100 table: 2048/2048 exact\n");
+#endif
     return true;
 }
 

@@ -287,7 +287,7 @@ static int validate_native_search_inputs(uint32_t red, uint32_t black, uint32_t 
     if (result == NULL || root == NULL || (red & black) != 0 || (kings & ~all) != 0 ||
         (turn != RED && turn != BLACK) || reversible_plies < 0 || reversible_plies > 255 ||
         max_depth < 1 || max_depth >= MAKHOS_SEARCH_MAX_PLY - 1 || time_ms < 0 ||
-        time_ms > 3600000 || no_progress_plies < 1 || no_progress_plies > 255 ||
+        time_ms > MAKHOS_MAX_SEARCH_TIME_MS || no_progress_plies < 1 || no_progress_plies > 255 ||
         (repetition_limit != 0 && (repetition_limit < 2 || repetition_limit > 20)) ||
         (history_count > 0 && history == NULL)) {
         return 1;
@@ -430,6 +430,7 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
 #if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
     if (start_depth == 1) {
         context->smp_pre_zero_valid = false;
+        context->smp_has_warmup_score = false;
     }
 #endif
     if (!native_search_refresh_root(context, root)) return 2;
@@ -468,6 +469,11 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
         completed_move = previous_best;
         has_previous_best = true;
     }
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+    if (start_depth > 1 && context->smp_has_warmup_score) {
+        completed_score = context->smp_warmup_score;
+    }
+#endif
 
     for (int depth = start_depth; depth <= max_depth; ++depth) {
 #if MAKHOS_NATIVE_LAZY_SMP_SKIP_DEPTH
@@ -544,15 +550,30 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
         (void)lazy_worker_index;
 #endif
 
+        double iter_start_sec =
+            (lazy_worker_index == 0 && context->soft_time_sec > 0.0) ? search_now_seconds() : 0.0;
+#if MAKHOS_V4_ASP_WINDOW > 0
+        bool have_asp_center = (completed_depth > 0U);
+#if MAKHOS_NATIVE_LAZY_SMP && MAKHOS_LAZY_SMP_V3
+        if (start_depth > 1 && context->smp_has_warmup_score) have_asp_center = true;
+#endif
+        int asp =
+            (depth >= 5 && have_asp_center && completed_score > -300000 && completed_score < 300000)
+                ? (int)(MAKHOS_V4_ASP_WINDOW)
+                : 0;
+        int window_low = asp ? completed_score - asp : -MAKHOS_SEARCH_INFINITY;
+        int window_high = asp ? completed_score + asp : MAKHOS_SEARCH_INFINITY;
+    v4_asp_retry:;
+        int alpha = window_low;
+#else
         int alpha = -MAKHOS_SEARCH_INFINITY;
+#endif
         int iteration_score = -MAKHOS_SEARCH_INFINITY;
         Move iteration_move = root_moves->moves[0];
         NativePVMove iteration_pv[MAKHOS_SEARCH_MAX_PLY];
         uint8_t iteration_pv_length = 0;
-        uint64_t iter_start_nodes = context->nodes;
+        uint64_t pass_start_nodes = context->nodes;
         uint64_t iter_best_nodes = 0;
-        double iter_start_sec =
-            (lazy_worker_index == 0 && context->soft_time_sec > 0.0) ? search_now_seconds() : 0.0;
         for (uint32_t index = 0; index < root_moves->count; ++index) {
             Move *move = &root_moves->moves[index];
             context->line[1] = move->next;
@@ -560,15 +581,25 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
             uint64_t move_start_nodes = context->nodes;
             int score;
             if (index == 0) {
+#if MAKHOS_V4_ASP_WINDOW > 0
+                score =
+                    -native_negamax(context, move->next, depth - 1, -window_high, -alpha, 1, true);
+#else
                 score = -native_negamax(context, move->next, depth - 1, -MAKHOS_SEARCH_INFINITY,
                                         -alpha, 1, true);
+#endif
             } else {
                 score =
                     -native_negamax(context, move->next, depth - 1, -alpha - 1, -alpha, 1, true);
                 if (!context->stopped && score > alpha) {
                     SEARCH_TELEMETRY_INC(context, pvs_researches);
+#if MAKHOS_V4_ASP_WINDOW > 0
+                    score = -native_negamax(context, move->next, depth - 1, -window_high, -alpha, 1,
+                                            true);
+#else
                     score = -native_negamax(context, move->next, depth - 1, -MAKHOS_SEARCH_INFINITY,
                                             -alpha, 1, true);
+#endif
                 }
             }
             if (context->stopped) break;
@@ -597,8 +628,38 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 iteration_pv_length = (uint8_t)(child_length + 1);
             }
             if (score > alpha) alpha = score;
+#if MAKHOS_V4_ASP_WINDOW > 0
+            if (score >= window_high) break;
+#endif
         }
         if (context->stopped) break;
+#if MAKHOS_V4_ASP_WINDOW > 0
+        if (asp && (iteration_score >= window_high || iteration_score <= window_low)) {
+            asp *= 4;
+            if (iteration_score >= window_high) {
+                /* Keep fail-high move/PV as stop fallback, but keep exact completed_score
+                 * for 12T frontier voting and last_root_score! */
+                completed_move = iteration_move;
+                completed_pv_length = iteration_pv_length;
+                memcpy(completed_pv, iteration_pv,
+                       (size_t)iteration_pv_length * sizeof(NativePVMove));
+                window_high = asp < 2000 ? iteration_score + asp : MAKHOS_SEARCH_INFINITY;
+                for (uint32_t ridx = 1; ridx < root_moves->count; ++ridx) {
+                    if (same_move(&root_moves->moves[ridx], &iteration_move)) {
+                        Move first = root_moves->moves[ridx];
+                        for (uint32_t j = ridx; j > 0; --j) {
+                            root_moves->moves[j] = root_moves->moves[j - 1];
+                        }
+                        root_moves->moves[0] = first;
+                        break;
+                    }
+                }
+            } else {
+                window_low = asp < 2000 ? iteration_score - asp : -MAKHOS_SEARCH_INFINITY;
+            }
+            goto v4_asp_retry;
+        }
+#endif
         if (track_root_nodes) {
             memcpy(root_move_nodes, iter_root_nodes, (size_t)root_moves->count * sizeof(uint64_t));
             has_root_move_nodes = true;
@@ -674,7 +735,7 @@ static int execute_native_search_impl(NativeSearchContext *context, Position roo
                 }
             }
             /* 3. nodeTM: scale soft deadline by dominant root-move node share */
-            uint64_t iter_nodes = context->nodes - iter_start_nodes;
+            uint64_t iter_nodes = context->nodes - pass_start_nodes;
             if (depth >= 8 && iter_nodes > 0) {
                 double cur_frac = (double)iter_best_nodes / (double)iter_nodes;
                 best_frac_ema = 0.50 * best_frac_ema + 0.50 * cur_frac;

@@ -27,6 +27,7 @@
 
 #include "freed_bench_suite.h"
 #include "freed_dispatch.h"
+#include "freed_embedded_net.h"
 #include "freed_uci.h"
 #include "makhos_cpuid_inline.h"
 
@@ -455,14 +456,23 @@ static int freed_main_utf8(int argc, char **argv) {
         if (ops->nnue_compiled && ops->nnue_model_sha256 != NULL) {
             printf(" | model_pin=%.16s", ops->nnue_model_sha256());
         }
-        printf("\n");
+#if defined(__clang__) || defined(__GNUC__)
+        printf(" | compiler=%s", __VERSION__);
+#endif
+        printf(" | net=%s\n", freed_embedded_net_size() ? "embedded" : "external");
         free(env_tb_owned);
         return 0;
     }
 
     char resolved_nnue_path[4096];
     resolved_nnue_path[0] = '\0';
-    if (ops->nnue_compiled) {
+    if (cfg.nnue_model_path != NULL &&
+        (!cfg.nnue_model_path[0] || strlen(cfg.nnue_model_path) >= sizeof(resolved_nnue_path))) {
+        fprintf(stderr, "Invalid --nnue-model path; omit the option to restore the default\n");
+        free(env_tb_owned);
+        return 1;
+    }
+    if (ops->nnue_compiled && (cfg.nnue_model_path != NULL || !freed_embedded_net_size())) {
         if (resolve_nnue_model_path(argc > 0 ? argv[0] : NULL, cfg.nnue_model_path,
                                     resolved_nnue_path, sizeof(resolved_nnue_path)) ||
             cfg.nnue_model_path != NULL) {

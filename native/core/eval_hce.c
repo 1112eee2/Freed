@@ -253,11 +253,50 @@ static int native_evaluate(Position position, uint8_t perspective) {
     return perspective == RED ? score : -score;
 }
 
+#if MAKHOS_NNUE_SEARCH_CANDIDATE && MAKHOS_NNUE_U3 && (MAKHOS_V4_S1_MEMO_BITS > 0)
+static inline int native_search_nnue_cached(NativeSearchContext *context, const Position *p,
+                                            uint8_t perspective, int ply, bool leaf) {
+    _Static_assert(MAKHOS_NNUE_CP_CLIP <= INT16_MAX, "NNUE memo score would truncate");
+    if (MAKHOS_UNLIKELY(context == NULL || (unsigned)ply > MAKHOS_SEARCH_MAX_PLY ||
+                        (perspective != RED && perspective != BLACK) ||
+                        p->reversible_plies >= 80)) {
+        return leaf ? native_nnue_evaluate_leaf_ptr(context, p, perspective, ply)
+                    : native_nnue_evaluate(context, *p, perspective, ply);
+    }
+    const uint16_t clock = search_clock_off(context) ? 0U : U3_CLK_BUCKET[p->reversible_plies];
+    const uint16_t view = (uint16_t)((clock << 8) | perspective);
+    const uint64_t board = ((uint64_t)p->black << 32) | p->red;
+    const uint32_t hash = p->red * UINT32_C(0x9e3779b1) + p->black * UINT32_C(0x85ebca77) +
+                          p->kings * UINT32_C(0xc2b2ae3d) + view * UINT32_C(0x27d4eb2f);
+    NativeNnueMemo *entry = &context->nnue_memo[hash >> (32 - MAKHOS_V4_S1_MEMO_BITS)];
+    const bool hit =
+        ((entry->board ^ board) | (entry->kings ^ p->kings) | (unsigned)(entry->view ^ view)) == 0U;
+    if (hit && !MAKHOS_NNUE_PARITY_GUARD) return entry->score;
+    const int score = leaf ? native_nnue_evaluate_leaf_ptr(context, p, perspective, ply)
+                           : native_nnue_evaluate(context, *p, perspective, ply);
+    if (MAKHOS_UNLIKELY(context->allocation_failed)) return score;
+#if MAKHOS_NNUE_PARITY_GUARD
+    if (hit && entry->score != score) {
+        set_error("NNUE memo differs from uncached evaluation");
+        context->allocation_failed = true;
+        context->stopped = true;
+        return 0;
+    }
+#endif
+    *entry = (NativeNnueMemo){board, p->kings, view, (int16_t)score};
+    return score;
+}
+#endif
+
 static int native_search_evaluate(NativeSearchContext *context, Position position,
                                   uint8_t perspective, int ply) {
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
+#if MAKHOS_NNUE_U3 && (MAKHOS_V4_S1_MEMO_BITS > 0)
+    return native_search_nnue_cached(context, &position, perspective, ply, false);
+#else
     int raw = native_nnue_evaluate(context, position, perspective, ply);
     return raw;
+#endif
 #else
     (void)context;
     (void)ply;
@@ -274,8 +313,12 @@ static inline int native_search_evaluate_leaf_ptr(NativeSearchContext *context,
                                                   const Position *position, uint8_t perspective,
                                                   int ply) {
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
+#if MAKHOS_NNUE_U3 && (MAKHOS_V4_S1_MEMO_BITS > 0)
+    return native_search_nnue_cached(context, position, perspective, ply, true);
+#else
     int raw = native_nnue_evaluate_leaf_ptr(context, position, perspective, ply);
     return raw;
+#endif
 #else
     (void)context;
     (void)ply;

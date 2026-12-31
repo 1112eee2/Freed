@@ -1,5 +1,5 @@
 /*
- * Freed V3.0.0 Single-Source Champion Build Configuration.
+ * Freed V3.1.0 Single-Source Champion Build Configuration.
  *
  * Included by native/freed_tier_tu.c (and standalone C tests) so Makefile,
  * build.ps1, CI workflows, and release packaging share one authoritative set
@@ -7,6 +7,8 @@
  */
 #ifndef FREED_CONFIG_H
 #define FREED_CONFIG_H
+
+#include "freed_v4_time.h"
 
 /* Release binaries bake exact champion parameters and ignore stray .tune files. */
 #ifndef MAKHOS_TUNABLE
@@ -82,6 +84,9 @@
 #ifndef MAKHOS_LAZY_SMP_V3
 #define MAKHOS_LAZY_SMP_V3 1
 #endif
+#ifndef MAKHOS_V4_HELPER_DEADLINE
+#define MAKHOS_V4_HELPER_DEADLINE 1
+#endif
 #ifndef MAKHOS_SPEEDPACK_V3
 #define MAKHOS_SPEEDPACK_V3 1
 #endif
@@ -97,26 +102,60 @@
 #ifndef MAKHOS_REVERSE_FUTILITY
 #define MAKHOS_REVERSE_FUTILITY 1
 #endif
+#ifndef MAKHOS_V4_SPSA60K
+#define MAKHOS_V4_SPSA60K 1
+#endif
+#ifndef MAKHOS_V4_ASP_WINDOW
+#define MAKHOS_V4_ASP_WINDOW 50
+#endif
+#ifndef MAKHOS_V4_S1_MEMO_BITS
+#define MAKHOS_V4_S1_MEMO_BITS 14
+#endif
+#ifndef MAKHOS_V4_S2_CHAIN
+#define MAKHOS_V4_S2_CHAIN 1
+#endif
+#ifndef MAKHOS_V4_RESEARCH_FIX
+#define MAKHOS_V4_RESEARCH_FIX 1
+#endif
+#ifndef MAKHOS_V4_DEEP_STAGED_TT
+#define MAKHOS_V4_DEEP_STAGED_TT 1
+#endif
 #ifndef MAKHOS_RFP_MARGIN
+#if MAKHOS_V4_SPSA60K
+#define MAKHOS_RFP_MARGIN 131
+#else
 #define MAKHOS_RFP_MARGIN 130
+#endif
 #endif
 #ifndef MAKHOS_DEEP_NMP_EVAL
 #define MAKHOS_DEEP_NMP_EVAL 1
 #endif
 #ifndef MAKHOS_DEEP_NMP_EVAL_DIV
+#if MAKHOS_V4_SPSA60K
+#define MAKHOS_DEEP_NMP_EVAL_DIV 129
+#else
 #define MAKHOS_DEEP_NMP_EVAL_DIV 180
+#endif
 #endif
 #ifndef MAKHOS_PROBCUT
 #define MAKHOS_PROBCUT 1
 #endif
 #ifndef MAKHOS_PROBCUT_MARGIN
+#if MAKHOS_V4_SPSA60K
+#define MAKHOS_PROBCUT_MARGIN 149
+#else
 #define MAKHOS_PROBCUT_MARGIN 180
+#endif
 #endif
 #ifndef MAKHOS_RAZORING
 #define MAKHOS_RAZORING 1
 #endif
 #ifndef MAKHOS_RAZOR_MARGIN
+#if MAKHOS_V4_SPSA60K
+#define MAKHOS_RAZOR_MARGIN 175
+#else
 #define MAKHOS_RAZOR_MARGIN 220
+#endif
 #endif
 #ifndef MAKHOS_NULL_DEEP_REDUCTION
 #define MAKHOS_NULL_DEEP_REDUCTION 5
@@ -168,14 +207,16 @@
 #if MAKHOS_NULL_DEEP_REDUCTION != 5
 #error "Freed V3 champion requires MAKHOS_NULL_DEEP_REDUCTION == 5"
 #endif
-#if MAKHOS_RFP_MARGIN != 130
-#error "Freed V3 champion requires MAKHOS_RFP_MARGIN == 130"
+#if MAKHOS_V4_SPSA60K
+#if MAKHOS_RFP_MARGIN != 131 || MAKHOS_DEEP_NMP_EVAL_DIV != 129 || MAKHOS_PROBCUT_MARGIN != 149 || \
+    MAKHOS_RAZOR_MARGIN != 175
+#error "Freed V4 requires SPSA-60K margins (RFP=131, NMP_DIV=129, PROBCUT=149, RAZOR=175)"
 #endif
-#if MAKHOS_DEEP_NMP_EVAL_DIV != 180
-#error "Freed V3 champion requires MAKHOS_DEEP_NMP_EVAL_DIV == 180"
+#else
+#if MAKHOS_RFP_MARGIN != 130 || MAKHOS_DEEP_NMP_EVAL_DIV != 180 || MAKHOS_PROBCUT_MARGIN != 180 || \
+    MAKHOS_RAZOR_MARGIN != 220
+#error "Freed V3 requires RFP=130, NMP_DIV=180, PROBCUT=180, RAZOR=220"
 #endif
-#if MAKHOS_PROBCUT_MARGIN != 180 || MAKHOS_RAZOR_MARGIN != 220
-#error "Freed V3 champion requires PROBCUT=180 and RAZOR=220"
 #endif
 #if !MAKHOS_NULL_VERIFY_V2 || !MAKHOS_LAZY_SMP_V3 || !MAKHOS_SMP_FRONTIER_VOTE ||                  \
     !MAKHOS_NMP_TAINT_VERIFY || !MAKHOS_NMP_TAINT_SMP_ONLY
@@ -186,10 +227,68 @@
     MAKHOS_NNUE_HIDDEN_WIDTH != 32 || MAKHOS_NNUE_V4_CP_SCALE != 285 || !MAKHOS_SPEEDPACK_V4_NNUE
 #error "Freed V3 champion NNUE requires MKNNUE9 B=8 FT=384 H=32 s285 SpeedPackV4-NNUE"
 #endif
-#define FREED_CONFIG_FINGERPRINT                                                                   \
-    "v3.0.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
+#if MAKHOS_V4_S1_MEMO_BITS == 14
+#define FREED_FP_S1 "-s1_14"
+#elif MAKHOS_V4_S1_MEMO_BITS > 0
+#define FREED_FP_S1 "-s1_custom"
 #else
-#define FREED_CONFIG_FINGERPRINT "v3.0.0-hce-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
+#define FREED_FP_S1 "-s1_0"
+#endif
+#if MAKHOS_V4_S2_CHAIN
+#define FREED_FP_S2S3 "-s2s3"
+#else
+#define FREED_FP_S2S3 "-s3"
+#endif
+#if MAKHOS_EARLY_TIME
+#define FREED_FP_B1 "-b1"
+#else
+#define FREED_FP_B1 "-nob1"
+#endif
+#if MAKHOS_V4_ASP_WINDOW == 50
+#define FREED_FP_ASP "-asp50"
+#elif MAKHOS_V4_ASP_WINDOW > 0
+#define FREED_FP_ASP "-asp"
+#else
+#define FREED_FP_ASP "-noasp"
+#endif
+#if MAKHOS_V4_SPSA60K
+#define FREED_FP_SPSA "-spsa60k"
+#else
+#define FREED_FP_SPSA "-v3s"
+#endif
+#if MAKHOS_V4_CLOCK_GUARD
+#define FREED_FP_CLK "-clkguard"
+#else
+#define FREED_FP_CLK "-noclkguard"
+#endif
+#define FREED_CONFIG_FINGERPRINT                                                                   \
+    "v3.1.0-mknnue9-b8-ft384" FREED_FP_S1 FREED_FP_S2S3 FREED_FP_B1 FREED_FP_ASP                   \
+        FREED_FP_SPSA FREED_FP_CLK "-et2k-notune"
+#else
+#if MAKHOS_EARLY_TIME
+#define FREED_FP_B1 "-b1"
+#else
+#define FREED_FP_B1 "-nob1"
+#endif
+#if MAKHOS_V4_ASP_WINDOW == 50
+#define FREED_FP_ASP "-asp50"
+#elif MAKHOS_V4_ASP_WINDOW > 0
+#define FREED_FP_ASP "-asp"
+#else
+#define FREED_FP_ASP "-noasp"
+#endif
+#if MAKHOS_V4_SPSA60K
+#define FREED_FP_SPSA "-spsa60k"
+#else
+#define FREED_FP_SPSA "-v3s"
+#endif
+#if MAKHOS_V4_CLOCK_GUARD
+#define FREED_FP_CLK "-clkguard"
+#else
+#define FREED_FP_CLK "-noclkguard"
+#endif
+#define FREED_CONFIG_FINGERPRINT                                                                   \
+    "v3.1.0-hce-s3" FREED_FP_B1 FREED_FP_ASP FREED_FP_SPSA FREED_FP_CLK "-et2k-notune"
 #endif
 
 #endif /* FREED_CONFIG_H */

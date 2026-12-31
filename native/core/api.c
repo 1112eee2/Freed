@@ -24,12 +24,26 @@ MAKHOS_API int makhos_tune_get(const char *name, int *value) {
 #endif
 
 #if MAKHOS_NNUE_SEARCH_CANDIDATE
-MAKHOS_API int makhos_search_nnue_load_model(const char *path) {
-    last_error[0] = '\0';
-    if (path == NULL) {
-        set_error("NNUE search model path is null");
+/* Verify even after publication: a subsequent request must match the active pin.
+ * The caller owns data and keeps it immutable for this synchronous call. */
+static int verify_nnue_pin(const uint8_t *data, size_t length) {
+    if (data == NULL || length == 0U) {
+        set_error("NNUE search model buffer is null or empty");
         return 1;
     }
+    uint8_t digest[32];
+    sha256_bytes(data, length, digest);
+    if (memcmp(digest, native_nnue_binary_sha256, sizeof(digest)) != 0) {
+        set_error("NNUE search model SHA-256 differs from active pin");
+        return 3;
+    }
+    return 0;
+}
+
+MAKHOS_API int makhos_search_nnue_load_model_memory(const uint8_t *data, size_t length) {
+    last_error[0] = '\0';
+    int rc = verify_nnue_pin(data, length);
+    if (rc != 0) return rc;
     if (atomic_load_explicit(&native_nnue_model_published, memory_order_acquire) != NULL) {
         return 0;
     }
@@ -38,22 +52,8 @@ MAKHOS_API int makhos_search_nnue_load_model(const char *path) {
         makhos_os_mutex_unlock(&native_nnue_model_lock);
         return 0;
     }
-    uint8_t *encoded = NULL;
-    size_t length = 0U;
-    uint8_t digest[32];
-    if (!read_file(path, &encoded, &length)) {
-        makhos_os_mutex_unlock(&native_nnue_model_lock);
-        return 2;
-    }
-    sha256_bytes(encoded, length, digest);
-    free(encoded);
-    if (memcmp(digest, native_nnue_binary_sha256, sizeof(digest)) != 0) {
-        set_error("NNUE search model SHA-256 differs from KEEP artifact");
-        makhos_os_mutex_unlock(&native_nnue_model_lock);
-        return 3;
-    }
     MakhosNnueIncrementalModel *loaded =
-        makhos_nnue_incremental_load(path, native_nnue_source_model_sha256);
+        makhos_nnue_incremental_load_memory(data, length, native_nnue_source_model_sha256);
     if (loaded == NULL) {
         makhos_os_mutex_unlock(&native_nnue_model_lock);
         return 4;
@@ -71,6 +71,20 @@ MAKHOS_API int makhos_search_nnue_load_model(const char *path) {
     atomic_store_explicit(&native_nnue_model_published, loaded, memory_order_release);
     makhos_os_mutex_unlock(&native_nnue_model_lock);
     return 0;
+}
+
+MAKHOS_API int makhos_search_nnue_load_model(const char *path) {
+    last_error[0] = '\0';
+    if (path == NULL || path[0] == '\0') {
+        set_error("NNUE search model path is null or empty");
+        return 1;
+    }
+    uint8_t *data = NULL;
+    size_t length = 0U;
+    if (!read_file(path, &data, &length)) return 2;
+    int rc = makhos_search_nnue_load_model_memory(data, length);
+    free(data);
+    return rc;
 }
 
 MAKHOS_API int makhos_search_nnue_ready(void) {
@@ -367,6 +381,9 @@ static int clear_native_search(void *handle, bool clear_tt) {
     if (clear_tt) {
         memset(context->tt, 0, context->tt_count * sizeof(*context->tt));
     }
+#if MAKHOS_NNUE_SEARCH_CANDIDATE && MAKHOS_NNUE_U3 && (MAKHOS_V4_S1_MEMO_BITS > 0)
+    memset(context->nnue_memo, 0, sizeof(context->nnue_memo));
+#endif
     memset(context->killers, 0, sizeof(context->killers));
     memset(context->killer_count, 0, sizeof(context->killer_count));
     memset(context->history, 0, sizeof(context->history));
@@ -571,6 +588,12 @@ MAKHOS_API void *makhos_lazy_smp_create(int threads, uint64_t tt_entries) {
     return handle;
 }
 
+static uint64_t makhos_lazy_smp_aggregate_nodes(const void *handle) {
+    if (handle == NULL) return 0U;
+    const NativeLazySmpHandle *lazy = handle;
+    return lazy->stats.aggregate_nodes;
+}
+
 MAKHOS_API void makhos_lazy_smp_destroy(void *handle) {
     if (handle == NULL) return;
     NativeLazySmpHandle *lazy = handle;
@@ -694,6 +717,10 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
      * and root move ordering without early helper TT races (0% 1T diff). */
     int smp_helper_start_depth = 1;
     bool smp_has_warmup = false;
+    for (uint32_t wi = 0U; wi < lazy->threads; ++wi) {
+        lazy->workers[wi].smp_has_warmup_score = false;
+        lazy->workers[wi].smp_warmup_score = 0;
+    }
     MakhosSearchResult smp_warmup_res;
     memset(&smp_warmup_res, 0, sizeof(smp_warmup_res));
     if (lazy->threads > 1U && max_depth > 14 && (time_ms == 0 || time_ms >= 200)) {
@@ -726,12 +753,16 @@ MAKHOS_API int makhos_lazy_smp_run(void *handle, uint32_t red, uint32_t black, u
             smp_helper_start_depth = (int)smp_warmup_res.depth + 1;
             if (smp_helper_start_depth > max_depth) smp_helper_start_depth = max_depth;
             if (!ext_stopped) {
+                w0->smp_warmup_score = smp_warmup_res.score;
+                w0->smp_has_warmup_score = true;
                 for (uint32_t hi = 1U; hi < lazy->threads; ++hi) {
                     lazy->workers[hi].cached_root_key = w0->cached_root_key;
                     lazy->workers[hi].cached_root_best = w0->cached_root_best;
                     lazy->workers[hi].has_cached_root_best = true;
                     lazy->workers[hi].smp_pre_zero_move = w0->smp_pre_zero_move;
                     lazy->workers[hi].smp_pre_zero_valid = w0->smp_pre_zero_valid;
+                    lazy->workers[hi].smp_warmup_score = smp_warmup_res.score;
+                    lazy->workers[hi].smp_has_warmup_score = true;
                     memcpy(lazy->workers[hi].history, w0->history, sizeof(w0->history));
                     memcpy(lazy->workers[hi].killers, w0->killers, sizeof(w0->killers));
                     memcpy(lazy->workers[hi].killer_count, w0->killer_count,

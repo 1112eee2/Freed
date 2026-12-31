@@ -766,11 +766,7 @@ MAKHOS_API size_t makhos_nnue_incremental_accumulator_bytes(void) {
     return sizeof(MakhosNnueAccumulator);
 }
 
-MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
-                                              const uint8_t expected_source_model_sha256[32]) {
-    last_error[0] = '\0';
-    MakhosNnueScalar *scalar =
-        (MakhosNnueScalar *)makhos_nnue_scalar_load(path, expected_source_model_sha256);
+static void *incremental_from_scalar(MakhosNnueScalar *scalar) {
     if (scalar == NULL) return NULL;
 #if MAKHOS_SPEEDPACK_V3
     MakhosNnueIncrementalModel *model =
@@ -962,6 +958,18 @@ MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
     makhos_nnue_scalar_free(scalar);
     return model;
 #endif /* MAKHOS_SPEEDPACK_V4_NNUE */
+}
+
+MAKHOS_API void *
+makhos_nnue_incremental_load_memory(const uint8_t *encoded, size_t length,
+                                    const uint8_t expected_source_model_sha256[32]) {
+    return incremental_from_scalar(
+        makhos_nnue_scalar_load_memory(encoded, length, expected_source_model_sha256));
+}
+
+MAKHOS_API void *makhos_nnue_incremental_load(const char *path,
+                                              const uint8_t expected_source_model_sha256[32]) {
+    return incremental_from_scalar(makhos_nnue_scalar_load(path, expected_source_model_sha256));
 }
 
 MAKHOS_API void makhos_nnue_incremental_free_model(void *opaque_model) {

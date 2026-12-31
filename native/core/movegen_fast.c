@@ -301,32 +301,20 @@ static inline uint32_t v3b_fast_capturers_bitboard_ptr(const Position *position)
     uint32_t enemy = player == RED ? position->black : position->red;
     uint32_t occ = position->red | position->black;
     uint32_t empty = ~occ;
-    uint32_t capturers = 0U;
     uint32_t men = own & ~position->kings;
-    if (men != 0U) {
-        if (player == RED) {
-            uint32_t t_dl =
-                (((empty & UINT32_C(0xF0F0F0F0)) >> 4) | ((empty & UINT32_C(0x07070700)) >> 3)) &
-                enemy;
-            capturers |=
-                (((t_dl & UINT32_C(0xF0F0F0F0)) >> 4) | ((t_dl & UINT32_C(0x07070700)) >> 3)) & men;
-            uint32_t t_dr =
-                (((empty & UINT32_C(0xE0E0E0E0)) >> 5) | ((empty & UINT32_C(0x0F0F0F00)) >> 4)) &
-                enemy;
-            capturers |=
-                (((t_dr & UINT32_C(0xE0E0E0E0)) >> 5) | ((t_dr & UINT32_C(0x0F0F0F00)) >> 4)) & men;
-        } else {
-            uint32_t t_ul =
-                (((empty & UINT32_C(0x00F0F0F0)) << 4) | ((empty & UINT32_C(0x07070707)) << 5)) &
-                enemy;
-            capturers |=
-                (((t_ul & UINT32_C(0x00F0F0F0)) << 4) | ((t_ul & UINT32_C(0x07070707)) << 5)) & men;
-            uint32_t t_ur =
-                (((empty & UINT32_C(0x00E0E0E0)) << 3) | ((empty & UINT32_C(0x0F0F0F0F)) << 4)) &
-                enemy;
-            capturers |=
-                (((t_ur & UINT32_C(0x00E0E0E0)) << 3) | ((t_ur & UINT32_C(0x0F0F0F0F)) << 4)) & men;
-        }
+    uint32_t capturers;
+    if (player == RED) {
+        uint32_t left =
+            ((enemy >> 4) & UINT32_C(0x0e0e0e0e)) | ((enemy >> 3) & UINT32_C(0xe0e0e0e0));
+        uint32_t right =
+            ((enemy >> 5) & UINT32_C(0x07070707)) | ((enemy >> 4) & UINT32_C(0x70707070));
+        capturers = men & ((left & (empty >> 7)) | (right & (empty >> 9)));
+    } else {
+        uint32_t left =
+            ((enemy << 4) & UINT32_C(0x0e0e0e0e)) | ((enemy << 5) & UINT32_C(0xe0e0e0e0));
+        uint32_t right =
+            ((enemy << 3) & UINT32_C(0x07070707)) | ((enemy << 4) & UINT32_C(0x70707070));
+        capturers = men & ((left & (empty << 9)) | (right & (empty << 7)));
     }
     uint32_t kings = own & position->kings;
     while (kings != 0U) {
@@ -341,45 +329,7 @@ static inline uint32_t v3b_fast_capturers_bitboard_ptr(const Position *position)
 }
 
 static inline bool fast_has_capture_bitboard_ptr(const Position *position) {
-    uint8_t player = position->turn;
-    uint32_t own = player == RED ? position->red : position->black;
-    uint32_t enemy = player == RED ? position->black : position->red;
-    uint32_t occ = position->red | position->black;
-    uint32_t empty = ~occ;
-    uint32_t men = own & ~position->kings;
-    if (men != 0U) {
-        if (player == RED) {
-            uint32_t dl =
-                (((men & UINT32_C(0x0f0f0f0f)) << 4) | ((men & UINT32_C(0x00e0e0e0)) << 3)) & enemy;
-            if (((((dl & UINT32_C(0x0f0f0f0f)) << 4) | ((dl & UINT32_C(0x00e0e0e0)) << 3)) &
-                 empty) != 0U)
-                return true;
-            uint32_t dr =
-                (((men & UINT32_C(0x07070707)) << 5) | ((men & UINT32_C(0x00f0f0f0)) << 4)) & enemy;
-            if (((((dr & UINT32_C(0x07070707)) << 5) | ((dr & UINT32_C(0x00f0f0f0)) << 4)) &
-                 empty) != 0U)
-                return true;
-        } else {
-            uint32_t ul =
-                (((men & UINT32_C(0x0f0f0f00)) >> 4) | ((men & UINT32_C(0xe0e0e0e0)) >> 5)) & enemy;
-            if (((((ul & UINT32_C(0x0f0f0f00)) >> 4) | ((ul & UINT32_C(0xe0e0e0e0)) >> 5)) &
-                 empty) != 0U)
-                return true;
-            uint32_t ur =
-                (((men & UINT32_C(0x07070700)) >> 3) | ((men & UINT32_C(0xf0f0f0f0)) >> 4)) & enemy;
-            if (((((ur & UINT32_C(0x07070700)) >> 3) | ((ur & UINT32_C(0xf0f0f0f0)) >> 4)) &
-                 empty) != 0U)
-                return true;
-        }
-    }
-    uint32_t kings = own & position->kings;
-    while (kings != 0U) {
-        int sq = pop_lsb(&kings);
-        uint32_t caps = v3b_king_cap_tbl[v3b_king_main_idx(sq, occ)] |
-                        v3b_king_cap_tbl[v3b_king_anti_idx(sq, occ)];
-        if ((caps & enemy) != 0U) return true;
-    }
-    return false;
+    return v3b_fast_capturers_bitboard_ptr(position) != 0U;
 }
 
 static inline bool fast_has_quiet_move_bitboard_ptr(const Position *position) {
@@ -389,19 +339,10 @@ static inline bool fast_has_quiet_move_bitboard_ptr(const Position *position) {
     uint32_t kings = own & position->kings;
     uint32_t red_movers = player == RED ? own : kings;
     uint32_t black_movers = player == BLACK ? own : kings;
-    uint32_t targets = 0U;
-    if (red_movers != 0U) {
-        targets |= ((red_movers & UINT32_C(0x0f0f0f0f)) << 4) |
-                   ((red_movers & UINT32_C(0x00e0e0e0)) << 3) |
-                   ((red_movers & UINT32_C(0x07070707)) << 5) |
-                   ((red_movers & UINT32_C(0x00f0f0f0)) << 4);
-    }
-    if (black_movers != 0U) {
-        targets |= ((black_movers & UINT32_C(0x0f0f0f00)) >> 4) |
-                   ((black_movers & UINT32_C(0xe0e0e0e0)) >> 5) |
-                   ((black_movers & UINT32_C(0x07070700)) >> 3) |
-                   ((black_movers & UINT32_C(0xf0f0f0f0)) >> 4);
-    }
+    uint32_t targets =
+        (red_movers << 4) | (black_movers >> 4) | ((red_movers & UINT32_C(0x00e0e0e0)) << 3) |
+        ((red_movers & UINT32_C(0x07070707)) << 5) | ((black_movers & UINT32_C(0xe0e0e0e0)) >> 5) |
+        ((black_movers & UINT32_C(0x07070700)) >> 3);
     return (targets & empty) != 0U;
 }
 
@@ -520,10 +461,10 @@ static void v3b_capture_recursive(const Position *position, int square, bool kin
     }
 }
 
-static bool v3b_generate_captures_buf(const Position *position, Move *MAKHOS_RESTRICT out_moves,
-                                      uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap) {
+static bool v3b_generate_captures_from_mask(const Position *position, uint32_t remaining,
+                                            Move *MAKHOS_RESTRICT out_moves,
+                                            uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap) {
     *out_count = 0U;
-    uint32_t remaining = v3b_fast_capturers_bitboard_ptr(position);
     if (remaining == 0U) return true;
     Move partial;
     memset(&partial, 0, sizeof(partial));
@@ -538,6 +479,12 @@ static bool v3b_generate_captures_buf(const Position *position, Move *MAKHOS_RES
         if (MAKHOS_UNLIKELY(overflow)) return false;
     }
     return true;
+}
+
+static bool v3b_generate_captures_buf(const Position *position, Move *MAKHOS_RESTRICT out_moves,
+                                      uint32_t *MAKHOS_RESTRICT out_count, uint32_t out_cap) {
+    return v3b_generate_captures_from_mask(position, v3b_fast_capturers_bitboard_ptr(position),
+                                           out_moves, out_count, out_cap);
 }
 
 static inline bool v3b_emit_quiet_move(const Position *position, uint8_t player, int square,
@@ -674,7 +621,7 @@ static inline bool v3b_ensure_move_arena(NativeSearchContext *context) {
 }
 
 static bool v3b_generate_moves_arena(NativeSearchContext *context, const Position *position,
-                                     int ply, bool has_cap, const Move *prefilled_first,
+                                     int ply, uint32_t capturers, const Move *prefilled_first,
                                      uint32_t skip_from_to, Move **out_moves, uint32_t *out_count) {
     if (!v3b_ensure_move_arena(context)) return false;
     if (MAKHOS_LIKELY(context->move_arena_top <= MAX_MOVES - 256U)) {
@@ -682,8 +629,8 @@ static bool v3b_generate_moves_arena(NativeSearchContext *context, const Positio
         uint32_t cap = MAX_MOVES - context->move_arena_top;
         uint32_t count = 0U;
         bool ok;
-        if (has_cap) {
-            ok = v3b_generate_captures_buf(position, buf, &count, cap);
+        if (capturers != 0U) {
+            ok = v3b_generate_captures_from_mask(position, capturers, buf, &count, cap);
         } else {
             if (prefilled_first != NULL) {
                 buf[0] = *prefilled_first;
@@ -710,8 +657,8 @@ static bool v3b_generate_moves_arena(NativeSearchContext *context, const Positio
     Move *buf = context->workspace[ply]->moves;
     uint32_t count = 0U;
     bool ok;
-    if (has_cap) {
-        ok = v3b_generate_captures_buf(position, buf, &count, MAX_MOVES);
+    if (capturers != 0U) {
+        ok = v3b_generate_captures_from_mask(position, capturers, buf, &count, MAX_MOVES);
     } else {
         if (prefilled_first != NULL) {
             buf[0] = *prefilled_first;
@@ -731,8 +678,10 @@ static bool v3b_generate_moves_arena(NativeSearchContext *context, const Positio
 }
 
 static bool generate_moves_fast(Position position, MoveList *MAKHOS_RESTRICT output) {
-    if (fast_has_capture_bitboard_ptr(&position)) {
-        return v3b_generate_captures_buf(&position, output->moves, &output->count, MAX_MOVES);
+    const uint32_t capturers = v3b_fast_capturers_bitboard_ptr(&position);
+    if (capturers != 0U) {
+        return v3b_generate_captures_from_mask(&position, capturers, output->moves, &output->count,
+                                               MAX_MOVES);
     }
     output->count = 0;
     return v3b_generate_quiet_buf(&position, output->moves, &output->count, MAX_MOVES, UINT32_MAX);
@@ -1343,7 +1292,14 @@ static inline bool search_deadline_reached(const NativeSearchContext *context) {
 static bool search_time_expired(NativeSearchContext *context) {
 #if MAKHOS_PERSISTENT_SMP_POOL
     if (MAKHOS_UNLIKELY(context->stopped)) return true;
+#if MAKHOS_V4_CLOCK_GUARD
+    if (MAKHOS_UNLIKELY((context->nodes & UINT64_C(63)) == 0)) {
+        if ((context->nodes & UINT64_C(1023)) != 0 &&
+            (!context->has_deadline || context->max_nodes != 0U))
+            return false;
+#else
     if (MAKHOS_UNLIKELY((context->nodes & UINT64_C(1023)) == 0)) {
+#endif
         if (MAKHOS_UNLIKELY(context->max_nodes != 0U && context->nodes >= context->max_nodes)) {
             context->stopped = true;
 #if MAKHOS_NATIVE_LAZY_SMP
@@ -1368,12 +1324,22 @@ static bool search_time_expired(NativeSearchContext *context) {
                 context->stopped = true;
                 return true;
             }
+#if MAKHOS_V4_HELPER_DEADLINE
+            if (context->has_deadline &&
+                (context->lazy_worker_index == 0U || (context->nodes & UINT64_C(1023)) == 0) &&
+                search_deadline_reached(context)) {
+                context->stopped = true;
+                atomic_store_explicit(&context->lazy_smp_control->stop, true, memory_order_release);
+                return true;
+            }
+#else
             if (context->lazy_worker_index == 0U && context->has_deadline &&
                 search_deadline_reached(context)) {
                 context->stopped = true;
                 atomic_store_explicit(&context->lazy_smp_control->stop, true, memory_order_release);
                 return true;
             }
+#endif
             return false;
         }
 #endif

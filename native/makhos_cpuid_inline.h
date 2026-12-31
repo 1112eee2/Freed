@@ -15,7 +15,15 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #endif
-#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(__APPLE__)
+#if (defined(__aarch64__) || defined(_M_ARM64)) && defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif (defined(__aarch64__) || defined(_M_ARM64)) && defined(__APPLE__)
 #ifndef _DARWIN_C_SOURCE
 #define _DARWIN_C_SOURCE 1
 #endif
@@ -238,6 +246,13 @@ static MAKHOS_CPUID_NOINLINE MAKHOS_CPUID_UNUSED uint32_t makhos_cpuid_detect_fe
     uint32_t features = MAKHOS_CPU_FEAT_NEON;
 #if defined(__ARM_FEATURE_DOTPROD)
     features |= MAKHOS_CPU_FEAT_ARM_DOTPROD;
+#elif defined(_WIN32)
+#ifndef PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE
+#define PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE 43
+#endif
+    if (IsProcessorFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE) != 0) {
+        features |= MAKHOS_CPU_FEAT_ARM_DOTPROD;
+    }
 #elif defined(__APPLE__)
     int val = 0;
     size_t sz = sizeof(val);

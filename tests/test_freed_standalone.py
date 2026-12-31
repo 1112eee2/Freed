@@ -1,4 +1,4 @@
-"""End-to-end tests for the pure C17 standalone Freed V3.0.0 UCI binary."""
+"""End-to-end tests for the pure C17 standalone Freed V3.1.0 UCI binary."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -17,8 +18,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_RULESET_SHA256 = "77528ADDC0E08B17217346C511C7C4084BAD4AF48789955C3EC85EF76A64871F"
-EXPECTED_HCE_CFG = "v3.0.0-hce-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
-EXPECTED_NNUE_CFG = "v3.0.0-mknnue9-b8-ft384-h32-s285-sp4-c3c6d-nv2-smpv3-lmr75_223-nmp5-rfp130-notune"
+EXPECTED_HCE_CFG = "v3.1.0-hce-s3-b1-asp50-spsa60k-clkguard-et2k-notune"
+EXPECTED_NNUE_CFG = "v3.1.0-mknnue9-b8-ft384-s1_14-s2s3-b1-asp50-spsa60k-clkguard-et2k-notune"
 
 
 def _find_compiler() -> str:
@@ -74,6 +75,7 @@ def _build_standalone(out_dir: Path, nnue: bool = False, pin_header: Path | None
             str(ROOT / "native/freed_book.c"),
             str(ROOT / "native/freed_uci.c"),
             str(ROOT / "native/freed_main.c"),
+            str(ROOT / "native/freed_embedded_net.c"),
             *link_flags, "-o", str(exe),
         ],
         capture_output=True, text=True, check=False,
@@ -96,6 +98,10 @@ class FreedStandaloneTests(unittest.TestCase):
             cls._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
             cls.exe = _build_standalone(Path(cls._tmp.name), nnue=False)
 
+        cls.version = subprocess.check_output([cls.exe, "--version"], text=True)
+        cls.embedded = "net=embedded" in cls.version
+        cls.test_threads = 1 if os.environ.get("FREED_TEST_SINGLE_THREAD") == "1" else 2
+
     @classmethod
     def tearDownClass(cls) -> None:
         if cls._tmp is not None:
@@ -112,10 +118,11 @@ class FreedStandaloneTests(unittest.TestCase):
         extra_args: list[str] | None = None,
         timeout: float = 20.0,
         cwd: Path | None = None,
+        exe: Path | None = None,
     ) -> list[str]:
         args = self._base_args() if extra_args is None else extra_args
         proc = subprocess.run(
-            [str(self.exe), *args],
+            [str(exe or self.exe), *args],
             input=commands,
             text=True,
             capture_output=True,
@@ -131,12 +138,12 @@ class FreedStandaloneTests(unittest.TestCase):
         self.assertEqual(got, EXPECTED_RULESET_SHA256)
 
     def test_version_fingerprint_perft_and_bench(self) -> None:
-        ver = subprocess.run([str(self.exe), "--version"], text=True, capture_output=True, check=True)
-        self.assertIn("Freed 3.0.0 |", ver.stdout)
-        if "nnue=yes" in ver.stdout:
-            self.assertIn(f"cfg={EXPECTED_NNUE_CFG}", ver.stdout)
+        self.assertRegex(self.version, r"\bnet=(?:embedded|external)\b")
+        self.assertIn("Freed 3.1.0 |", self.version)
+        if "nnue=yes" in self.version:
+            self.assertIn(f"cfg={EXPECTED_NNUE_CFG}", self.version)
         else:
-            self.assertIn(f"cfg={EXPECTED_HCE_CFG}", ver.stdout)
+            self.assertIn(f"cfg={EXPECTED_HCE_CFG}", self.version)
 
         bad_isa = subprocess.run([str(self.exe), "--isa", "not-a-real-tier", "--version"], text=True, capture_output=True, check=False)
         self.assertEqual(bad_isa.returncode, 2)
@@ -149,10 +156,11 @@ class FreedStandaloneTests(unittest.TestCase):
         nps_line = next(ln for ln in bench.stdout.splitlines() if ln.startswith("Nodes/second"))
         self.assertGreater(int(nps_line.split(":")[1].strip()), 0)
 
-        if "nnue=yes" in ver.stdout and not (self.exe.parent / "model.mknnue").is_file():
+        if "nnue=yes" in self.version and not self.embedded:
             with tempfile.TemporaryDirectory() as empty_dir:
+                exe = shutil.copy2(self.exe, empty_dir)
                 no_net = subprocess.run(
-                    [str(self.exe), "bench", "4"],
+                    [exe, "bench", "4"],
                     text=True,
                     capture_output=True,
                     cwd=empty_dir,
@@ -162,10 +170,106 @@ class FreedStandaloneTests(unittest.TestCase):
             self.assertIn("NNUE model not loaded", no_net.stderr)
             self.assertIn("--nnue-model", no_net.stderr)
 
+    def test_nnue_selection_in_isolation(self) -> None:
+        if "nnue=no" in self.version:
+            self.skipTest("HCE has no NNUE")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = Path(shutil.copy2(self.exe, root))
+            stale = root / "model.mknnue"
+            start = "B:BM25,26,27,28,29,30,31,32:RM1,2,3,4,5,6,7,8"
+            legal = subprocess.check_output([exe, "moves", start], cwd=root, text=True).splitlines()
+
+            def play(options: str = "") -> None:
+                lines = self._run_uci(
+                    options + "isready\nposition startpos\ngo depth 4\nucinewgame\nquit\n",
+                    extra_args=[], cwd=root, exe=exe,
+                )
+                self.assertFalse(any("string error:" in line for line in lines), lines)
+                if self.embedded:
+                    self.assertTrue(any("nnue loaded <embedded> (" in line for line in lines), lines)
+                self.assertTrue(any(f"bestmove {move}" in lines for move in legal), lines)
+
+            def nodes(*flags: str) -> int:
+                out = subprocess.check_output([exe, *flags, "bench", "10"], cwd=root, text=True)
+                match = re.search(r"^Nodes searched\s*:\s*(\d+)$", out, re.M)
+                self.assertIsNotNone(match, out)
+                return int(match[1])
+
+            if self.embedded:
+                play()
+                reference = nodes()
+                if self.model_path:
+                    self.assertEqual(reference, nodes("--nnue-model", str(self.model_path)))
+                stale.write_bytes(b"stale model")
+                play()
+                self.assertEqual(nodes(), reference)
+                for sentinel in ("<embedded>", "<empty>", "none", "", '""'):
+                    with self.subTest(sentinel=sentinel):
+                        play(f"setoption name NnueFile value {sentinel}\n")
+            elif self.model_path:
+                shutil.copy2(self.model_path, stale)
+                play()  # external-only discovery beside executable
+                for sentinel in ("<empty>", "none", "", '""'):
+                    with self.subTest(external_sentinel=sentinel):
+                        play(f"setoption name NnueFile value {sentinel}\n")
+                work = root / "work"
+                work.mkdir()
+                moved = Path(shutil.copy2(exe, work))
+                lines = self._run_uci("isready\nquit\n", extra_args=[], cwd=root, exe=moved)
+                self.assertTrue(any("nnue loaded model.mknnue" in line for line in lines), lines)
+                out = subprocess.check_output([moved, "bench", "1"], cwd=root, text=True)
+                self.assertIn("Nodes searched", out)
+
+    def test_explicit_nnue_errors_and_reverification(self) -> None:
+        if "nnue=no" in self.version:
+            self.skipTest("HCE has no NNUE")
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "wrong net.mknnue"
+            bad.write_bytes(b"mismatched")
+            missing = Path(tmp) / "missing.mknnue"
+            for path, code in ((bad, 3), (missing, 2)):
+                result = subprocess.run([self.exe, "--nnue-model", path, "bench", "1"],
+                                        cwd=tmp, capture_output=True, text=True)
+                self.assertEqual(result.returncode, code, result)
+                self.assertIn("NnueFile", result.stderr)
+                if self.embedded:
+                    self.assertIn("<embedded>", result.stderr)
+                for before, args in (("", ["--nnue-model", str(path)]),
+                                     (f"setoption name NnueFile value {path}\n", [])):
+                    lines = self._run_uci(
+                        before + "isready\nposition startpos\ngo depth 1\nucinewgame\nquit\n",
+                        extra_args=args, cwd=Path(tmp),
+                    )
+                    self.assertTrue(any(f"error: NNUE load failed (code {code})" in line
+                                        and "NnueFile" in line for line in lines), lines)
+                    self.assertIn("bestmove (none)", lines)
+                    self.assertFalse(any("nnue loaded" in line for line in lines), lines)
+
+            if self.model_path:
+                reset = "<embedded>" if self.embedded else str(self.model_path)
+                lines = self._run_uci(
+                    "isready\n"
+                    f"setoption name NnueFile value {self.model_path}\n"
+                    f"setoption name NnueFile value {bad}\n"
+                    "position startpos\ngo depth 1\nucinewgame\n"
+                    f"setoption name NnueFile value {missing}\n"
+                    f"setoption name NnueFile value {reset}\n"
+                    "position startpos\ngo depth 1\nucinewgame\nquit\n",
+                    extra_args=[] if self.embedded else self._base_args(), cwd=Path(tmp),
+                )
+                self.assertIn("info string nnue file verified, identical to active net", lines)
+                for code in (2, 3):
+                    self.assertTrue(any(f"error: NNUE load failed (code {code})" in x for x in lines), lines)
+                self.assertIn("bestmove (none)", lines)
+                self.assertTrue(any(re.match(r"bestmove \d+[-x]\d+", x) for x in lines), lines)
+                if self.embedded:
+                    self.assertIn("info string nnue active <embedded>", lines)
+
     def test_uci_handshake_and_options(self) -> None:
         lines = self._run_uci(
             "uci\n"
-            "setoption name Threads value 2\n"
+            f"setoption name Threads value {self.test_threads}\n"
             "setoption name Hash value 3\n"
             "setoption name Hash value 32\n"
             "setoption name Rules value invincible2\n"
@@ -174,9 +278,11 @@ class FreedStandaloneTests(unittest.TestCase):
             "isready\n"
             "quit\n"
         )
-        self.assertTrue(lines[0].startswith("id name Freed 3.0.0 "))
+        self.assertTrue(lines[0].startswith("id name Freed 3.1.0 "))
         self.assertIn("id author 1112eee2", lines)
         self.assertIn("uciok", lines)
+        default = "<embedded>" if self.embedded else "<empty>"
+        self.assertIn(f"option name NnueFile type string default {default}", lines)
         self.assertIn("info string error: Hash must be an integer in 4..1024", lines)
         self.assertIn("info string rules invincible2", lines)
         self.assertIn("info string error: Rules must be one of project, invincible2", lines)
@@ -260,7 +366,7 @@ class FreedStandaloneTests(unittest.TestCase):
 
     def test_go_nodes_smp_and_time_controls(self) -> None:
         lines = self._run_uci(
-            "setoption name Threads value 2\n"
+            f"setoption name Threads value {self.test_threads}\n"
             "setoption name Hash value 16\n"
             "position startpos\n"
             "go nodes 10000\n"
@@ -271,7 +377,52 @@ class FreedStandaloneTests(unittest.TestCase):
         )
         bestmoves = [ln for ln in lines if ln.startswith("bestmove ")]
         self.assertEqual(len(bestmoves), 2, lines)
+        self.assertEqual(any("smp_stats agg_nodes" in line for line in lines), self.test_threads > 1)
         self.assertNotIn("bestmove (none)", bestmoves)
+
+        # Long clocks (up to 86,400,000 ms) must clamp to MAKHOS_MAX_SEARCH_TIME_MS (3,600,000 ms)
+        # instead of failing validate_native_search_inputs with bestmove (none).
+        for rules in ("project", "invincible2"):
+            with self.subTest(long_clock_rules=rules):
+                proc = subprocess.Popen(
+                    [str(self.exe), *self._base_args()],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+                assert proc.stdin is not None and proc.stdout is not None
+                try:
+                    proc.stdin.write(
+                        f"uci\nsetoption name Rules value {rules}\n"
+                        f"setoption name Threads value {self.test_threads}\n"
+                        "setoption name Hash value 16\nisready\n"
+                        "position startpos\n"
+                        "go btime 86400000 wtime 86400000 binc 60000 winc 60000\n"
+                    )
+                    proc.stdin.flush()
+                    seen = []
+                    deadline = time.monotonic() + 5.0
+                    while time.monotonic() < deadline:
+                        ln = proc.stdout.readline().strip()
+                        if not ln:
+                            break
+                        seen.append(ln)
+                        if ln.startswith("info depth ") or ln.startswith("bestmove "):
+                            break
+                    proc.stdin.write("stop\nquit\n")
+                    proc.stdin.flush()
+                    rest, _ = proc.communicate(timeout=10)
+                    seen.extend(x.strip() for x in rest.splitlines() if x.strip())
+                    self.assertFalse(any("native search failed" in ln for ln in seen), seen)
+                    bms = [ln for ln in seen if ln.startswith("bestmove ")]
+                    self.assertEqual(len(bms), 1, seen)
+                    self.assertNotEqual(bms[0], "bestmove (none)", seen)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
 
     def test_skip_tb_verify_flag_and_forced_move_bypass(self) -> None:
         ver = self._run_uci("uci\nisready\nquit\n", extra_args=[*self._base_args(), "--skip-tb-verify"])

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       model_url:
-        description: "Immutable HTTPS URL to pinned MKNNUE9 model.mknnue (SHA-256 verified)"
+        description: "Optional immutable HTTPS URL for the pinned MKNNUE9 model (SHA-256 verified)"
         required: false
-        default: "https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue"
+        default: ""
 
 permissions:
   contents: read
@@ -19,200 +19,261 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MODEL_SHA256: "0d8f04a83934935ffd2c852502a3f867eff7f6920a65a7d89ad209729568e024"
-  DEFAULT_MODEL_URL: "https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue"
+  MODEL_SHA256: "c3496de6d5067acd37177df025b823749df45e179a480746d48720b47e1e820c"
+  DEFAULT_MODEL_URL: "https://github.com/1112eee2/Freed/releases/download/net-c3496de6/model.mknnue"
+  BENCH16_NODES: "1194865"
+  INPUT_MODEL_URL: ${{ inputs.model_url }}
 
 jobs:
   build-linux-x64:
     name: Build Linux x64 Release Assets
     runs-on: ubuntu-24.04
-    permissions:
+    permissions: &build-permissions
       contents: read
       id-token: write
       attestations: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    env:
+      PLATFORM: linux-x64
+      CHECKSUM: SHA256SUMS-linux-x64.txt
+    steps: &unix-steps
+      - uses: actions/checkout@v4
 
-      - name: Install Clang, LLD, LLVM, and Make toolchain
+      - name: Install Linux static PGO toolchain
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld llvm make curl
-          clang --version
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-dev lld llvm make curl
 
       - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
-        env:
-          INPUT_MODEL_URL: ${{ inputs.model_url }}
+        shell: bash
         run: |
-          URL="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
-          make net MODEL_URL="$URL"
+          url="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
+          [[ "$url" == https://* ]] || exit 1
+          if [[ -z "$INPUT_MODEL_URL" ]]; then
+            make net MODEL_URL="$DEFAULT_MODEL_URL" MODEL_SHA256="$MODEL_SHA256"
+          else
+            # Keep manual input out of make variable and recipe expansion.
+            curl -fsSL --proto '=https' --proto-redir '=https' --url "$url" -o model.mknnue
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            digest=$(sha256sum model.mknnue)
+          else
+            digest=$(shasum -a 256 model.mknnue)
+          fi
+          [[ "${digest%% *}" == "$MODEL_SHA256" ]] || { echo "Bad model SHA-256"; exit 1; }
 
-      - name: Verify contracts, build static PGO NNUE standalone freed & verify Perft(10) + bench 16
+      - name: Build embedded PGO standalone and verify both bench 16 paths
+        shell: bash
         run: |
+          clang --version
+          case "$PLATFORM:$(uname -m)" in
+            linux-x64:x86_64|linux-arm64:aarch64|macos-arm64:arm64) ;;
+            *) echo "Unexpected build host for $PLATFORM"; exit 1 ;;
+          esac
           make check-ruleset
-          make profile-build CC=clang STANDALONE_NNUE=1 PGO_MODEL=model.mknnue PGO_DEPTH=16 EXTRA_LDFLAGS="-static" BUILD_DIR=build/release_standalone
-          for obj in build/release_standalone/freed_objs/tier_*.o; do
-            ! readelf -S "$obj" | grep -q '\.init_array' || { echo "Static ctor found in $obj"; exit 1; }
+          ldflags=""
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ldflags="-static"
+          else
+            make nnue-parity CC=clang BUILD_DIR=build/release_parity
+          fi
+          out=build/release_standalone
+          make profile-build CC=clang STANDALONE_NNUE=1 PGO_MODEL=model.mknnue PGO_DEPTH=16 \
+            EMBED_MODEL=model.mknnue EXTRA_LDFLAGS="$ldflags" BUILD_DIR="$out"
+          exe="$out/freed"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            for obj in "$out"/freed_objs/tier_*.o "$out"/freed_objs/freed_embedded_net.o; do
+              sections=$(readelf -SW "$obj")
+              [[ "$sections" != *".init_array"* ]] || { echo "Static ctor in $obj"; exit 1; }
+            done
+            dynamic=$(readelf -d "$exe")
+            [[ "$dynamic" != *NEEDED* ]] || { echo "Expected static Linux executable"; exit 1; }
+          fi
+          "$exe" --version | tee "$out/version.txt"
+          grep -F 'net=embedded' "$out/version.txt"
+          grep -F -- '-et2k' "$out/version.txt"
+          if [[ "$PLATFORM" == *-arm64 ]]; then
+            "$exe" --isa arm64-neon --version
+            "$exe" --isa arm64-dotprod --version
+          fi
+          "$exe" perft 10 | grep -Fx "depth 10: 861842812"
+          "$exe" bench 16 | tee "$out/embedded.txt"
+          "$exe" --nnue-model model.mknnue bench 16 | tee "$out/external.txt"
+          for log in "$out/embedded.txt" "$out/external.txt"; do
+            grep -Ex "Nodes searched[[:space:]]*:[[:space:]]*$BENCH16_NODES" "$log"
           done
-          ! readelf -d build/release_standalone/freed | grep -q 'NEEDED' || { echo "Expected static Linux binary with zero NEEDED libs"; exit 1; }
-          ./build/release_standalone/freed --version
-          ./build/release_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
-          ./build/release_standalone/freed --nnue-model model.mknnue bench 16 | grep -q "Nodes searched  : 1946884"
 
-      - name: Package Linux x64 archive and smoke-test from another directory
+      - name: Package standalone archive (binary + GPLv3 license/docs, no raw model) and smoke-test isolated extraction
+        shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME//\//-}"
-          mkdir -p dist stage/Freed-${VERSION}-linux-x64 smoke_cwd
-          cp build/release_standalone/freed model.mknnue LICENSE README.md README_TH.md stage/Freed-${VERSION}-linux-x64/
-          tar -C stage -czf "dist/Freed-${VERSION}-linux-x64.tar.gz" "Freed-${VERSION}-linux-x64"
-          tar -C smoke_cwd -xzf "dist/Freed-${VERSION}-linux-x64.tar.gz"
-          (cd /tmp && printf "uci\nisready\nposition startpos\ngo depth 10\nucinewgame\nquit\n" | "$GITHUB_WORKSPACE/smoke_cwd/Freed-${VERSION}-linux-x64/freed" | tee /tmp/smoke_linux.txt)
-          grep -q "nnue loaded" /tmp/smoke_linux.txt
-          grep -qE "^bestmove [0-9]+[-x][0-9]+" /tmp/smoke_linux.txt
-          (cd dist && sha256sum *.tar.gz > "SHA256SUMS-linux-x64.txt")
-          ls -lh dist
+          version="${GITHUB_REF_NAME//\//-}"
+          archive="Freed-$version-$PLATFORM.tar.gz"
+          pkg="stage/Freed-$version-$PLATFORM"
+          mkdir -p dist "$pkg"
+          cp build/release_standalone/freed LICENSE README.md README_TH.md "$pkg/"
+          COPYFILE_DISABLE=1 tar -C stage -czf "dist/$archive" "Freed-$version-$PLATFORM"
+          actual=$(tar -tzf "dist/$archive" | sed 's|/$||' | sort)
+          expected=$(printf '%s\n' "Freed-$version-$PLATFORM" "Freed-$version-$PLATFORM/LICENSE" "Freed-$version-$PLATFORM/README.md" "Freed-$version-$PLATFORM/README_TH.md" "Freed-$version-$PLATFORM/freed" | sort)
+          [[ "$actual" == "$expected" ]] || { echo "Unexpected tar contents: $actual"; exit 1; }
+          smoke=$(mktemp -d)
+          tar -xzf "dist/$archive" -C "$smoke"
+          (
+            cd "$smoke/Freed-$version-$PLATFORM"
+            [[ ! -e model.mknnue ]]
+            printf 'uci\nsetoption name Threads value 1\nisready\nposition startpos\ngo depth 10\nucinewgame\nquit\n' | ./freed
+          ) | tee "$RUNNER_TEMP/smoke.txt"
+          grep -F 'nnue loaded <embedded>' "$RUNNER_TEMP/smoke.txt"
+          grep -E '^bestmove [0-9]+[-x][0-9]+' "$RUNNER_TEMP/smoke.txt"
+          cd dist
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sha256sum "$archive" > "$CHECKSUM"
+          else
+            shasum -a 256 "$archive" > "$CHECKSUM"
+          fi
 
-      - name: Attest Linux x64 build provenance
+      - name: Attest archive and checksum provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             dist/*.tar.gz
-            dist/SHA256SUMS-linux-x64.txt
+            dist/${{ env.CHECKSUM }}
 
-      - name: Upload Linux x64 release artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: release-linux-x64
+          name: release-${{ env.PLATFORM }}
           path: dist/*
           if-no-files-found: error
 
-  build-windows-x64:
-    name: Build Windows x64 Release Assets
-    runs-on: windows-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
-        shell: pwsh
-        env:
-          INPUT_MODEL_URL: ${{ inputs.model_url }}
-        run: |
-          $url = if ($env:INPUT_MODEL_URL) { $env:INPUT_MODEL_URL } else { $env:DEFAULT_MODEL_URL }
-          Invoke-WebRequest -Uri $url -OutFile model.mknnue
-          $got = (Get-FileHash -Algorithm SHA256 -Path model.mknnue).Hash.ToLowerInvariant()
-          if ($got -ne $env:MODEL_SHA256) { throw "model.mknnue SHA-256 mismatch: $got != $($env:MODEL_SHA256)" }
-          Write-Host "Verified model.mknnue ($got)"
-
-      - name: Build PGO+ThinLTO 6-tier NNUE standalone freed.exe & verify Perft(10) + bench 16
-        shell: pwsh
-        run: |
-          & .\build.ps1 -OutputDir build\release_standalone -Lto -Pgo -PgoModel (Resolve-Path model.mknnue).Path -PgoDepth 16
-          $perft = & build\release_standalone\freed.exe perft 10
-          if (-not ($perft -contains 'depth 10: 861842812')) { throw "Perft(10) mismatch" }
-          $bench = & build\release_standalone\freed.exe --nnue-model model.mknnue bench 16
-          if (-not ($bench | Select-String -Quiet "Nodes searched\s*:\s*1946884")) { throw "bench 16 node mismatch" }
-
-      - name: Package Windows x64 archive and smoke-test from another directory
-        shell: pwsh
-        run: |
-          $version = $env:GITHUB_REF_NAME -replace '/', '-'
-          $pkg = "stage\Freed-$version-win-x64"
-          New-Item -ItemType Directory -Force -Path dist, $pkg, smoke_extract, smoke_cwd | Out-Null
-          Copy-Item build\release_standalone\freed.exe, model.mknnue, LICENSE, README.md, README_TH.md $pkg
-          $zip = "dist\Freed-$version-win-x64.zip"
-          Compress-Archive -Path $pkg -DestinationPath $zip -Force
-          Expand-Archive -Path $zip -DestinationPath smoke_extract -Force
-          $exe = (Resolve-Path "smoke_extract\Freed-$version-win-x64\freed.exe").Path
-          Push-Location smoke_cwd
-          $out = "uci`nisready`nposition startpos`ngo depth 10`nucinewgame`nquit`n" | & $exe
-          Pop-Location
-          if ($LASTEXITCODE -ne 0) { throw "Smoke test exited $LASTEXITCODE" }
-          if (-not ($out | Select-String -Quiet "nnue loaded")) { throw "Smoke test failed to load NNUE: $out" }
-          if (-not ($out | Select-String -Quiet "^bestmove [0-9]+[-x][0-9]+")) { throw "Smoke test missing bestmove: $out" }
-          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path "SHA256SUMS-win-x64.txt"), "$hash  Freed-$version-win-x64.zip`n", [System.Text.UTF8Encoding]::new($false))
-          Get-ChildItem dist
-
-      - name: Attest Windows x64 build provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            dist/*.zip
-            dist/SHA256SUMS-win-x64.txt
-
-      - name: Upload Windows x64 release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-windows-x64
-          path: dist/*
-          if-no-files-found: error
+  build-linux-arm64:
+    name: Build Linux ARM64 Release Assets
+    runs-on: ubuntu-24.04-arm
+    permissions: *build-permissions
+    env:
+      PLATFORM: linux-arm64
+      CHECKSUM: SHA256SUMS-linux-arm64.txt
+    steps: *unix-steps
 
   build-macos-arm64:
     name: Build macOS ARM64 Release Assets
     runs-on: macos-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    permissions: *build-permissions
+    env:
+      PLATFORM: macos-arm64
+      CHECKSUM: SHA256SUMS-macos-arm64.txt
+    steps: *unix-steps
+
+  build-windows-x64:
+    name: Build Windows x64 Release Assets
+    runs-on: windows-latest
+    permissions: *build-permissions
+    env:
+      TARGET_ARCH: x64
+      CHECKSUM: SHA256SUMS-win-x64.txt
+    steps: &windows-steps
+      - uses: actions/checkout@v4
 
       - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
-        env:
-          INPUT_MODEL_URL: ${{ inputs.model_url }}
+        shell: pwsh
         run: |
-          URL="${INPUT_MODEL_URL:-$DEFAULT_MODEL_URL}"
-          make net MODEL_URL="$URL"
+          $url = if ($env:INPUT_MODEL_URL) { $env:INPUT_MODEL_URL } else { $env:DEFAULT_MODEL_URL }
+          if ($url -notlike 'https://*') { throw 'Model URL must use HTTPS' }
+          Invoke-WebRequest -Uri $url -OutFile model.mknnue
+          $got = (Get-FileHash -Algorithm SHA256 -Path model.mknnue).Hash.ToLowerInvariant()
+          if ($got -ne $env:MODEL_SHA256) { throw "model.mknnue SHA-256 mismatch: $got" }
 
-      - name: Verify contracts, NEON/DotProd parity, build PGO ARM64 standalone & verify Perft(10) + bench 16
+      - name: Build embedded ThinLTO standalone and verify both bench 16 paths
+        shell: pwsh
         run: |
-          make check-ruleset
-          make nnue-parity CC=clang BUILD_DIR=build/release_parity
-          make profile-build CC=clang STANDALONE_NNUE=1 PGO_MODEL=model.mknnue PGO_DEPTH=16 BUILD_DIR=build/release_standalone
-          ./build/release_standalone/freed --version
-          ./build/release_standalone/freed --isa arm64-neon --version
-          ./build/release_standalone/freed --isa arm64-dotprod --version
-          ./build/release_standalone/freed perft 10 | grep -Fx "depth 10: 861842812"
-          ./build/release_standalone/freed --nnue-model model.mknnue bench 16 | grep -q "Nodes searched  : 1946884"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $arch = $env:TARGET_ARCH
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $arch) {
+            throw "Unexpected build host for $arch"
+          }
+          clang --version
+          $model = (Resolve-Path model.mknnue).Path
+          $profileArgs = @{ Pgo = $true; PgoModel = $model; PgoDepth = 16 }
+          if ($arch -eq 'arm64') {
+            $resource = & clang --target=aarch64-pc-windows-msvc -print-resource-dir
+            if (-not (Test-Path -LiteralPath (Join-Path $resource 'lib/windows/clang_rt.profile-aarch64.lib') -PathType Leaf)) {
+              Write-Warning 'Windows ARM64 profile runtime absent: ThinLTO only, NO PGO.'
+              'Windows ARM64: ThinLTO only (no clang_rt.profile-aarch64.lib; NO PGO).' >> $env:GITHUB_STEP_SUMMARY
+              $profileArgs = @{}
+            }
+          }
+          & .\build.ps1 -Arch $arch -OutputDir build\release_standalone -Lto -EmbedModel model.mknnue @profileArgs
+          $exe = (Resolve-Path build\release_standalone\freed.exe).Path
+          $ver = & $exe --version
+          Write-Host $ver
+          if ($ver -notmatch 'net=embedded' -or $ver -notmatch '-et2k') { throw "Bad version: $ver" }
+          if ($arch -eq 'arm64') {
+            & $exe --isa arm64-neon --version
+            & $exe --isa arm64-dotprod --version
+          }
+          $perft = & $exe perft 10
+          if ($perft -notcontains 'depth 10: 861842812') { throw 'Perft(10) mismatch' }
+          $expected = '^Nodes searched\s*:\s*' + $env:BENCH16_NODES + '$'
+          $embedded = & $exe bench 16
+          if (-not ($embedded -match $expected)) { throw "Embedded bench 16 mismatch: $embedded" }
+          $external = & $exe --nnue-model model.mknnue bench 16
+          if (-not ($external -match $expected)) { throw "External bench 16 mismatch: $external" }
 
-      - name: Package macOS ARM64 archive and smoke-test from another directory
+      - name: Package standalone archive (binary + GPLv3 license/docs, no raw model) and smoke-test isolated extraction
+        shell: pwsh
         run: |
-          VERSION="${GITHUB_REF_NAME//\//-}"
-          mkdir -p dist stage/Freed-${VERSION}-macos-arm64 smoke_cwd
-          cp build/release_standalone/freed model.mknnue LICENSE README.md README_TH.md stage/Freed-${VERSION}-macos-arm64/
-          tar -C stage -czf "dist/Freed-${VERSION}-macos-arm64.tar.gz" "Freed-${VERSION}-macos-arm64"
-          tar -C smoke_cwd -xzf "dist/Freed-${VERSION}-macos-arm64.tar.gz"
-          (cd /tmp && printf "uci\nisready\nposition startpos\ngo depth 10\nucinewgame\nquit\n" | "$GITHUB_WORKSPACE/smoke_cwd/Freed-${VERSION}-macos-arm64/freed" | tee /tmp/smoke_macos.txt)
-          grep -q "nnue loaded" /tmp/smoke_macos.txt
-          grep -qE "^bestmove [0-9]+[-x][0-9]+" /tmp/smoke_macos.txt
-          (cd dist && shasum -a 256 *.tar.gz > "SHA256SUMS-macos-arm64.txt")
-          ls -lh dist
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:GITHUB_REF_NAME -replace '/', '-'
+          $archive = "Freed-$version-win-$env:TARGET_ARCH.zip"
+          $pkg = "stage\Freed-$version-win-$env:TARGET_ARCH"
+          New-Item -ItemType Directory -Force -Path dist, $pkg | Out-Null
+          Copy-Item build\release_standalone\freed.exe, LICENSE, README.md, README_TH.md $pkg
+          $zip = "dist\$archive"
+          Compress-Archive -Path $pkg -DestinationPath $zip -Force
+          $smoke = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          Expand-Archive -LiteralPath $zip -DestinationPath $smoke
+          $extractDir = Join-Path $smoke "Freed-$version-win-$env:TARGET_ARCH"
+          $names = @(Get-ChildItem -LiteralPath $extractDir -Force | ForEach-Object { $_.Name } | Sort-Object)
+          $expected = @('freed.exe', 'LICENSE', 'README.md', 'README_TH.md') | Sort-Object
+          if (($names -join ',') -ne ($expected -join ',')) { throw "Unexpected zip contents: $($names -join ',')" }
+          Push-Location $extractDir
+          try {
+            $out = @('uci', 'setoption name Threads value 1', 'isready', 'position startpos', 'go depth 10', 'ucinewgame', 'quit') | & .\freed.exe
+          } finally {
+            Pop-Location
+          }
+          if (-not ($out -match 'nnue loaded <embedded>')) { throw "Embedded load failed: $out" }
+          if (-not ($out -match '^bestmove [0-9]+[-x][0-9]+')) { throw "Missing bestmove: $out" }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          "$hash  $archive" | Set-Content -Encoding utf8NoBOM -LiteralPath "dist\$env:CHECKSUM"
 
-      - name: Attest macOS ARM64 build provenance
+      - name: Attest archive and checksum provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/*.tar.gz
-            dist/SHA256SUMS-macos-arm64.txt
+            dist/*.zip
+            dist/${{ env.CHECKSUM }}
 
-      - name: Upload macOS ARM64 release artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: release-macos-arm64
+          name: release-windows-${{ env.TARGET_ARCH }}
           path: dist/*
           if-no-files-found: error
+
+  build-windows-arm64:
+    name: Build Windows ARM64 Release Assets
+    runs-on: windows-11-arm
+    permissions: *build-permissions
+    env:
+      TARGET_ARCH: arm64
+      CHECKSUM: SHA256SUMS-win-arm64.txt
+    steps: *windows-steps
 
   publish-release:
     name: Publish Draft GitHub Release
     needs:
       - build-linux-x64
+      - build-linux-arm64
       - build-windows-x64
+      - build-windows-arm64
       - build-macos-arm64
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
@@ -225,12 +286,15 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Combine checksums and publish draft release
+      - name: Verify combined checksums and publish draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           cat dist/SHA256SUMS-*.txt | tr -d '\r' | sort -k2 > dist/SHA256SUMS.txt
+          [[ "$(wc -l < dist/SHA256SUMS.txt)" -eq 5 ]]
+          (cd dist && sha256sum --check --strict SHA256SUMS.txt)
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --draft \
             --generate-notes \

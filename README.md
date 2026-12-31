@@ -4,55 +4,73 @@
 
 [![Freed CI](https://github.com/1112eee2/Freed/actions/workflows/ci.yml/badge.svg)](https://github.com/1112eee2/Freed/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-3.0.0-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-3.1.0-brightgreen.svg)](CHANGELOG.md)
 
 **Strong, rules-exact open-source engine for Thai Makhos (หมากฮอสไทย / Thai checkers).**
 
 > เอนจิ้นหมากฮอสไทย สำหรับคนไทย เพื่อคนไทย โดยคนไทย
 
-Freed V3 is a standalone **pure C17** UCI engine (`freed` / `freed.exe`, zero Python dependency) built around an incrementally updated **MKNNUE9 (`B=8`, `FT=384`)** neural evaluator, single-binary **Multi-ISA auto-dispatch** (6 x86-64 tiers + 2 ARM64 Apple Silicon tiers), **`LAZY_SMP_V3`** multi-threading, and optional clockless 2–6 piece endgame tablebases. Pair it with [**MakhosArena**](https://github.com/1112eee2/MakhosArena) or any UCI-compatible match manager.
+Freed V3.1 is a standalone **pure C17** single-executable UCI engine (`freed` / `freed.exe`, zero Python dependency) with its **520 KB MKNNUE9 (`B=8`, `FT=384`)** neural evaluator **embedded directly inside the binary** (Stockfish `EvalFile` style — copy `freed.exe` alone into any GUI and play immediately). It ships single-binary **Multi-ISA auto-dispatch** (6 x86-64 tiers + 2 ARM64 NEON/DotProd tiers), **`LAZY_SMP_V3`** multi-threading with helper-thread deadline polling, **`ET2K`** clockless-TB time management, and optional clockless 2–6 piece endgame tablebases. Pair it with [**MakhosArena**](https://github.com/1112eee2/MakhosArena) or any UCI-compatible match manager.
 
 ## Downloads
 
-- **Windows All-in-One (`MakhosArena` + `Freed V3`):** Download **`Freed-v3.0.0-PlayNow-win-x64.zip`** from [Releases](https://github.com/1112eee2/Freed/releases/tag/v3.0.0), extract, and run **`MakhosArena.exe`** (zero setup, zero Python).
-- **Standalone UCI Engine (`freed` + pinned `model.mknnue`):**
-  - Windows x64: **`Freed-v3.0.0-win-x64.zip`**
-  - macOS Apple Silicon (ARM64): **`Freed-v3.0.0-macos-arm64.tar.gz`**
-  - Linux x64 (static): **`Freed-v3.0.0-linux-x64.tar.gz`**
+Download the latest release from **[GitHub Releases (Latest)](https://github.com/1112eee2/Freed/releases/latest)**:
 
-## Verified V3.0.0 Benchmarks (Bare Engine — Book OFF)
+- **Windows x64 (embedded NNUE):** **`Freed-v3.1.0-win-x64.zip`**
+- **Windows ARM64 (embedded NNUE):** **`Freed-v3.1.0-win-arm64.zip`**
+- **macOS Apple Silicon ARM64 (embedded NNUE):** **`Freed-v3.1.0-macos-arm64.tar.gz`**
+- **Linux x64 static (embedded NNUE):** **`Freed-v3.1.0-linux-x64.tar.gz`**
+- **Linux ARM64 static (embedded NNUE):** **`Freed-v3.1.0-linux-arm64.tar.gz`**
+- **Raw Pinned Weights (optional standalone download):** [`net-c3496de6/model.mknnue`](https://github.com/1112eee2/Freed/releases/download/net-c3496de6/model.mknnue) (`SHA-256: c3496de6d5067acd...e820c`)
 
-![Freed Elo Evolution (v1.0 to v3.0.0)](assets/elo_progression.gif)
+## Verified V3.1.0 Benchmarks vs Published V3.0.0 (Bare Engine — Book OFF)
 
-| Match | Settings | Score (W–D–L) | Strength / Notes |
-|---|---|---|---|
-| **vs Freed V2 (`v2.0.0`) — TB2–6 Sealed Proof**\* | 1T / 64 MB, `6s+0.06s`, `invincible2`, 8,000 games | **`1,462W – 5,928D – 610L`** (`+852`) | **`+99.76 ± 7.61 nElo`** (`+37.14 ± 2.86 Elo`, `0 LL` vs `30 WW`) |
-| **vs Freed V2 (`v2.0.0`) — Standalone No-TB** | 1T / 64 MB, `0.8s+0.02s`, `project`, 1,000 games | **`257W – 641D – 102L`** (`+155`) | **`+105.0 ± 21.5 nElo`** (`+54.3 ± 11.3 Elo`, `22 WW` vs `4 LL`) |
-| **vs Freed V2 (`v2.0.0`) — 12T Validation** | 12T / 512 MB, `2s+0.05s` H2H (200g) & Cold Exams | H2H **`25W – 161D – 14L`**<br>Unseen **`78/78`** · Std **`77/78`** | **`+55.41 ± 48.15 nElo`** (`0` overruns), `+7.35 ply` deeper avg than V2 |
-| **vs Future** (`hosbase.com`)\*\* | 12T / 512 MB, `15s+0.3s` (`4×` faster than V2's `60s+1s`), 100 games | **`0W – 100D – 0L`** (`0.00%` loss) | **UNDEFEATED 100/100** (Black `0–48–0`, Red `0–52–0`, TB2–6) |
+All `v3.1.0` matches below were played using the single-file embedded `freed.exe` (no `--nnue-model` flag) against the published `Freed-v3.0.0-win-x64` release asset on the single-use `accept_2000` opening suite (`forfeit_grace_ms = 0`; `sealed_4000` remains sealed for `V4.0.0`).
 
-\* *Played on parent model `D7A41809…3C17`; shipped `0D8F04A8…E024` hydrates only untrained `<= 6p` Bucket 0 and `project` clock rows `129..136`, verified `0/100` diffs across `2,782,840` nodes on `invincible2` + TB2–6.*  
-\*\* *`v3.0.0` is the final release benchmarked against HosBase.*
+| Suite (`accept_2000`) | Settings | Games | Raw Elo (`±95% CI`) | Clean Elo (No-FF) | Clean nElo | Clean Pentanomial `[LL,LD,D,WD,WW]` | Speed vs V3.0.0 |
+|---|---|---:|---:|---:|---:|---|---:|
+| **Standalone No-TB (`project`)** | 1T / 64 MiB, `1s+0.05s`, zero TB | 800 | **`+40.13 ± 10.24`** | **`+40.13 ± 10.24`** | **`+95.23 ± 24.08`** | `[1, 29, 250, 117, 3]` (`4.03×`, `0/0` ff) | **`+21.30%`** |
+| **Ultra-Short Blitz (TB2–6)** | 1T / 64 MiB, `1s+0.05s`, `invincible2` | 3,000 | **`+24.24 ± 4.41`** | **`+25.62 ± 4.35`** | **`+73.98 ± 12.51`** | `[0, 83, 1098, 299, 1]` (**`0 LL`**, `3.60×`) | **`+12.57%`** |
+| **1T Standard (TB2–6)** | 1T / 64 MiB, `6s+0.06s`, `invincible2` | 3,000 | **`+21.80 ± 3.62`** | **`+22.14 ± 3.58`** | **`+77.37 ± 12.46`** | `[0, 37, 1231, 223, 2]` (**`0 LL`**, `6.08×`) | **`+10.93%`** |
+| **12T Multi-Thread (TB2–6)** | 12T / 512 MiB, `6s+0.06s`, `invincible2` | 2,000 | **`+9.90 ± 3.30`** | **`+9.93 ± 3.27`** | **`+46.30 ± 15.25`** | `[0, 19, 902, 76, 0]` (**`0 LL`**, `4.00×`) | **`+12.84%`**\* |
+
+\* *Per-thread leader NPS vs V3.0.0 (`2.30M` vs `2.04M`); `v3.1.0` 12T aggregate throughput reported via `smp_stats agg_nodes` averages `27.4M` NPS in live games (`36.3M` NPS on 12T bench). Forfeits (all `dev` forfeits were OS scheduling stalls under `grace=0ms`): No-TB `0/0`, Blitz `15/4` (`0.50%`), 1T `5/2` (`0.17%`), 12T `2/1` (`0.10%`).*
+
+## Per-ISA Throughput (`v3.1.0`, Embedded Net, `bench 16 = 1,194,865` Nodes Invariant)
+
+Measured on AMD Ryzen 5 5600H · Windows 11 · Clang 22.1.6 (`bench 20`, 1 warm-up discarded + 7 rotated rounds; `12T` UCI aggregate over 8 bench positions × 5,000 ms, 5 rounds):
+
+| ISA Tier | 1T Median NPS | Min – Max NPS | vs `x86-64` |
+|---|---:|---:|---:|
+| `x86-64` | `763,190` | `758,553 – 764,140` | `1.00×` |
+| `sse41-popcnt` | `4,152,611` | `4,109,627 – 4,195,692` | `5.44×` |
+| `avx2` | `5,213,956` | `5,135,705 – 5,288,407` | `6.83×` |
+| `bmi2` | `5,203,915` | `5,141,377 – 5,218,245` | `6.82×` |
+| `avxvnni` / `avx512vnni` | *compile-only verified (unsupported on host)* | — | — |
+| **12T Aggregate (`bmi2`, Lazy SMP)** | **`36,305,698`** | `35,761,270 – 37,102,643` | — |
 
 ## Compiling & Running
 
 Requires **LLVM Clang 18+** (or GCC on Linux). Zero external libraries or Python required.
 
 ```bash
-# Linux / macOS
-make net && make profile-build     # download pinned model.mknnue & build PGO binary -> build/freed
+# Linux / macOS (downloads pinned model.mknnue & embeds it into a single PGO binary -> build/freed)
+make net && make profile-build EMBED_MODEL=model.mknnue
 ./build/freed --version
-./build/freed bench
+./build/freed bench 16
 ./build/freed uci
 ```
 
 ```powershell
-# Windows (PowerShell + LLVM Clang)
-Invoke-WebRequest -Uri https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue -OutFile .\model.mknnue
-.\build.ps1 -OutputDir build\standalone -Lto -Pgo -PgoModel .\model.mknnue -PgoDepth 18
+# Windows x64 / ARM64 (PowerShell + LLVM Clang)
+Invoke-WebRequest -Uri https://github.com/1112eee2/Freed/releases/download/net-c3496de6/model.mknnue -OutFile .\model.mknnue
+.\build.ps1 -Arch auto -OutputDir build\standalone -Lto -Pgo -PgoModel .\model.mknnue -PgoDepth 16 -EmbedModel .\model.mknnue
 ```
 
-Run `freed --help` for CLI flags (`--isa`, `--nnue-model`, `--book`, `--rules`, `--tb-dir`) and `uci` for UCI options (`Threads`, `Hash`, `Rules`, `OwnBook`, `BookFile`, `BookMode`, `BookSeed`, `NnueFile`, `ClocklessTbDir`). See [CHANGELOG.md](CHANGELOG.md) for architecture details and [RULESET.json](RULESET.json) for the canonical Thai Makhos rules contract.
+## Integration & Contracts
+
+- **External GUI / Bot / Web Integrators:** See **[docs/INTERFACE.md](docs/INTERFACE.md)** for the 1-page stable contract covering `1..32` Thai Makhos notation, UCI options & `info string` status lines, and `MKNNUE9` / `.mkbook.gz` / `MKTBCL01` binary formats.
+- **Rules & History:** See [RULESET.json](RULESET.json) for the canonical Thai Makhos rules contract and [CHANGELOG.md](CHANGELOG.md) for full release notes.
 
 ## License
 

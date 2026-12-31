@@ -2,6 +2,34 @@
 
 All notable changes to **Freed** are documented here.
 
+## [3.1.0] - 2026-12-31 — Freed V3.1
+
+Major NNUE distillation + no-TB endgame overhaul, search/time-management upgrade, single-file embedded NNUE, and 5-platform ARM64/x64 release.
+
+### NNUE & Endgame Strength (`V4_b18_s1_b0master`, `MKNNUE9 B=8 FT=384`)
+- **Triple-FT512 Distilled Net on 49.46M Positions:** distilled a 3-teacher `FT=512` ensemble trained on 49.46M positions (including 6.0M fresh Gen-17 natural-draw games) back into the L2-resident `520,316 B` `921f FT=384` architecture (`model_pin=C3496DE6D5067ACD`, `0` NPS penalty, `0/69,632` 5-ISA parity drift).
+- **Eliminated V3.0.0's No-TB Endgame Weakness:**
+  - Surgical clock hydration on rows `129..136` (`0`-bit drift on `clk0`) for `project` `80-ply` rules.
+  - Dedicated **Bucket-0 (`2–6` pieces) no-TB specialist head** trained on `600,000` real `2–6p` `project`-rules positions (`85.1% clk>0`, offline TB2–6 draw anchoring to `0 cp` + smooth progress-aware `search_cp`/`outcome` blend for wins/losses) with `0/870,645` integer diffs on `B1..B7` (`7–16p`).
+  - Result vs V3.0.0 without tablebases (`project`, 800 games): **`+40.13 ± 10.24 Elo`** (`+95.23 nElo`, `79.87%` decisive pair win rate, `0` forfeits).
+
+### Search, Time Management & SMP
+- **Search & Speed Pack:** SPSA-60K pruning margins (`LMR 77/208 x100`, `RFP 131`, `NMP div 129`, `ProbCut 149`, `Razor 175`), 14-bit NNUE evaluation memoization, capture-chain delta folding, all-depth staged quiet TT-move decoding, aspiration window `50`, and max search depth lifted from `64` to `90` (`+10.9%` to `+21.3%` faster live NPS vs V3.0.0).
+- **`ET2K` Time Management & Clock Guard:** TB-gated clockless time allocation (`invincible2` + TB2–6), 1,024-node helper-thread deadline polling (slashing 12T time overshoot), 1 ms zero-clock clamp, and shared `MAKHOS_MAX_SEARCH_TIME_MS = 3,600,000` clamp for multi-hour clocks.
+- **Aggregate SMP Telemetry:** `info string smp_stats agg_nodes ... leader_nodes ...` for accurate multi-thread NPS reporting.
+
+### Single-File Embedded Net, 5-Platform ARM64 & Integrator Contract
+- **Embedded Default NNUE (Stockfish `EvalFile` style):** single non-LTO host `.incbin` object (`+520 KB`, 1 copy across all ISA tiers, 0 static constructors) across ELF, Mach-O, and COFF. Copy `freed` / `freed.exe` alone into any GUI and play immediately; stale adjacent `model.mknnue` files are safely ignored while explicit `--nnue-model` / `NnueFile` overrides remain SHA-256 verified and fail closed.
+- **Linux ARM64 & Windows ARM64 Support:** added Windows ARM64 `IsProcessorFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE)` DotProd dispatch, `build.ps1 -Arch auto|x64|arm64` with PE `0xAA64` validation, and native `ubuntu-24.04-arm` + `windows-11-arm` jobs in CI and Release workflows.
+- **External Integrator Contract:** added 1-page [docs/INTERFACE.md](docs/INTERFACE.md) documenting `1..32` notation, UCI options, stable `info string` lines, and `MKNNUE9` / `.mkbook.gz` / `MKTBCL01` binary compatibility.
+
+### Verified V3.1.0 Results vs Published V3.0.0 (`accept_2000`, Single-File Embedded, Book OFF)
+- **Standalone No-TB (`project`, `1T 1s+0.05s`, 800 games):** **`171W–550D–79L`**, **`+40.13 ± 10.24 Elo`** (`+95.23 ± 24.08 nElo`, Penta `[1, 29, 250, 117, 3]`, `0/0` forfeits, `+21.30%` NPS).
+- **Ultra-Short Blitz (`invincible2` + TB2–6, `1T 1s+0.05s`, 3,000 games):** **`469W–2,271D–260L`**, **`+24.24 ± 4.41 Elo`** (forfeit-free `1,481p`: **`+25.62 ± 4.35 Elo`**, `+73.98 nElo`, Penta `[0, 83, 1098, 299, 1]`, **`0 LL`**, `+12.57%` NPS).
+- **1T Standard (`invincible2` + TB2–6, `1T 6s+0.06s`, 3,000 games):** **`403W–2,382D–215L`**, **`+21.80 ± 3.62 Elo`** (forfeit-free `1,493p`: **`+22.14 ± 3.58 Elo`**, `+77.37 nElo`, `LLR +30.18`, Penta `[0, 37, 1231, 223, 2]`, **`0 LL`**, `6.08×`, `+10.93%` NPS).
+- **12T Multi-Thread (`invincible2` + TB2–6, `12T 6s+0.06s`, Hash `512 MiB`, 2,000 games):** **`180W–1,697D–123L`**, **`+9.90 ± 3.30 Elo`** (forfeit-free `997p`: **`+9.93 ± 3.27 Elo`**, **`+46.30 ± 15.25 nElo`**, `LLR +11.58`, Penta `[0, 19, 902, 76, 0]`, **`0 LL`**, `4.00×`, `+12.84%` leader NPS).
+- **Per-ISA 1T Median NPS (`bench 20`, 7 rotated rounds, Ryzen 5 5600H / Win11 / Clang 22.1.6, `bench 16 = 1,194,865` invariant):** `x86-64` `763k` (`1.00×`), `sse41-popcnt` `4.15M` (`5.44×`), `avx2` `5.21M` (`6.83×`), `bmi2` `5.20M` (`6.82×`); `12T` aggregate `36.31M` NPS (`avxvnni`/`avx512vnni` compile-only verified).
+
 ## [3.0.0] - 2026-12-25 — Freed V3
 
 Major NNUE architecture, search, Lazy SMP, pure-C17 standalone, and cross-platform release.

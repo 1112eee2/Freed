@@ -22,8 +22,10 @@
 #endif
 
 #include "freed_uci.h"
+#include "freed_v4_time.h"
 #include "freed_bench_suite.h"
 #include "freed_book.h"
+#include "freed_embedded_net.h"
 #include "makhos_format.h"
 #include "makhos_os_sync.h"
 
@@ -50,7 +52,11 @@
 #define FREED_DEFAULT_HASH_MB 64
 #define FREED_MIN_HASH_MB 4
 #define FREED_MAX_HASH_MB 1024
+#if MAKHOS_V4_DEPTH90
+#define FREED_GUI_SEARCH_DEPTH 90
+#else
 #define FREED_GUI_SEARCH_DEPTH 64
+#endif
 #define FREED_MAX_SEARCH_DEPTH 94
 #define FREED_MAX_PATH_LEN 4096
 
@@ -62,6 +68,7 @@ typedef struct {
     int soft_time_ms; /* 0 means no soft limit */
     uint64_t max_nodes;
     bool is_infinite;
+    bool has_depth;
 } FreedGoLimits;
 
 typedef struct {
@@ -101,6 +108,7 @@ struct FreedUciSession {
     uint32_t book_seed;
     uint64_t book_rng_state;
     char nnue_model_path[FREED_MAX_PATH_LEN];
+    char startup_nnue_model_path[FREED_MAX_PATH_LEN];
     char clockless_tb_dir[FREED_MAX_PATH_LEN];
 
     /* Active engine handles (recreated only when threads/hash change) */
@@ -114,6 +122,7 @@ struct FreedUciSession {
     bool tbc_verified;
     bool skip_tb_verify;
     bool nnue_loaded;
+    bool nnue_blocked; /* Rejected override: retain the active model but refuse play until reset. */
 
     /* Position & repetition history */
     bool state_valid;
@@ -257,25 +266,49 @@ static bool parse_int_strict(const char *text, int64_t min_v, int64_t max_v, int
     return true;
 }
 
-/* The TB answers clockless games from 6 pieces down, so V3.0.0 left a median 1.9 s of 6 s unused.
- * A shorter move horizon spends that time while it still matters. 0 restores V3.0.0 timing. */
-#ifndef MAKHOS_EARLY_TIME
-#define MAKHOS_EARLY_TIME 1
+#ifndef MAKHOS_V4_CLOCK_GUARD
+#error "MAKHOS_V4_CLOCK_GUARD must be defined by freed_v4_time.h"
 #endif
-#define MAKHOS_EARLY_TIME_HORIZON 0.77
+#ifndef MAKHOS_EARLY_TIME
+#error "MAKHOS_EARLY_TIME must be defined by freed_v4_time.h"
+#endif
 
 static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, int moves_to_go,
-                                   int pieces, bool clock_off, int *out_soft_ms, int *out_max_ms) {
+                                   int pieces, bool clock_off, bool has_tb, int *out_soft_ms,
+                                   int *out_max_ms) {
     if (my_time_ms <= 0) {
+#if MAKHOS_V4_CLOCK_GUARD
+        *out_soft_ms = 1;
+        *out_max_ms = 1;
+#else
         *out_soft_ms = 50;
         *out_max_ms = 100;
+#endif
         return;
     }
     double mtg;
     double opt_ratio;
+    double cap_frac = 0.38;
     if (has_mtg && moves_to_go > 0) {
         mtg = (double)(moves_to_go < 4 ? 4 : moves_to_go);
         opt_ratio = 0.78;
+#if MAKHOS_EARLY_TIME_V2
+    } else if (clock_off && has_tb) {
+        if (pieces >= 13) {
+            mtg = 6.0;
+            opt_ratio = 0.90;
+        } else if (pieces >= 11) {
+            mtg = 5.2;
+            opt_ratio = 0.88;
+        } else if (pieces >= 9) {
+            mtg = 4.0;
+            opt_ratio = 0.88;
+        } else {
+            mtg = 4.4;
+            opt_ratio = 0.80;
+        }
+        cap_frac = 0.45;
+#endif
     } else if (pieces >= 11) {
         mtg = 11.0;
         opt_ratio = 0.84;
@@ -289,9 +322,6 @@ static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, 
         mtg = 11.5;
         opt_ratio = 0.62;
     }
-#if MAKHOS_EARLY_TIME
-    if (clock_off && !has_mtg) mtg *= MAKHOS_EARLY_TIME_HORIZON;
-#endif
     double buffer_ms = my_time_ms * 0.10;
     if (buffer_ms > 140.0) buffer_ms = 140.0;
     double usable_ms = my_time_ms - buffer_ms;
@@ -299,13 +329,23 @@ static void allocate_smart_time_v2(int my_time_ms, int my_inc_ms, bool has_mtg, 
     double target_ms = (usable_ms / mtg) + (double)my_inc_ms * 0.85;
     double opt_ms = target_ms * opt_ratio;
     double cap_a = target_ms * 2.45;
-    double cap_b = usable_ms * 0.38;
+    double cap_b = usable_ms * cap_frac;
     double hard_cap = cap_a < cap_b ? cap_a : cap_b;
     int max_ms = (int)hard_cap;
     if (max_ms < 25) max_ms = 25;
     int soft_ms = (int)opt_ms;
-    if (soft_ms > max_ms) soft_ms = max_ms;
     if (soft_ms < 15) soft_ms = 15;
+#if MAKHOS_V4_CLOCK_GUARD
+    {
+        int ceiling = my_time_ms - 100;
+        int frac_cap = my_time_ms / 8;
+        if (ceiling < frac_cap) ceiling = frac_cap;
+        if (ceiling < 1) ceiling = 1;
+        if (max_ms > ceiling) max_ms = ceiling;
+    }
+#endif
+    if (max_ms > MAKHOS_MAX_SEARCH_TIME_MS) max_ms = MAKHOS_MAX_SEARCH_TIME_MS;
+    if (soft_ms > max_ms) soft_ms = max_ms;
     *out_soft_ms = soft_ms;
     *out_max_ms = max_ms;
 }
@@ -353,30 +393,60 @@ static void release_tbc(FreedUciSession *s) {
     s->tbc_verified = false;
 }
 
-static bool ensure_nnue_loaded(FreedUciSession *s, bool emit_status) {
-    if (!s->ops->nnue_compiled) return true;
-    if (s->nnue_loaded) return true;
-    if (s->nnue_model_path[0] == '\0') {
-        if (emit_status) {
-            uci_send(s, "info string error: NNUE build requires --nnue-model or NnueFile");
-        }
-        return false;
+static const char *nnue_default(void) {
+    return freed_embedded_net_size() ? "<embedded>" : "<empty>";
+}
+
+/* The host resolves discovery only for external-only binaries. Explicit files
+ * are never retried as embedded. Both paths verify the pin even after load. */
+static int load_selected_net(const FreedTierOps *ops, const char *path, char *error, size_t size) {
+    int rc;
+    if (path != NULL && *path) {
+        rc = ops->nnue_load_model(path);
+    } else if (freed_embedded_net_size()) {
+        rc = ops->nnue_load_model_memory(freed_embedded_net_data(), freed_embedded_net_size());
+    } else {
+        snprintf(error, size,
+                 "NNUE model not loaded (run 'make net' or pass --nnue-model / NnueFile)");
+        return 2;
     }
-    int rc = s->ops->nnue_load_model(s->nnue_model_path);
     if (rc != 0) {
-        if (emit_status) {
-            const char *msg = s->ops->nnue_last_error != NULL ? s->ops->nnue_last_error() : "";
-            uci_send(s, "info string error: NNUE load failed (code %d): %s", rc,
-                     msg != NULL ? msg : "");
-        }
+        const char *hint = freed_embedded_net_size()
+                               ? "omit --nnue-model or setoption name NnueFile value <embedded>"
+                               : "provide the pinned file via --nnue-model or NnueFile";
+        snprintf(error, size, "NNUE load failed (code %d): %s; %s", rc, ops->nnue_last_error(),
+                 hint);
+    }
+    return rc;
+}
+
+static bool select_nnue(FreedUciSession *s, const char *path) {
+    char error[512];
+    s->nnue_blocked = load_selected_net(s->ops, path, error, sizeof(error)) != 0;
+    if (s->nnue_blocked) {
+        uci_send(s, "info string error: %s", error);
         return false;
     }
-    s->nnue_loaded = true;
-    if (emit_status) {
-        uci_send(s, "info string nnue loaded %s (%s)", s->nnue_model_path,
-                 s->ops->nnue_feature_abi != NULL ? s->ops->nnue_feature_abi() : "nnue");
+    if (!s->nnue_loaded) {
+        s->nnue_loaded = true;
+        uci_send(s, "info string nnue loaded %s (%s)", *path ? path : "<embedded>",
+                 s->ops->nnue_feature_abi());
+    } else if (*path) {
+        uci_send(s, "info string nnue file verified, identical to active net");
+    } else {
+        uci_send(s, "info string nnue active <embedded>");
     }
     return true;
+}
+
+static bool ensure_nnue_loaded(FreedUciSession *s) {
+    if (!s->ops->nnue_compiled) return true;
+    if (s->nnue_blocked) {
+        uci_send(s, "info string error: NNUE selection rejected; reset NnueFile to %s",
+                 freed_embedded_net_size() ? "<embedded>" : "a valid pinned file");
+        return false;
+    }
+    return s->nnue_loaded || select_nnue(s, s->nnue_model_path);
 }
 
 static bool ensure_tbc_loaded(FreedUciSession *s, bool emit_status) {
@@ -555,12 +625,6 @@ static MAKHOS_OS_THREAD_RET search_worker_main(void *arg) {
     FreedSearchJob *job = arg;
     FreedUciSession *s = job->session;
 
-    if (!ensure_nnue_loaded(s, true)) {
-        uci_send(s, "bestmove (none)");
-        free(job->history_copy);
-        free(job);
-        MAKHOS_OS_THREAD_RETURN_ZERO;
-    }
     if (job->rules == FREED_RULES_INVINCIBLE2 && s->clockless_tb_dir[0] != '\0' &&
         !ensure_tbc_loaded(s, true)) {
         uci_send(s, "bestmove (none)");
@@ -668,6 +732,13 @@ static MAKHOS_OS_THREAD_RET search_worker_main(void *arg) {
                     result.depth, result.score, result.nodes, nps, result.elapsed_ms);
             }
         }
+        if (is_smp && s->ops->smp_aggregate_nodes != NULL) {
+            uint64_t agg_nodes = s->ops->smp_aggregate_nodes(handle);
+            uci_send(s,
+                     "info string smp_stats agg_nodes %" PRIu64 " leader_nodes %" PRIu64
+                     " depth %u time %" PRIu32,
+                     agg_nodes, result.nodes, result.depth, result.elapsed_ms);
+        }
         uci_send(s, "info string wdl %s",
                  wdl_text_for_search(s, job->root, job->rules, result.score));
         if (tb_attached) {
@@ -756,13 +827,13 @@ static void cmd_uci(FreedUciSession *s) {
     uci_send(s, "option name BookMode type combo default %s var safe var sharp var sharp-varied",
              freed_book_mode_name(s->book_mode));
     uci_send(s, "option name BookSeed type spin default %u min 0 max 2147483647", s->book_seed);
-    uci_send(s, "option name NnueFile type string default <empty>");
+    uci_send(s, "option name NnueFile type string default %s", nnue_default());
     uci_send(s, "option name ClocklessTbDir type string default <empty>");
     uci_send(s, "uciok");
 }
 
 static void cmd_isready(FreedUciSession *s) {
-    (void)ensure_nnue_loaded(s, true);
+    (void)ensure_nnue_loaded(s);
     if (s->rules == FREED_RULES_INVINCIBLE2 && s->clockless_tb_dir[0] != '\0') {
         (void)ensure_tbc_loaded(s, true);
     }
@@ -812,17 +883,27 @@ static void cmd_setoption(FreedUciSession *s, char *rest) {
         return;
     }
     if (strcmp(opt_name, "nnuefile") == 0) {
-        char lowered[128];
+        if (!s->ops->nnue_compiled) {
+            uci_send(s, "info string error: NNUE not compiled");
+            return;
+        }
+        char lowered[16];
         snprintf(lowered, sizeof(lowered), "%s", rest);
         str_tolower_inplace(lowered);
-        if (rest[0] == '\0' || strcmp(lowered, "none") == 0 || strcmp(lowered, "<empty>") == 0) {
-            s->nnue_model_path[0] = '\0';
-            uci_send(s, "info string nnue path cleared");
-        } else {
-            snprintf(s->nnue_model_path, sizeof(s->nnue_model_path), "%s", rest);
-            if (!s->nnue_loaded && s->ops->nnue_compiled) {
-                (void)ensure_nnue_loaded(s, true);
+        bool reset = !*rest || strcmp(lowered, "none") == 0 || strcmp(lowered, "<empty>") == 0 ||
+                     strcmp(lowered, "\"\"") == 0 ||
+                     (freed_embedded_net_size() && strcmp(lowered, "<embedded>") == 0);
+        if (reset && !freed_embedded_net_size()) {
+            snprintf(s->nnue_model_path, sizeof(s->nnue_model_path), "%s",
+                     s->startup_nnue_model_path);
+            s->nnue_blocked = false;
+            if (s->nnue_model_path[0] != '\0') {
+                uci_send(s, "info string nnue path restored to %s", s->nnue_model_path);
+            } else {
+                uci_send(s, "info string nnue path cleared");
             }
+        } else {
+            (void)select_nnue(s, reset ? "" : rest);
         }
         return;
     }
@@ -1078,6 +1159,7 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
             return false;
         }
         out->depth = has_depth ? (int)depth : FREED_MAX_SEARCH_DEPTH;
+        out->has_depth = has_depth;
         out->max_nodes = has_nodes ? (uint64_t)nodes : 0U;
         return true;
     }
@@ -1106,7 +1188,8 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
         time_ms = (int)movetime;
     } else if (has_own_time) {
         allocate_smart_time_v2(own_time, own_inc, has_mtg, (int)mtg, freed_piece_count(s->state),
-                               s->rules == FREED_RULES_INVINCIBLE2, &soft_ms, &time_ms);
+                               s->rules == FREED_RULES_INVINCIBLE2, s->tbc_set != NULL, &soft_ms,
+                               &time_ms);
     }
 
     if (!has_depth && time_ms == 0 && !has_nodes) {
@@ -1115,6 +1198,7 @@ static bool parse_go_limits(FreedUciSession *s, char *rest, FreedGoLimits *out, 
         return false;
     }
     out->depth = has_depth ? (int)depth : FREED_GUI_SEARCH_DEPTH;
+    out->has_depth = has_depth;
     out->time_ms = time_ms;
     out->soft_time_ms = soft_ms;
     out->max_nodes = has_nodes ? (uint64_t)nodes : 0U;
@@ -1286,6 +1370,13 @@ static void cmd_go(FreedUciSession *s, char *rest) {
         return;
     }
 
+    /* Reject invalid overrides before book, forced-move or tablebase shortcuts. */
+    if (!ensure_nnue_loaded(s)) {
+        free(legal);
+        uci_send(s, "bestmove (none)");
+        return;
+    }
+
     if (!limits.is_infinite && s->own_book && s->book != NULL) {
         FreedBookProbeResult hit;
         if (freed_book_probe(s->book, s->state, legal, s->history.items, s->history.count,
@@ -1300,8 +1391,8 @@ static void cmd_go(FreedUciSession *s, char *rest) {
         }
     }
 
-    if (!limits.is_infinite && limits.depth >= FREED_GUI_SEARCH_DEPTH && limits.time_ms > 0 &&
-        limits.max_nodes == 0U && legal->count == 1U) {
+    if (!limits.is_infinite && !limits.has_depth && limits.time_ms > 0 && limits.max_nodes == 0U &&
+        legal->count == 1U) {
         char mv_buf[96];
         freed_format_move(&legal->moves[0], mv_buf, sizeof(mv_buf));
         free(legal);
@@ -1400,6 +1491,8 @@ static void init_session(FreedUciSession *s, const FreedTierOps *ops, const Free
     s->book_rng_state = cfg->book_seed > 0U ? (uint64_t)cfg->book_seed : freed_seed_now();
     if (cfg->nnue_model_path != NULL) {
         snprintf(s->nnue_model_path, sizeof(s->nnue_model_path), "%s", cfg->nnue_model_path);
+        snprintf(s->startup_nnue_model_path, sizeof(s->startup_nnue_model_path), "%s",
+                 cfg->nnue_model_path);
     }
     if (cfg->clockless_tb_dir != NULL) {
         snprintf(s->clockless_tb_dir, sizeof(s->clockless_tb_dir), "%s", cfg->clockless_tb_dir);
@@ -1488,18 +1581,14 @@ int freed_uci_run(const FreedTierOps *ops, const FreedUciConfig *config) {
 
 int freed_cli_bench(const FreedTierOps *ops, const FreedUciConfig *config, int depth) {
     if (ops->nnue_compiled) {
-        if (config->nnue_model_path != NULL && config->nnue_model_path[0] != '\0') {
-            int rc = ops->nnue_load_model(config->nnue_model_path);
-            if (rc != 0) {
-                const char *msg = ops->nnue_last_error != NULL ? ops->nnue_last_error() : "";
-                fprintf(stderr, "bench: NNUE load failed (code %d): %s\n", rc,
-                        msg != NULL ? msg : "");
-                return rc;
-            }
-        } else if (ops->nnue_ready == NULL || !ops->nnue_ready()) {
-            fprintf(stderr,
-                    "bench: NNUE model not loaded (run 'make net' or pass --nnue-model <path>)\n");
-            return 2;
+        char error[512];
+        int rc = load_selected_net(ops, config->nnue_model_path, error, sizeof(error));
+        if (rc != 0) {
+            fprintf(stderr, "bench: %s\n", error);
+            return rc;
+        }
+        if (config->nnue_model_path == NULL || !*config->nnue_model_path) {
+            printf("info string nnue loaded <embedded> (%s)\n", ops->nnue_feature_abi());
         }
     }
     const size_t case_count = sizeof(FREED_BENCH_CASES) / sizeof(FREED_BENCH_CASES[0]);

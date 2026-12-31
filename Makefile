@@ -1,4 +1,4 @@
-# Freed V3 — Thai Makhos Engine (Pure C17 Multi-ISA MKNNUE9 + Persistent-Pool Lazy SMP)
+# Freed V3.1.0 — Thai Makhos Engine (Pure C17 Multi-ISA MKNNUE9 + Persistent-Pool Lazy SMP)
 # Linux / macOS / MSYS2 Makefile (Windows native builds use .\build.ps1)
 
 ifeq ($(origin CC),default)
@@ -7,14 +7,21 @@ endif
 PYTHON          ?= python3
 BUILD_DIR       ?= build
 STANDALONE_NNUE ?= 1
+EMBED_MODEL     ?=
+ifneq ($(strip $(EMBED_MODEL)),)
+  ifeq ($(STANDALONE_NNUE),0)
+    $(error EMBED_MODEL requires STANDALONE_NNUE=1)
+  endif
+endif
+export FREED_NET_PATH := $(subst \,/,$(EMBED_MODEL))
 MODEL_PIN       ?=
 PGO_MODEL       ?= model.mknnue
 PGO_DEPTH       ?= 16
 BENCH_DEPTH     ?= 16
 CLANG_FORMAT    ?= clang-format
 SIMD_EMU        ?=
-MODEL_URL       ?= https://github.com/1112eee2/Freed/releases/download/net-0d8f04a8/model.mknnue
-MODEL_SHA256    := 0d8f04a83934935ffd2c852502a3f867eff7f6920a65a7d89ad209729568e024
+MODEL_URL       ?= https://github.com/1112eee2/Freed/releases/download/net-c3496de6/model.mknnue
+MODEL_SHA256    := c3496de6d5067acd37177df025b823749df45e179a480746d48720b47e1e820c
 RULESET_SHA256  := 77528addc0e08b17217346c511c7c4084bad4af48789955c3ec85ef76a64871f
 EXTRA_CFLAGS    ?=
 EXTRA_LDFLAGS   ?=
@@ -43,7 +50,7 @@ endif
 
 IS_CLANG := $(findstring clang,$(shell $(CC) --version 2>/dev/null | head -n 1))
 ifneq ($(IS_CLANG),)
-  ALIGN_CFLAGS := -mllvm -align-all-functions=5
+  ALIGN_CFLAGS := $(if $(IS_ARM64),,-mllvm -align-all-functions=5)
 else
   ALIGN_CFLAGS := -falign-functions=32
 endif
@@ -65,7 +72,8 @@ endif
 STANDALONE_HOST_OBJS := $(FREED_OBJ_DIR)/freed_inflate.o \
                         $(FREED_OBJ_DIR)/freed_book.o \
                         $(FREED_OBJ_DIR)/freed_uci.o \
-                        $(FREED_OBJ_DIR)/freed_main.o
+                        $(FREED_OBJ_DIR)/freed_main.o \
+                        $(FREED_OBJ_DIR)/freed_embedded_net.o
 
 ifneq ($(IS_ARM64),)
   STANDALONE_TIER_OBJS     := $(FREED_OBJ_DIR)/tier_arm64-neon.o \
@@ -104,9 +112,9 @@ RUN_BIN = $(if $(findstring /,$(1)),$(1),./$(1))
 all: standalone
 
 help:
-	@echo "Freed V3.0.0 — Pure C17 Multi-ISA Thai Makhos Engine"
+	@echo "Freed V3.1.0 — Pure C17 Multi-ISA Thai Makhos Engine"
 	@echo ""
-	@echo "  make standalone           Build multi-ISA standalone UCI binary $(FREED_BIN) (default: STANDALONE_NNUE=1)"
+	@echo "  make standalone           Build multi-ISA standalone UCI binary $(FREED_BIN) (NNUE=1 by default; opt in with EMBED_MODEL=path)"
 	@echo "  make profile-build        Build PGO-optimized standalone $(FREED_BIN) (requires PGO_MODEL=<path> when NNUE=1)"
 	@echo "  make net                  Download and SHA-256 verify pinned MKNNUE9 model.mknnue"
 	@echo "  make bench [BENCH_DEPTH=] Run locked 8-position benchmark (default depth $(BENCH_DEPTH))"
@@ -155,6 +163,30 @@ $(FREED_OBJ_DIR)/tier_arm64-dotprod.o: $(STANDALONE_DEPS)
 	@mkdir -p $(@D)
 	$(CC) $(OPT_CFLAGS) -march=armv8.2-a+dotprod $(TIER_COMMON) -DMAKHOS_ISA_TIER=11 -DMAKHOS_NNUE_ALLOW_NON_AVX2=1 -DMAKHOS_USE_PEXT=0 -DFREED_TIER_ID=11 -DFREED_TIER_NAME=arm64-dotprod -DFREED_TIER_ENTRY=freed_tier_ops_arm64_dotprod -c native/freed_tier_tu.c -o $@
 
+# Recheck both name and content, even on a switch to an older file or back to
+# external-only. Keep the stamp mtime stable on a no-op invocation.
+.PHONY: FORCE
+FORCE:
+
+$(FREED_OBJ_DIR)/embed.stamp: FORCE
+	@mkdir -p $(@D)
+	@set -e; \
+	digest=none; \
+	if [ -n "$$FREED_NET_PATH" ]; then \
+	  test -s "$$FREED_NET_PATH" || { echo "Missing or empty EMBED_MODEL"; exit 1; }; \
+	  if command -v sha256sum >/dev/null 2>&1; then digest=$$(sha256sum < "$$FREED_NET_PATH"); \
+	  else digest=$$(shasum -a 256 < "$$FREED_NET_PATH"); fi; \
+	fi; \
+	printf '%s\n%s\n' "$$FREED_NET_PATH" "$$digest" > "$@.tmp"; \
+	if cmp -s "$@.tmp" "$@"; then rm -f "$@.tmp"; else mv "$@.tmp" "$@"; fi
+
+# Keep the blob out of tier, LTO and PGO objects, including probe and sanitizer links.
+NET_CFLAGS := $(STANDALONE_HOST_ARCH) $(filter-out -flto% -fprofile%,$(BASE_CFLAGS))
+$(FREED_OBJ_DIR)/freed_embedded_net.o: native/freed_embedded_net.c native/freed_embedded_net.h $(FREED_OBJ_DIR)/embed.stamp
+	$(CC) $(NET_CFLAGS) $(if $(strip $(EMBED_MODEL)),-DFREED_EMBED_PATH="\"$$FREED_NET_PATH\"") -c $< -o $@
+
+$(STANDALONE_TIER_OBJS): $(MODEL_PIN)
+
 $(FREED_OBJ_DIR)/%.o: native/%.c $(STANDALONE_DEPS)
 	@mkdir -p $(@D)
 	$(CC) $(OPT_CFLAGS) $(STANDALONE_HOST_ARCH) $(BASE_CFLAGS) $(STANDALONE_DISPATCH_DEFS) -c $< -o $@
@@ -162,6 +194,13 @@ $(FREED_OBJ_DIR)/%.o: native/%.c $(STANDALONE_DEPS)
 $(FREED_BIN): $(STANDALONE_TIER_OBJS) $(STANDALONE_HOST_OBJS)
 	@mkdir -p $(@D)
 	$(CC) $(STANDALONE_TIER_OBJS) $(STANDALONE_HOST_OBJS) -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
+
+ifneq ($(strip $(EMBED_MODEL)),)
+	@set -e; d=$$(mktemp -d); \
+	trap 'rm -f "$$d/freed$(EXT)"; rmdir "$$d"' EXIT; \
+	cp "$@" "$$d/freed$(EXT)"; \
+	(cd "$$d" && ./freed$(EXT) bench 1) || { rm -f "$@"; exit 1; }
+endif
 
 standalone: $(FREED_BIN)
 
@@ -194,6 +233,7 @@ ifneq ($(IS_CLANG),)
 	for src in freed_inflate freed_book freed_uci; do \
 	  $(CC) $(OPT_CFLAGS) $(STANDALONE_HOST_ARCH) $(BASE_CFLAGS) -c native/$$src.c -o $(PGO_DIR)/$$src.o; \
 	done; \
+	$(CC) $(NET_CFLAGS) -c native/freed_embedded_net.c -o $(PGO_DIR)/freed_embedded_net.o; \
 	FALLBACK_PROF=""; \
 	OLD_IFS="$$IFS"; IFS="|"; \
 	for spec in $$TIERS; do \
@@ -201,7 +241,7 @@ ifneq ($(IS_CLANG),)
 	  TDIR="$(PGO_DIR)/$$TNAME"; mkdir -p "$$TDIR"; \
 	  $(CC) $(OPT_CFLAGS) $$TARCH $(TIER_COMMON) -DMAKHOS_ISA_TIER=$$TID -DFREED_TIER_ID=$$TID -DFREED_TIER_NAME=$$TNAME -DFREED_TIER_ENTRY=$$TSYM -fprofile-generate=$$TDIR -mllvm -vp-counters-per-site=6 -c native/freed_tier_tu.c -o "$$TDIR/tier.o"; \
 	  $(CC) $(OPT_CFLAGS) $(STANDALONE_HOST_ARCH) $(BASE_CFLAGS) -D$$TDEF=1 -c native/freed_main.c -o "$$TDIR/main.o"; \
-	  $(CC) "$$TDIR/tier.o" $(PGO_DIR)/freed_inflate.o $(PGO_DIR)/freed_book.o $(PGO_DIR)/freed_uci.o "$$TDIR/main.o" -fprofile-generate=$$TDIR -o "$$TDIR/probe$(EXT)" $(LDFLAGS); \
+	  $(CC) "$$TDIR/tier.o" $(PGO_DIR)/freed_inflate.o $(PGO_DIR)/freed_book.o $(PGO_DIR)/freed_uci.o $(PGO_DIR)/freed_embedded_net.o "$$TDIR/main.o" -fprofile-generate=$$TDIR -o "$$TDIR/probe$(EXT)" $(LDFLAGS); \
 	  if "$$TDIR/probe$(EXT)" --isa $$TNAME --version >/dev/null 2>&1; then \
 	    LLVM_PROFILE_FILE="$$TDIR/freed_%p.profraw" "$$TDIR/probe$(EXT)" --isa $$TNAME $$MODEL_ARG bench $(PGO_DEPTH) >/dev/null; \
 	    $(LLVM_PROFDATA) merge -output="$$TDIR/merged.profdata" "$$TDIR"/freed_*.profraw; \
@@ -277,16 +317,22 @@ else
 	fi
 endif
 
-sanitize: $(STANDALONE_DEPS) tests/gen_synth_v9.c tests/test_v3_search_nnue.c
+sanitize: $(STANDALONE_DEPS) tests/gen_synth_v9.c tests/test_v3_search_nnue.c tests/test_nnue_memory.c
 	@mkdir -p $(BUILD_DIR)/san
 	$(CC) -O2 $(BASE_CFLAGS) tests/gen_synth_v9.c -o $(BUILD_DIR)/san/gen_synth_v9$(EXT) $(NNUE_LDFLAGS)
 	$(call RUN_BIN,$(BUILD_DIR)/san/gen_synth_v9$(EXT)) $(BUILD_DIR)/san/synth.mknnue $(BUILD_DIR)/san/synth_pin.h
+	@set -e; for mode in normal wrong_source; do \
+	  flag=""; if [ "$$mode" = wrong_source ]; then flag=-DTEST_WRONG_SOURCE_PIN; fi; \
+	  $(CC) $(SAN_CFLAGS) $(HOST_TEST_ARCH) $(BASE_CFLAGS) -include $(BUILD_DIR)/san/synth_pin.h $$flag tests/test_nnue_memory.c -o $(BUILD_DIR)/san/test_memory$(EXT) $(LDFLAGS) $(EXTRA_LDFLAGS); \
+	  ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 $(call RUN_BIN,$(BUILD_DIR)/san/test_memory$(EXT)) $(BUILD_DIR)/san/synth.mknnue; \
+	done
 	$(CC) $(SAN_CFLAGS) $(HOST_TEST_ARCH) $(BASE_CFLAGS) -include $(BUILD_DIR)/san/synth_pin.h -DMAKHOS_NNUE_PARITY_GUARD=1 tests/test_v3_search_nnue.c -o $(BUILD_DIR)/san/test_v3_nnue_san$(EXT) $(LDFLAGS) $(EXTRA_LDFLAGS)
 	@UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
 	  $(call RUN_BIN,$(BUILD_DIR)/san/test_v3_nnue_san$(EXT)) $(BUILD_DIR)/san/synth.mknnue $(BUILD_DIR)/san 8
 	$(CC) $(SAN_CFLAGS) $(HOST_TEST_ARCH) $(BASE_CFLAGS) -DMAKHOS_NNUE_SEARCH_CANDIDATE=1 -include $(BUILD_DIR)/san/synth_pin.h -DFREED_TIER_ID=$(if $(IS_ARM64),10,0) -DFREED_TIER_NAME=$(if $(IS_ARM64),arm64-neon,x86-64) -DFREED_TIER_ENTRY=$(if $(IS_ARM64),freed_tier_ops_arm64_neon,freed_tier_ops_x86_64) -c native/freed_tier_tu.c -o $(BUILD_DIR)/san/tier_san.o
+	$(CC) $(NET_CFLAGS) -c native/freed_embedded_net.c -o $(BUILD_DIR)/san/freed_embedded_net.o
 	$(CC) $(SAN_CFLAGS) $(BASE_CFLAGS) -D$(if $(IS_ARM64),FREED_HAS_TIER_ARM64_NEON,FREED_HAS_TIER_X86_64)=1 \
-	  $(BUILD_DIR)/san/tier_san.o native/freed_inflate.c native/freed_book.c native/freed_uci.c native/freed_main.c \
+	  $(BUILD_DIR)/san/tier_san.o $(BUILD_DIR)/san/freed_embedded_net.o native/freed_inflate.c native/freed_book.c native/freed_uci.c native/freed_main.c \
 	  -o $(BUILD_DIR)/san/freed_san$(EXT) $(LDFLAGS) $(EXTRA_LDFLAGS)
 	@UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 \
 	  $(call RUN_BIN,$(BUILD_DIR)/san/freed_san$(EXT)) --version

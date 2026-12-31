@@ -1115,6 +1115,30 @@ MAKHOS_API size_t makhos_nnue_scalar_model_bytes(void) {
     return sizeof(MakhosNnueScalar);
 }
 
+/* Caller retains the immutable input. No references survive decoding. */
+MAKHOS_API void *makhos_nnue_scalar_load_memory(const uint8_t *encoded, size_t length,
+                                                const uint8_t expected_source_model_sha256[32]) {
+    last_error[0] = '\0';
+    if (encoded == NULL) {
+        set_error("quantized model buffer is null");
+        return NULL;
+    }
+    if (!validate_header(encoded, length, expected_source_model_sha256)) {
+        return NULL;
+    }
+    MakhosNnueScalar *model = (MakhosNnueScalar *)malloc(sizeof(*model));
+    if (model == NULL) {
+        set_error("native scalar model allocation failed");
+        return NULL;
+    }
+    if (!decode_payload(model, encoded + HEADER_BYTES) || !validate_model_bounds(model)) {
+        memset(model, 0, sizeof(*model));
+        free(model);
+        return NULL;
+    }
+    return model;
+}
+
 MAKHOS_API void *makhos_nnue_scalar_load(const char *path,
                                          const uint8_t expected_source_model_sha256[32]) {
     last_error[0] = '\0';
@@ -1127,22 +1151,7 @@ MAKHOS_API void *makhos_nnue_scalar_load(const char *path,
     if (!read_file(path, &encoded, &length)) {
         return NULL;
     }
-    if (!validate_header(encoded, length, expected_source_model_sha256)) {
-        free(encoded);
-        return NULL;
-    }
-    MakhosNnueScalar *model = (MakhosNnueScalar *)malloc(sizeof(*model));
-    if (model == NULL) {
-        free(encoded);
-        set_error("native scalar model allocation failed");
-        return NULL;
-    }
-    if (!decode_payload(model, encoded + HEADER_BYTES) || !validate_model_bounds(model)) {
-        memset(model, 0, sizeof(*model));
-        free(model);
-        free(encoded);
-        return NULL;
-    }
+    void *model = makhos_nnue_scalar_load_memory(encoded, length, expected_source_model_sha256);
     free(encoded);
     return model;
 }
