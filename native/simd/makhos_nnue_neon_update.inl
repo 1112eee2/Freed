@@ -20,26 +20,18 @@ static int update_accumulator_sums_avx2(const MakhosNnueScalar *MAKHOS_NNUE_REST
         int32x4_t lo = vmovl_s16(vget_low_s16(cur));
         int32x4_t hi = vmovl_s16(vget_high_s16(cur));
         for (uint32_t index = 0U; index < removed_count; ++index) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = removed[index];
             int16x8_t w = (f < PSQT_DIMS)
                               ? vld1q_s16(model->base_weights[f] + column)
                               : nnue_load_pair8_neon(model->pair_weights[f - PSQT_DIMS] + column);
-#else
-            int16x8_t w = nnue_load_ft8_neon(model->feature_weights[removed[index]] + column);
-#endif
             lo = vsubq_s32(lo, vmovl_s16(vget_low_s16(w)));
             hi = vsubq_s32(hi, vmovl_s16(vget_high_s16(w)));
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = added[index];
             int16x8_t w = (f < PSQT_DIMS)
                               ? vld1q_s16(model->base_weights[f] + column)
                               : nnue_load_pair8_neon(model->pair_weights[f - PSQT_DIMS] + column);
-#else
-            int16x8_t w = nnue_load_ft8_neon(model->feature_weights[added[index]] + column);
-#endif
             lo = vaddq_s32(lo, vmovl_s16(vget_low_s16(w)));
             hi = vaddq_s32(hi, vmovl_s16(vget_high_s16(w)));
         }
@@ -78,7 +70,6 @@ static void update_accumulator_sums_fast_neon(
         int16x8_t r14 = vld1q_s16(src + base + 112U);
         int16x8_t r15 = vld1q_s16(src + base + 120U);
         for (uint32_t index = 0U; index < removed_count; ++index) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = removed[index];
             if (f < PSQT_DIMS) {
                 const int16_t *MAKHOS_NNUE_RESTRICT w = model->base_weights[f] + base;
@@ -117,28 +108,8 @@ static void update_accumulator_sums_fast_neon(
                 r14 = vsubq_s16(r14, nnue_load_pair8_neon(w + 112U));
                 r15 = vsubq_s16(r15, nnue_load_pair8_neon(w + 120U));
             }
-#else
-            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
-            r0 = vsubq_s16(r0, nnue_load_ft8_neon(w + 0U));
-            r1 = vsubq_s16(r1, nnue_load_ft8_neon(w + 8U));
-            r2 = vsubq_s16(r2, nnue_load_ft8_neon(w + 16U));
-            r3 = vsubq_s16(r3, nnue_load_ft8_neon(w + 24U));
-            r4 = vsubq_s16(r4, nnue_load_ft8_neon(w + 32U));
-            r5 = vsubq_s16(r5, nnue_load_ft8_neon(w + 40U));
-            r6 = vsubq_s16(r6, nnue_load_ft8_neon(w + 48U));
-            r7 = vsubq_s16(r7, nnue_load_ft8_neon(w + 56U));
-            r8 = vsubq_s16(r8, nnue_load_ft8_neon(w + 64U));
-            r9 = vsubq_s16(r9, nnue_load_ft8_neon(w + 72U));
-            r10 = vsubq_s16(r10, nnue_load_ft8_neon(w + 80U));
-            r11 = vsubq_s16(r11, nnue_load_ft8_neon(w + 88U));
-            r12 = vsubq_s16(r12, nnue_load_ft8_neon(w + 96U));
-            r13 = vsubq_s16(r13, nnue_load_ft8_neon(w + 104U));
-            r14 = vsubq_s16(r14, nnue_load_ft8_neon(w + 112U));
-            r15 = vsubq_s16(r15, nnue_load_ft8_neon(w + 120U));
-#endif
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = added[index];
             if (f < PSQT_DIMS) {
                 const int16_t *MAKHOS_NNUE_RESTRICT w = model->base_weights[f] + base;
@@ -177,25 +148,6 @@ static void update_accumulator_sums_fast_neon(
                 r14 = vaddq_s16(r14, nnue_load_pair8_neon(w + 112U));
                 r15 = vaddq_s16(r15, nnue_load_pair8_neon(w + 120U));
             }
-#else
-            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
-            r0 = vaddq_s16(r0, nnue_load_ft8_neon(w + 0U));
-            r1 = vaddq_s16(r1, nnue_load_ft8_neon(w + 8U));
-            r2 = vaddq_s16(r2, nnue_load_ft8_neon(w + 16U));
-            r3 = vaddq_s16(r3, nnue_load_ft8_neon(w + 24U));
-            r4 = vaddq_s16(r4, nnue_load_ft8_neon(w + 32U));
-            r5 = vaddq_s16(r5, nnue_load_ft8_neon(w + 40U));
-            r6 = vaddq_s16(r6, nnue_load_ft8_neon(w + 48U));
-            r7 = vaddq_s16(r7, nnue_load_ft8_neon(w + 56U));
-            r8 = vaddq_s16(r8, nnue_load_ft8_neon(w + 64U));
-            r9 = vaddq_s16(r9, nnue_load_ft8_neon(w + 72U));
-            r10 = vaddq_s16(r10, nnue_load_ft8_neon(w + 80U));
-            r11 = vaddq_s16(r11, nnue_load_ft8_neon(w + 88U));
-            r12 = vaddq_s16(r12, nnue_load_ft8_neon(w + 96U));
-            r13 = vaddq_s16(r13, nnue_load_ft8_neon(w + 104U));
-            r14 = vaddq_s16(r14, nnue_load_ft8_neon(w + 112U));
-            r15 = vaddq_s16(r15, nnue_load_ft8_neon(w + 120U));
-#endif
         }
         vst1q_s16(dst + base + 0U, r0);
         vst1q_s16(dst + base + 8U, r1);
@@ -225,7 +177,6 @@ static void update_accumulator_sums_fast_neon(
         int16x8_t r6 = vld1q_s16(src + base + 48U);
         int16x8_t r7 = vld1q_s16(src + base + 56U);
         for (uint32_t index = 0U; index < removed_count; ++index) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = removed[index];
             if (f < PSQT_DIMS) {
                 const int16_t *MAKHOS_NNUE_RESTRICT w = model->base_weights[f] + base;
@@ -248,20 +199,8 @@ static void update_accumulator_sums_fast_neon(
                 r6 = vsubq_s16(r6, nnue_load_pair8_neon(w + 48U));
                 r7 = vsubq_s16(r7, nnue_load_pair8_neon(w + 56U));
             }
-#else
-            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[removed[index]] + base;
-            r0 = vsubq_s16(r0, nnue_load_ft8_neon(w + 0U));
-            r1 = vsubq_s16(r1, nnue_load_ft8_neon(w + 8U));
-            r2 = vsubq_s16(r2, nnue_load_ft8_neon(w + 16U));
-            r3 = vsubq_s16(r3, nnue_load_ft8_neon(w + 24U));
-            r4 = vsubq_s16(r4, nnue_load_ft8_neon(w + 32U));
-            r5 = vsubq_s16(r5, nnue_load_ft8_neon(w + 40U));
-            r6 = vsubq_s16(r6, nnue_load_ft8_neon(w + 48U));
-            r7 = vsubq_s16(r7, nnue_load_ft8_neon(w + 56U));
-#endif
         }
         for (uint32_t index = 0U; index < added_count; ++index) {
-#if MAKHOS_NNUE_V9
             const uint16_t f = added[index];
             if (f < PSQT_DIMS) {
                 const int16_t *MAKHOS_NNUE_RESTRICT w = model->base_weights[f] + base;
@@ -284,17 +223,6 @@ static void update_accumulator_sums_fast_neon(
                 r6 = vaddq_s16(r6, nnue_load_pair8_neon(w + 48U));
                 r7 = vaddq_s16(r7, nnue_load_pair8_neon(w + 56U));
             }
-#else
-            const int16_t *MAKHOS_NNUE_RESTRICT w = model->feature_weights[added[index]] + base;
-            r0 = vaddq_s16(r0, nnue_load_ft8_neon(w + 0U));
-            r1 = vaddq_s16(r1, nnue_load_ft8_neon(w + 8U));
-            r2 = vaddq_s16(r2, nnue_load_ft8_neon(w + 16U));
-            r3 = vaddq_s16(r3, nnue_load_ft8_neon(w + 24U));
-            r4 = vaddq_s16(r4, nnue_load_ft8_neon(w + 32U));
-            r5 = vaddq_s16(r5, nnue_load_ft8_neon(w + 40U));
-            r6 = vaddq_s16(r6, nnue_load_ft8_neon(w + 48U));
-            r7 = vaddq_s16(r7, nnue_load_ft8_neon(w + 56U));
-#endif
         }
         vst1q_s16(dst + base + 0U, r0);
         vst1q_s16(dst + base + 8U, r1);
