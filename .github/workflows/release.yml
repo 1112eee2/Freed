@@ -36,7 +36,7 @@ jobs:
       PLATFORM: linux-x64
       CHECKSUM: SHA256SUMS-linux-x64.txt
     steps: &unix-steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux static PGO toolchain
         if: runner.os == 'Linux'
@@ -132,13 +132,13 @@ jobs:
           fi
 
       - name: Attest archive and checksum provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest@v4
         with:
           subject-path: |
             dist/*.tar.gz
             dist/${{ env.CHECKSUM }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-${{ env.PLATFORM }}
           path: dist/*
@@ -170,7 +170,7 @@ jobs:
       TARGET_ARCH: x64
       CHECKSUM: SHA256SUMS-win-x64.txt
     steps: &windows-steps
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch and SHA-256 verify pinned MKNNUE9 model.mknnue
         shell: pwsh
@@ -246,13 +246,13 @@ jobs:
           "$hash  $archive" | Set-Content -Encoding utf8NoBOM -LiteralPath "dist\$env:CHECKSUM"
 
       - name: Attest archive and checksum provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest@v4
         with:
           subject-path: |
             dist/*.zip
             dist/${{ env.CHECKSUM }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-windows-${{ env.TARGET_ARCH }}
           path: dist/*
@@ -281,7 +281,7 @@ jobs:
       contents: write
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
