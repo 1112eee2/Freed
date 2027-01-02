@@ -89,7 +89,21 @@ jobs:
         run: make test-movegen CC=clang BUILD_DIR=build/ci_movegen
 
       - name: Verify 0-drift MKNNUE9 SIMD parity (x64 or arm64-neon + arm64-dotprod)
-        run: make nnue-parity CC=clang BUILD_DIR=build/ci_parity
+        shell: bash
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          if [[ "$MACHINE" == aarch64 ]]; then
+            grep -qw asimddp /proc/cpuinfo || { echo "::error::ARM64 runner lacks DotProd (asimddp)"; exit 1; }
+          fi
+          log="$RUNNER_TEMP/nnue-parity.log"
+          make -j1 nnue-parity CC=clang BUILD_DIR=build/ci_parity | tee "$log"
+          if [[ "$MACHINE" == aarch64 ]]; then
+            for backend in arm64-neon arm64-dotprod; do
+              pass="NNUE SIMD parity PASS: backend=$backend cases=200 drift=0 (FT=384 H=32 B=8 SP4=1)"
+              [[ "$(grep -Fxc "$pass" "$log")" == 1 ]] || { echo "::error::Expected one $backend parity PASS"; exit 1; }
+            done
+          fi
 
       - name: ASan + UBSan on full MKNNUE9 search, PARITY_GUARD, 4T SMP, and standalone UCI
         run: make sanitize CC=clang BUILD_DIR=build/ci_san
@@ -132,6 +146,8 @@ jobs:
     env:
       TARGET_ARCH: x64
       TARGET: x86_64-pc-windows-msvc
+      SDE_KIT: sde-external-10.17.0-2026-12-02-win
+      SDE_SHA512: '3d1e79e3c3506664eedcddd7d7c107a6806beb25ed5d21ec10a389af19f25c487cabd1d722dfeafac0741578b28a94dd7af178fe5bc837363cf4ada29b17104f'
     steps: &windows-steps
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -150,6 +166,56 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path build.ps1).Path, [ref]$tokens, [ref]$errors)
           if ($errors.Count -gt 0) { throw "Parse errors in build.ps1: $($errors -join '; ')" }
           Write-Host "AST OK: build.ps1"
+
+      - name: Cache Intel SDE archive (x64 only)
+        if: env.TARGET_ARCH == 'x64'
+        uses: actions/cache@v6
+        timeout-minutes: 2
+        with:
+          path: ${{ runner.temp }}/${{ env.SDE_KIT }}.tar.xz
+          key: freed-parity-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.SDE_KIT }}-${{ env.SDE_SHA512 }}
+
+      - name: Require MKNNUE9 AVX-VNNI and AVX-512 VNNI runtime parity (Intel SDE)
+        if: env.TARGET_ARCH == 'x64'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = Join-Path $env:RUNNER_TEMP "$env:SDE_KIT.tar.xz"
+          if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+            curl.exe -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 45 --retry 1 "https://downloadmirror.intel.com/934942/$env:SDE_KIT.tar.xz" -o $archive
+            if ($LASTEXITCODE) { throw 'Intel SDE download failed' }
+          }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash -ne $env:SDE_SHA512) {
+            throw 'Intel SDE SHA-512 mismatch; check pin and evict corrupt cache'
+          }
+          tar.exe -xf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Intel SDE extraction failed' }
+          $sde = Join-Path $env:RUNNER_TEMP "$env:SDE_KIT/sde.exe"
+          # Match Makefile nnue-parity tiers 4/5. Sapphire Rapids exposes both VEX and EVEX VNNI.
+          $flags = @("--target=$env:TARGET", '-fuse-ld=lld', '-Wl,/threads:1', '-O3', '-std=c17', '-fno-math-errno',
+                     '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Inative',
+                     '-DMAKHOS_NNUE_V9=1', '-DMAKHOS_NNUE_BUCKETS=8')
+          $tiers = [ordered]@{
+            avxvnni = @('-march=x86-64-v3', '-mavxvnni', '-DMAKHOS_ISA_TIER=4')
+            avx512vnni = @('-march=x86-64-v4', '-mavx512vnni', '-DMAKHOS_ISA_TIER=5')
+          }
+          foreach ($backend in $tiers.Keys) {
+            $isa = $tiers[$backend]
+            $exe = Join-Path $env:RUNNER_TEMP "parity-$backend.exe"
+            clang @flags @isa tests/test_nnue_simd_parity.c -o $exe
+            if ($LASTEXITCODE) { throw "$backend compile failed" }
+            $mix = "$exe.mix"
+            $out = & $sde -spr -mix -omix $mix -- $exe
+            if ($LASTEXITCODE) { throw "$backend parity failed (exit $LASTEXITCODE)" }
+            $out | Write-Host
+            $pass = "NNUE SIMD parity PASS: backend=$backend cases=200 drift=0 (FT=384 H=32 B=8 SP4=1)"
+            if (@($out | Where-Object { $_ -ceq $pass }).Count -ne 1) { throw "Expected one $backend parity PASS" }
+            $set = if ($backend -eq 'avxvnni') { 'AVX_VNNI' } else { 'AVX512_VNNI_512' }
+            $hit = Select-String -LiteralPath $mix -Pattern "^\*isa-set-$set\s+[1-9]\d*\s*$" -CaseSensitive
+            if (-not $hit) { throw "No dynamic $set instructions in SDE mix" }
+            Write-Host $hit[0].Line
+          }
 
       - name: Build native ThinLTO binary, verify dispatch, PE and Perft(10)
         shell: pwsh
