@@ -14,7 +14,7 @@
 #define MAKHOS_NNUE_U2 1
 #define MAKHOS_NNUE_U3 1
 #ifndef MAKHOS_NNUE_V9
-#define MAKHOS_NNUE_V9 0
+#define MAKHOS_NNUE_V9 1
 #endif
 #ifndef MAKHOS_NNUE_V5
 #define MAKHOS_NNUE_V5 0
